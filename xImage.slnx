@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/xImage.Core/xImage.Core.csproj" />
+    <Project Path="src/xImage.App/xImage.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/xImage.Tests/xImage.Tests.csproj" />
+  </Folder>
+</Solution>

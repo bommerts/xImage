@@ -1,0 +1,21 @@
+<Window x:Class="xImage.App.Views.CompareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Compare Images Side-by-Side (up to 4)"
+        Width="1360" Height="840"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ToolbarBgBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,6">
+            <StackPanel Orientation="Horizontal">
+                <CheckBox x:Name="ChkSyncView" Content="Synchronize Zoom &amp; Pan" IsChecked="True" Margin="0,0,14,0" FontWeight="SemiBold" />
+                <Button Content="Fit All" Click="FitAll_Click" Margin="2,0" />
+                <Button Content="100% All" Click="ActualAll_Click" Margin="2,0" />
+                <Button Content="Zoom In (+)" Click="ZoomInAll_Click" Margin="2,0" />
+                <Button Content="Zoom Out (-)" Click="ZoomOutAll_Click" Margin="2,0" />
+                <TextBlock Text="Tip: Hold left-click for Magnifier, or Rate/Tag/Delete below each pane to cull shots."
+                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="16,0,0,0" />
+            </StackPanel>
+        </Border>
+        <UniformGrid x:Name="CompareGrid" Columns="2" Rows="1" Margin="6" />
+    </DockPanel>
+</Window>

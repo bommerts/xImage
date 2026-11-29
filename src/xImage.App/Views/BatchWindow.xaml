@@ -1,0 +1,147 @@
+<Window x:Class="xImage.App.Views.BatchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Batch Image Convert &amp; Rename"
+        Width="980" Height="680"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="10">
+        <ProgressBar x:Name="BatchProgress" DockPanel.Dock="Bottom" Height="16" Margin="0,8,0,0" Minimum="0" Maximum="100" />
+        <TextBlock x:Name="BatchStatusText" DockPanel.Dock="Bottom" Text="Ready" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+
+        <TabControl x:Name="BatchTabs">
+            <!-- Tab 1: Batch Convert -->
+            <TabItem Header="Batch Convert">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.1*" />
+                        <ColumnDefinition Width="1.2*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Input Files -->
+                    <DockPanel Grid.Column="0" Margin="0,0,10,0">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="+ Add Files..." Click="AddConvertFiles_Click" Margin="0,0,6,0" />
+                            <Button Content="Remove" Click="RemoveConvertFile_Click" Margin="0,0,6,0" />
+                            <Button Content="Clear" Click="ClearConvertFiles_Click" />
+                        </StackPanel>
+                        <ListBox x:Name="ConvertFileList" />
+                    </DockPanel>
+
+                    <!-- Convert Settings -->
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <GroupBox Header="Output Format &amp; Destination" Margin="0,0,0,8">
+                                <StackPanel Margin="6">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Folder:" VerticalAlignment="Center" Width="62" />
+                                        <Button Content="Browse..." DockPanel.Dock="Right" Click="BrowseOutDir_Click" Margin="4,0,0,0" />
+                                        <TextBox x:Name="TxtOutDir" />
+                                    </DockPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,4">
+                                        <TextBlock Text="Format:" VerticalAlignment="Center" Width="62" />
+                                        <ComboBox x:Name="CmbOutFormat" Width="110" SelectedIndex="0">
+                                            <ComboBoxItem Content="jpg" />
+                                            <ComboBoxItem Content="png" />
+                                            <ComboBoxItem Content="webp" />
+                                            <ComboBoxItem Content="tif" />
+                                            <ComboBoxItem Content="bmp" />
+                                            <ComboBoxItem Content="gif" />
+                                            <ComboBoxItem Content="jxl" />
+                                            <ComboBoxItem Content="pdf" />
+                                        </ComboBox>
+                                        <TextBlock Text="Quality:" VerticalAlignment="Center" Margin="14,0,6,0" />
+                                        <Slider x:Name="SlBatchQuality" Width="100" Minimum="10" Maximum="100" Value="90" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding ElementName=SlBatchQuality, Path=Value, StringFormat={}{0:0}}" VerticalAlignment="Center" Margin="6,0" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <CheckBox x:Name="ChkBatchExif" Content="Preserve EXIF" IsChecked="True" Margin="0,0,14,0" />
+                                        <CheckBox x:Name="ChkBatchOverwrite" Content="Overwrite existing" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </GroupBox>
+
+                            <GroupBox Header="Advanced Transformations" Margin="0,0,0,8">
+                                <StackPanel Margin="6">
+                                    <CheckBox x:Name="ChkBatchResize" Content="Resize images" Margin="0,2" />
+                                    <StackPanel Orientation="Horizontal" Margin="18,4,0,6">
+                                        <TextBlock Text="W:" VerticalAlignment="Center" />
+                                        <TextBox x:Name="TxtBatchW" Width="64" Text="1920" Margin="4,0,10,0" />
+                                        <TextBlock Text="H:" VerticalAlignment="Center" />
+                                        <TextBox x:Name="TxtBatchH" Width="64" Text="1080" Margin="4,0,10,0" />
+                                        <CheckBox x:Name="ChkBatchAspect" Content="Keep Aspect" IsChecked="True" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="18,0,0,8">
+                                        <TextBlock Text="Filter (11):" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ComboBox x:Name="CmbBatchFilter" Width="180" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,4">
+                                        <TextBlock Text="Rotate:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ComboBox x:Name="CmbBatchRotate" Width="90" SelectedIndex="0" Margin="0,0,12,0">
+                                            <ComboBoxItem Content="0°" Tag="0" />
+                                            <ComboBoxItem Content="90° CW" Tag="90" />
+                                            <ComboBoxItem Content="180°" Tag="180" />
+                                            <ComboBoxItem Content="270° CCW" Tag="270" />
+                                        </ComboBox>
+                                        <CheckBox x:Name="ChkBatchGray" Content="Grayscale" Margin="0,0,10,0" />
+                                        <CheckBox x:Name="ChkBatchSepia" Content="Sepia" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <CheckBox x:Name="ChkBatchWatermark" Content="Watermark:" Margin="0,0,6,0" />
+                                        <TextBox x:Name="TxtBatchWatermark" Width="210" Text="© xImage" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </GroupBox>
+
+                            <Button x:Name="BtnStartConvert" Content="▶ Convert All Files" Style="{StaticResource PrimaryButtonStyle}" Height="36" Click="StartConvert_Click" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: Batch Rename -->
+            <TabItem Header="Batch Rename">
+                <DockPanel Margin="10">
+                    <GroupBox DockPanel.Dock="Top" Header="Rename Template &amp; Search/Replace" Margin="0,0,0,8">
+                        <StackPanel Margin="6">
+                            <StackPanel Orientation="Horizontal" Margin="0,3">
+                                <TextBlock Text="Template:" Width="70" VerticalAlignment="Center" />
+                                <TextBox x:Name="TxtRenTemplate" Width="220" Text="Photo_$Y$M$D_####" TextChanged="RenameParamChanged" />
+                                <TextBlock Text="Start #:" Margin="14,0,6,0" VerticalAlignment="Center" />
+                                <TextBox x:Name="TxtRenStart" Width="55" Text="1" TextChanged="RenameParamChanged" />
+                                <TextBlock Text="Case:" Margin="14,0,6,0" VerticalAlignment="Center" />
+                                <ComboBox x:Name="CmbRenCase" Width="120" SelectedIndex="0" SelectionChanged="RenameComboChanged">
+                                    <ComboBoxItem Content="Keep Original" />
+                                    <ComboBoxItem Content="lowercase" />
+                                    <ComboBoxItem Content="UPPERCASE" />
+                                    <ComboBoxItem Content="Title Case" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                <TextBlock Text="Search:" Width="70" VerticalAlignment="Center" />
+                                <TextBox x:Name="TxtRenSearch" Width="150" TextChanged="RenameParamChanged" />
+                                <TextBlock Text="Replace:" Margin="14,0,6,0" VerticalAlignment="Center" />
+                                <TextBox x:Name="TxtRenReplace" Width="150" TextChanged="RenameParamChanged" />
+                                <TextBlock Text="Tokens: #### (seq), $N (orig), $Y $M $D (date)" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="14,0,0,0" FontSize="11" />
+                            </StackPanel>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <Button Content="Preview" Click="RefreshRenamePreview_Click" Margin="0,0,8,0" />
+                        <Button Content="✓ Rename All Files" Style="{StaticResource PrimaryButtonStyle}" Click="ExecuteRename_Click" />
+                    </StackPanel>
+
+                    <ListView x:Name="RenamePreviewList">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Original Name" Width="280" DisplayMemberBinding="{Binding OriginalName}" />
+                                <GridViewColumn Header="New Name" Width="320" DisplayMemberBinding="{Binding NewName}" />
+                                <GridViewColumn Header="Status" Width="180" DisplayMemberBinding="{Binding Status}" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

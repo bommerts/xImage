@@ -1,0 +1,70 @@
+<UserControl x:Class="xImage.App.Controls.ImageCanvasControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource CanvasBgBrush}"
+             ClipToBounds="True"
+             Focusable="True"
+             IsManipulationEnabled="True">
+    <Grid x:Name="RootGrid"
+          Background="Transparent"
+          MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
+          MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
+          MouseMove="RootGrid_MouseMove"
+          MouseWheel="RootGrid_MouseWheel"
+          ManipulationStarting="RootGrid_ManipulationStarting"
+          ManipulationDelta="RootGrid_ManipulationDelta"
+          ManipulationCompleted="RootGrid_ManipulationCompleted"
+          SizeChanged="RootGrid_SizeChanged">
+
+        <Image x:Name="MainImage"
+               Stretch="None"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality">
+            <Image.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="ImgScale" ScaleX="1" ScaleY="1" />
+                    <TranslateTransform x:Name="ImgTranslate" X="0" Y="0" />
+                </TransformGroup>
+            </Image.RenderTransform>
+        </Image>
+
+        <!-- One-Click Customizable Magnifier Loupe -->
+        <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False">
+            <Border x:Name="MagnifierBorder"
+                    Visibility="Collapsed"
+                    Width="320" Height="320"
+                    BorderBrush="{DynamicResource AccentBrush}"
+                    BorderThickness="2"
+                    Background="#111111"
+                    SnapsToDevicePixels="True">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.55" />
+                </Border.Effect>
+                <Grid ClipToBounds="True">
+                    <Image x:Name="MagnifierImage" Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                    <Line X1="160" Y1="148" X2="160" Y2="172" Stroke="#99FFFFFF" StrokeThickness="1" x:Name="CrossV" />
+                    <Line X1="148" Y1="160" X2="172" Y2="160" Stroke="#99FFFFFF" StrokeThickness="1" x:Name="CrossH" />
+                    <Border Background="#AA000000" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="4" CornerRadius="3">
+                        <TextBlock x:Name="MagnifierBadge" Text="2.5×" Foreground="White" FontSize="11" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Interactive Retouch Cursor Ring (Clone Stamp / Healing / Red-Eye) -->
+            <Ellipse x:Name="BrushCursor"
+                     Visibility="Collapsed"
+                     Stroke="#FFFFEB3B"
+                     StrokeThickness="1.5"
+                     Fill="#20FFEB3B" />
+
+            <!-- Red-Eye Selection Rectangle -->
+            <Rectangle x:Name="SelectionRect"
+                       Visibility="Collapsed"
+                       Stroke="#FFEF4444"
+                       StrokeThickness="2"
+                       StrokeDashArray="4 2"
+                       Fill="#25EF4444" />
+        </Canvas>
+    </Grid>
+</UserControl>

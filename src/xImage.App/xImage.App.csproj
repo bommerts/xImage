@@ -1,0 +1,24 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>xImage</AssemblyName>
+    <RootNamespace>xImage.App</RootNamespace>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>xImage</Product>
+    <Description>Fast, full-featured Windows image viewer, browser, editor, and batch converter inspired by FastStone Image Viewer.</Description>
+    <ApplicationIcon Condition="Exists('Assets\ximage.ico')">Assets\ximage.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\xImage.Core\xImage.Core.csproj" />
+  </ItemGroup>
+
+</Project>
