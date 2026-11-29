@@ -32,18 +32,25 @@ static void run_modal(HWND owner, HWND dlg) {
     }
 }
 
-static LRESULT handle_common_ctlcolor(UINT msg, WPARAM wp) {
+static bool handle_common_theme_msg(UINT msg, WPARAM wp, LPARAM lp, LRESULT *out) {
+    if (msg == WM_DRAWITEM) {
+        xtheme_draw_button((const DRAWITEMSTRUCT *)lp);
+        *out = TRUE;
+        return true;
+    }
     if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
         SetTextColor((HDC)wp, g_theme.text_primary);
         SetBkColor((HDC)wp, g_theme.win_bg);
-        return (LRESULT)g_theme.br_win_bg;
+        *out = (LRESULT)g_theme.br_win_bg;
+        return true;
     }
     if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
         SetTextColor((HDC)wp, g_theme.text_primary);
         SetBkColor((HDC)wp, g_theme.input_bg);
-        return (LRESULT)g_theme.br_input_bg;
+        *out = (LRESULT)g_theme.br_input_bg;
+        return true;
     }
-    return 0;
+    return false;
 }
 
 static HWND add_lbl(HWND p, const wchar_t *t, int x, int y, int w, int h) {
@@ -52,12 +59,12 @@ static HWND add_lbl(HWND p, const wchar_t *t, int x, int y, int w, int h) {
     return c;
 }
 static HWND add_edit(HWND p, const wchar_t *t, int id, int x, int y, int w, int h, DWORD extra) {
-    HWND c = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | extra, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    HWND c = CreateWindowExW(0, L"EDIT", t, WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | extra, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
     return c;
 }
 static HWND add_btn(HWND p, const wchar_t *t, int id, int x, int y, int w, int h) {
-    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
     return c;
 }
@@ -65,17 +72,20 @@ static HWND add_chk(HWND p, const wchar_t *t, int id, int x, int y, int w, int h
     HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
     SendMessageW(c, BM_SETCHECK, chk ? BST_CHECKED : BST_UNCHECKED, 0);
+    xtheme_style_control(c, 2);
     return c;
 }
 static HWND add_cmb(HWND p, int id, int x, int y, int w, int h) {
     HWND c = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    xtheme_style_control(c, 1);
     return c;
 }
 static HWND add_slider(HWND p, int id, int x, int y, int w, int h, int mn, int mx, int val) {
     HWND c = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, TBM_SETRANGE, TRUE, MAKELONG(mn, mx));
     SendMessageW(c, TBM_SETPOS, TRUE, val);
+    xtheme_style_control(c, 0);
     return c;
 }
 
@@ -104,8 +114,8 @@ typedef struct { wchar_t *buf; size_t cap; bool ok; HWND edit; } InputState;
 
 static LRESULT CALLBACK input_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     InputState *st = (InputState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND) {
         if (LOWORD(wp) == IDOK && st) { GetWindowTextW(st->edit, st->buf, (int)st->cap); st->ok = true; DestroyWindow(hwnd); return 0; }
@@ -135,8 +145,8 @@ typedef struct { const XImage *src; XImage *result; HWND edW, edH, chkAsp, cmbAl
 
 static LRESULT CALLBACK resize_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     ResizeState *st = (ResizeState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND && st) {
         int id = LOWORD(wp), code = HIWORD(wp);
@@ -209,8 +219,8 @@ typedef struct {
 
 static LRESULT CALLBACK crop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CropState *st = (CropState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT && st) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
@@ -343,8 +353,8 @@ static POINT draw_to_img(DrawBoardState *st, int mx, int my) {
 
 static LRESULT CALLBACK draw_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     DrawBoardState *st = (DrawBoardState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT && st) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
@@ -515,8 +525,8 @@ static void adjust_reset_sliders(AdjustState *st) {
 
 static LRESULT CALLBACK adjust_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     AdjustState *st = (AdjustState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT && st) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
@@ -651,8 +661,8 @@ static void saveas_recompute(SaveAsState *st) {
 
 static LRESULT CALLBACK saveas_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SaveAsState *st = (SaveAsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT && st) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
@@ -736,8 +746,8 @@ typedef struct { HWND canvases[4]; int count; HWND chk_sync; bool syncing; const
 
 static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CompareState *st = (CompareState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_APP_VIEW_SYNC && st && !st->syncing && SendMessageW(st->chk_sync, BM_GETCHECK, 0, 0) == BST_CHECKED) {
         st->syncing = true;
@@ -837,8 +847,8 @@ static void slide_advance(HWND hwnd, SlideState *st, int delta) {
 
 static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SlideState *st = (SlideState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc && (!st || !st->playing)) return cc;
+    LRESULT cc = 0;
+    if ((!st || !st->playing) && handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
 
     if (msg == WM_PAINT && st && st->playing) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
@@ -1007,8 +1017,8 @@ typedef struct {
 
 static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     BatchDlgState *st = (BatchDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND && st) {
         int id = LOWORD(wp);
@@ -1194,8 +1204,8 @@ typedef struct { const wchar_t *path; HWND ed_com; } ExifDlgState;
 
 static LRESULT CALLBACK exif_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     ExifDlgState *st = (ExifDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND && st) {
         if (LOWORD(wp) == IDOK) {
@@ -1247,8 +1257,8 @@ typedef struct {
 
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SetDlgState *st = (SetDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    LRESULT cc = handle_common_ctlcolor(msg, wp);
-    if (cc) return cc;
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND && st) {
         if (LOWORD(wp) == IDOK) {

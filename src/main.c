@@ -11,8 +11,9 @@
 #include <string.h>
 #include <time.h>
 
-#define MAIN_CLASS  L"xImageMainClass"
-#define THUMB_CLASS L"xImageThumbGridClass"
+#define MAIN_CLASS   L"xImageMainClass"
+#define THUMB_CLASS  L"xImageThumbGridClass"
+#define STATUS_CLASS L"xImageStatusBarClass"
 
 enum {
     IDC_BTN_UP = 2001, IDC_BTN_REFRESH, IDC_BTN_FS, IDC_BTN_COMPARE, IDC_BTN_SLIDE,
@@ -48,9 +49,50 @@ typedef struct {
 
     XUpdateRelease pending_update;
     bool has_pending_update;
+    wchar_t status_parts[4][256];
 } AppState;
 
 static AppState g_app;
+
+static LRESULT CALLBACK status_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int w = rc.right, h = rc.bottom;
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bm = CreateCompatibleBitmap(hdc, w > 0 ? w : 1, h > 0 ? h : 1);
+        HGDIOBJ ob = SelectObject(mem, bm);
+
+        FillRect(mem, &rc, g_theme.br_toolbar_bg);
+        RECT top_line = { 0, 0, w, 1 };
+        FillRect(mem, &top_line, g_theme.br_border);
+
+        int xs[5] = { 0, 210, 330, w - 260 > 380 ? w - 260 : 380, w };
+        SetBkMode(mem, TRANSPARENT);
+        SelectObject(mem, g_theme.font_small);
+
+        for (int i = 0; i < 4; i++) {
+            if (i > 0) {
+                RECT div = { xs[i], 4, xs[i] + 1, h - 4 };
+                FillRect(mem, &div, g_theme.br_border);
+            }
+            RECT tr = { xs[i] + 8, 2, xs[i + 1] - 6, h - 1 };
+            SetTextColor(mem, i == 3 ? g_theme.text_primary : g_theme.text_secondary);
+            DrawTextW(mem, g_app.status_parts[i], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+
+        BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob);
+        DeleteObject(bm);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 
 static void format_size(int64_t b, wchar_t *out, size_t cap) {
     if (b < 1024) _snwprintf_s(out, cap, _TRUNCATE, L"%lld B", (long long)b);
@@ -100,16 +142,25 @@ static void update_status_bar(void) {
                  g_settings.portable_mode ? L"[PORTABLE] " : L"",
                  g_app.has_pending_update ? L"[UPDATE READY] " : L"", tname);
 
-    SendMessageW(g_app.statusbar, SB_SETTEXTW, 0, (LPARAM)p0);
-    SendMessageW(g_app.statusbar, SB_SETTEXTW, 1, (LPARAM)p1);
-    SendMessageW(g_app.statusbar, SB_SETTEXTW, 2, (LPARAM)p2);
-    SendMessageW(g_app.statusbar, SB_SETTEXTW, 3, (LPARAM)p3);
+    wcscpy_s(g_app.status_parts[0], 256, p0);
+    wcscpy_s(g_app.status_parts[1], 256, p1);
+    wcscpy_s(g_app.status_parts[2], 256, p2);
+    wcscpy_s(g_app.status_parts[3], 256, p3);
+    if (g_app.statusbar) InvalidateRect(g_app.statusbar, NULL, FALSE);
 }
 
 static void sync_theme_ui(void) {
     xtheme_apply_window(g_app.hwnd);
     TreeView_SetBkColor(g_app.tree, g_theme.surface_bg);
     TreeView_SetTextColor(g_app.tree, g_theme.text_primary);
+    TreeView_SetLineColor(g_app.tree, g_theme.border);
+
+    xtheme_style_control(g_app.tree, 0);
+    xtheme_style_control(g_app.thumb_grid, 0);
+    xtheme_style_control(g_app.thumb_slider, 0);
+    xtheme_style_control(g_app.cmb_rating, 1);
+    xtheme_style_control(g_app.cmb_sort, 1);
+    xtheme_style_control(g_app.chk_tagged, 2);
 
     HMENU menu = GetMenu(g_app.hwnd);
     CheckMenuItem(menu, IDM_VIEW_THEME_SYSTEM, g_settings.theme_mode == THEME_SYSTEM ? MF_CHECKED : MF_UNCHECKED);
@@ -122,10 +173,8 @@ static void sync_theme_ui(void) {
                    g_settings.theme_mode == THEME_LIGHT ? L"Light" :
                    (g_settings.theme_mode == THEME_DARK ? L"Dark" : L"System"));
 
-    InvalidateRect(g_app.hwnd, NULL, TRUE);
-    InvalidateRect(g_app.preview_canvas, NULL, TRUE);
-    InvalidateRect(g_app.histogram, NULL, TRUE);
-    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+    DrawMenuBar(g_app.hwnd);
+    RedrawWindow(g_app.hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     update_status_bar();
 }
 
@@ -203,7 +252,7 @@ static int cmp_browser_idx(const void *a, const void *b) {
 static void apply_filter_and_sort(void) {
     wchar_t q[128] = {0};
     if (g_app.filter_edit) GetWindowTextW(g_app.filter_edit, q, 128);
-    bool tagged_only = g_app.chk_tagged && (SendMessageW(g_app.chk_tagged, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    bool tagged_only = g_app.chk_tagged && (GetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA) == 2);
     int min_rate = g_app.cmb_rating ? (int)SendMessageW(g_app.cmb_rating, CB_GETCURSEL, 0, 0) : 0;
     if (min_rate < 0) min_rate = 0;
 
@@ -577,10 +626,20 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     DeleteObject(cbg);
 
                     if (it->is_folder) {
-                        HBRUSH fb = CreateSolidBrush(RGB(234, 179, 8));
-                        RECT fr = { ibox.left + 22, ibox.top + 28, ibox.right - 22, ibox.bottom - 18 };
-                        FillRect(mem, &fr, fb);
-                        DeleteObject(fb);
+                        int fw = (ibox.right - ibox.left) * 64 / 100;
+                        int fh = (ibox.bottom - ibox.top) * 52 / 100;
+                        int fx = ibox.left + ((ibox.right - ibox.left) - fw) / 2;
+                        int fy = ibox.top + ((ibox.bottom - ibox.top) - fh) / 2 + 4;
+                        HBRUSH tab_b = CreateSolidBrush(RGB(202, 138, 4));
+                        HBRUSH body_b = CreateSolidBrush(RGB(234, 179, 8));
+                        HBRUSH hi_b = CreateSolidBrush(RGB(250, 204, 21));
+                        RECT tab_r = { fx, fy - 11, fx + fw * 42 / 100, fy + 2 };
+                        RECT body_r = { fx, fy, fx + fw, fy + fh };
+                        RECT hi_r = { fx + 2, fy + 3, fx + fw - 2, fy + 7 };
+                        FillRect(mem, &tab_r, tab_b);
+                        FillRect(mem, &body_r, body_b);
+                        FillRect(mem, &hi_r, hi_b);
+                        DeleteObject(tab_b); DeleteObject(body_b); DeleteObject(hi_b);
                     } else {
                         if (!it->thumb_loaded && loaded_this_paint < 6) {
                             it->thumb = ximg_generate_thumbnail(it->file_path, g_settings.thumb_size, &it->width, &it->height);
@@ -751,10 +810,8 @@ static void layout_main_window(void) {
     MoveWindow(g_app.preview_canvas, 4, top_h + tree_h + 4, left_w - 6, prev_h, TRUE);
     MoveWindow(g_app.histogram, 4, top_h + tree_h + prev_h + 8, left_w - 6, hist_h, TRUE);
     MoveWindow(g_app.thumb_grid, left_w + 4, top_h, w - left_w - 8, body_h, TRUE);
-
-    SendMessageW(g_app.statusbar, WM_SIZE, 0, 0);
-    int parts[4] = { 210, 330, w - 260, -1 };
-    SendMessageW(g_app.statusbar, SB_SETPARTS, 4, (LPARAM)parts);
+    MoveWindow(g_app.statusbar, 0, h - status_h, w, status_h, TRUE);
+    InvalidateRect(g_app.statusbar, NULL, FALSE);
 }
 
 static BOOL CALLBACK enum_secondary_mon(HMONITOR hMon, HDC dc, LPRECT r, LPARAM data) {
@@ -779,7 +836,14 @@ static void save_captured_and_select(XImage *cap) {
 }
 
 static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT mb_res = 0;
+    if (xtheme_handle_menubar_msg(hwnd, msg, wp, lp, &mb_res)) return mb_res;
+
     switch (msg) {
+        case WM_DRAWITEM:
+            xtheme_draw_button((const DRAWITEMSTRUCT *)lp);
+            return TRUE;
+
         case WM_CREATE: {
             g_app.hwnd = hwnd;
             HINSTANCE hi = g_app.hInst;
@@ -795,31 +859,32 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             };
             int bx = 6;
             for (int i = 0; i < 14; i++) {
-                HWND b = CreateWindowW(L"BUTTON", tbtns[i].t, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                HWND b = CreateWindowW(L"BUTTON", tbtns[i].t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                        bx, 5, tbtns[i].w, 24, hwnd, (HMENU)(INT_PTR)tbtns[i].id, hi, NULL);
                 SendMessageW(b, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
                 if (tbtns[i].id == IDC_BTN_THEME) g_app.btn_theme = b;
                 bx += tbtns[i].w + 3;
             }
-            g_app.addr_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+            g_app.addr_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
                                               770, 5, 420, 24, hwnd, (HMENU)IDC_ADDR_EDIT, hi, NULL);
             SendMessageW(g_app.addr_edit, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
-            HWND gob = CreateWindowW(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE, 1200, 5, 42, 24, hwnd, (HMENU)IDC_ADDR_GO, hi, NULL);
+            HWND gob = CreateWindowW(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1200, 5, 42, 24, hwnd, (HMENU)IDC_ADDR_GO, hi, NULL);
             SendMessageW(gob, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
 
             /* Filter / Sort Row 2 */
             HWND flbl = CreateWindowW(L"STATIC", L"Filter:", WS_CHILD | WS_VISIBLE, 8, 39, 38, 20, hwnd, NULL, hi, NULL);
             SendMessageW(flbl, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
-            g_app.filter_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+            g_app.filter_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
                                                 48, 36, 150, 22, hwnd, (HMENU)IDC_FILTER_EDIT, hi, NULL);
             SendMessageW(g_app.filter_edit, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
 
-            g_app.chk_tagged = CreateWindowW(L"BUTTON", L"Tagged Only", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                                             208, 36, 95, 22, hwnd, (HMENU)IDC_CHK_TAGGED, hi, NULL);
+            g_app.chk_tagged = CreateWindowW(L"BUTTON", L"Tagged Only", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                             208, 36, 98, 22, hwnd, (HMENU)IDC_CHK_TAGGED, hi, NULL);
+            SetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA, 1); /* 1=unchecked, 2=checked */
             SendMessageW(g_app.chk_tagged, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
 
             g_app.cmb_rating = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
-                                             310, 36, 75, 160, hwnd, (HMENU)IDC_CMB_RATING, hi, NULL);
+                                             312, 36, 75, 160, hwnd, (HMENU)IDC_CMB_RATING, hi, NULL);
             SendMessageW(g_app.cmb_rating, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
             const wchar_t *rnames[] = { L"All *", L"1*+", L"2*+", L"3*+", L"4*+", L"5*" };
             for (int i = 0; i < 6; i++) SendMessageW(g_app.cmb_rating, CB_ADDSTRING, 0, (LPARAM)rnames[i]);
@@ -832,7 +897,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             for (int i = 0; i < 6; i++) SendMessageW(g_app.cmb_sort, CB_ADDSTRING, 0, (LPARAM)snames[i]);
             SendMessageW(g_app.cmb_sort, CB_SETCURSEL, (WPARAM)g_settings.sort_field, 0);
 
-            g_app.btn_sortdir = CreateWindowW(L"BUTTON", g_settings.sort_desc ? L"Desc" : L"Asc", WS_CHILD | WS_VISIBLE,
+            g_app.btn_sortdir = CreateWindowW(L"BUTTON", g_settings.sort_desc ? L"Desc" : L"Asc", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                               522, 36, 48, 22, hwnd, (HMENU)IDC_BTN_SORTDIR, hi, NULL);
             SendMessageW(g_app.btn_sortdir, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
 
@@ -844,20 +909,20 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SendMessageW(g_app.thumb_slider, TBM_SETPOS, TRUE, g_settings.thumb_size);
 
             /* 3 Main Panes */
-            g_app.tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
-                WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
+            g_app.tree = CreateWindowExW(0, WC_TREEVIEWW, L"",
+                WS_CHILD | WS_VISIBLE | WS_BORDER | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
                 0, 0, 100, 100, hwnd, (HMENU)IDC_TREE, hi, NULL);
             SendMessageW(g_app.tree, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
 
             g_app.preview_canvas = xui_canvas_create(hwnd, hi, IDC_PREVIEW_CANVAS);
             g_app.histogram = xui_hist_create(hwnd, hi, IDC_HISTOGRAM);
 
-            g_app.thumb_grid = CreateWindowExW(WS_EX_CLIENTEDGE, THUMB_CLASS, L"",
-                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
+            g_app.thumb_grid = CreateWindowExW(0, THUMB_CLASS, L"",
+                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_TABSTOP,
                 0, 0, 100, 100, hwnd, (HMENU)IDC_THUMB_GRID, hi, NULL);
 
-            g_app.statusbar = CreateWindowExW(0, STATUSCLASSNAMEW, NULL, WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
-                                              0, 0, 0, 0, hwnd, (HMENU)IDC_STATUSBAR, hi, NULL);
+            g_app.statusbar = CreateWindowExW(0, STATUS_CLASS, L"", WS_CHILD | WS_VISIBLE,
+                                              0, 0, 100, 24, hwnd, (HMENU)IDC_STATUSBAR, hi, NULL);
 
             DragAcceptFiles(hwnd, TRUE);
             rebuild_folder_tree(NULL);
@@ -974,6 +1039,31 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
         case WM_NOTIFY: {
             NMHDR *nm = (NMHDR *)lp;
+            if (nm->idFrom == IDC_THUMB_SLIDER && nm->code == NM_CUSTOMDRAW) {
+                NMCUSTOMDRAW *cd = (NMCUSTOMDRAW *)lp;
+                if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                    if (cd->dwItemSpec == TBCD_CHANNEL) {
+                        HBRUSH cb = CreateSolidBrush(g_theme.border);
+                        RECT cr = cd->rc;
+                        cr.top = (cr.top + cr.bottom) / 2 - 2;
+                        cr.bottom = cr.top + 4;
+                        FillRect(cd->hdc, &cr, cb);
+                        DeleteObject(cb);
+                        return CDRF_SKIPDEFAULT;
+                    }
+                    if (cd->dwItemSpec == TBCD_THUMB) {
+                        HBRUSH tb = CreateSolidBrush(g_theme.accent);
+                        HPEN tp = CreatePen(PS_SOLID, 1, g_theme.accent);
+                        HGDIOBJ ob = SelectObject(cd->hdc, tb), op = SelectObject(cd->hdc, tp);
+                        RoundRect(cd->hdc, cd->rc.left + 1, cd->rc.top + 2, cd->rc.right - 1, cd->rc.bottom - 2, 6, 6);
+                        SelectObject(cd->hdc, op); SelectObject(cd->hdc, ob);
+                        DeleteObject(tb); DeleteObject(tp);
+                        return CDRF_SKIPDEFAULT;
+                    }
+                }
+                return CDRF_DODEFAULT;
+            }
             if (nm->idFrom == IDC_TREE) {
                 if (nm->code == TVN_ITEMEXPANDINGW) {
                     NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
@@ -1019,7 +1109,14 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_COMMAND: {
             int id = LOWORD(wp), code = HIWORD(wp);
             if (id == IDC_FILTER_EDIT && code == EN_CHANGE) { apply_filter_and_sort(); return 0; }
-            if (id == IDC_CHK_TAGGED || (id == IDC_CMB_RATING && code == CBN_SELCHANGE)) { apply_filter_and_sort(); return 0; }
+            if (id == IDC_CHK_TAGGED) {
+                LONG_PTR cur = GetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA);
+                SetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA, cur == 2 ? 1 : 2);
+                InvalidateRect(g_app.chk_tagged, NULL, FALSE);
+                apply_filter_and_sort();
+                return 0;
+            }
+            if (id == IDC_CMB_RATING && code == CBN_SELCHANGE) { apply_filter_and_sort(); return 0; }
             if (id == IDC_CMB_SORT && code == CBN_SELCHANGE) {
                 g_settings.sort_field = (XSortField)SendMessageW(g_app.cmb_sort, CB_GETCURSEL, 0, 0);
                 xsettings_save(&g_settings, NULL);
@@ -1506,6 +1603,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     twc.lpfnWndProc = thumb_grid_proc; twc.hInstance = hInst;
     twc.hCursor = LoadCursorW(NULL, IDC_ARROW); twc.lpszClassName = THUMB_CLASS;
     RegisterClassExW(&twc);
+
+    WNDCLASSEXW swc; memset(&swc, 0, sizeof(swc));
+    swc.cbSize = sizeof(swc); swc.style = CS_HREDRAW | CS_VREDRAW;
+    swc.lpfnWndProc = status_bar_proc; swc.hInstance = hInst;
+    swc.hCursor = LoadCursorW(NULL, IDC_ARROW); swc.lpszClassName = STATUS_CLASS;
+    RegisterClassExW(&swc);
 
     WNDCLASSEXW mwc; memset(&mwc, 0, sizeof(mwc));
     mwc.cbSize = sizeof(mwc); mwc.style = CS_HREDRAW | CS_VREDRAW;

@@ -121,12 +121,13 @@ static void fs_update_flyouts(HWND hwnd, FsState *st, int mx, int my) {
 }
 
 static HWND mk_btn(HWND parent, const wchar_t *txt, int id, int x, int y, int w, int h) {
-    HWND b = CreateWindowW(L"BUTTON", txt, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, x, y, w, h, parent, (HMENU)(INT_PTR)id, NULL, NULL);
+    HWND b = CreateWindowW(L"BUTTON", txt, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x, y, w, h, parent, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(b, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
     return b;
 }
 
 static LRESULT CALLBACK fs_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_DRAWITEM) { xtheme_draw_button((const DRAWITEMSTRUCT *)lp); return TRUE; }
     if (msg == WM_COMMAND) return SendMessageW(GetParent(hwnd), msg, wp, lp);
     if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
         HDC dc = (HDC)wp;
@@ -135,6 +136,14 @@ static LRESULT CALLBACK fs_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         static HBRUSH dark_p = NULL;
         if (!dark_p) dark_p = CreateSolidBrush(RGB(24, 28, 36));
         return (LRESULT)dark_p;
+    }
+    if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
+        HDC dc = (HDC)wp;
+        SetTextColor(dc, RGB(230, 237, 243));
+        SetBkColor(dc, RGB(20, 23, 29));
+        static HBRUSH dark_e = NULL;
+        if (!dark_e) dark_e = CreateSolidBrush(RGB(20, 23, 29));
+        return (LRESULT)dark_e;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }

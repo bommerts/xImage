@@ -424,6 +424,9 @@ void xtheme_init(XThemeMode mode);
 void xtheme_set_mode(XThemeMode mode);
 void xtheme_refresh_system(void);
 void xtheme_apply_window(HWND hwnd);
+void xtheme_style_control(HWND ctrl, int kind); /* 0=Explorer/Scroll, 1=ComboBox, 2=CheckBox/NoTheme */
+bool xtheme_handle_menubar_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT *out_res);
+void xtheme_draw_button(const DRAWITEMSTRUCT *dis);
 void xtheme_cleanup(void);
 
 /* ==================== img_core.c ==================== */
