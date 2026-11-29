@@ -1,0 +1,464 @@
+#include "ximage.h"
+#include "resource.h"
+#include <windowsx.h>
+#include <shlwapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define FS_CLASS L"xImageFullScreenClass"
+
+enum {
+    FS_BTN_SAVE = 4101, FS_BTN_SAVEAS, FS_BTN_UNDO, FS_BTN_RESIZE, FS_BTN_CROP,
+    FS_BTN_DRAW, FS_BTN_ROTL, FS_BTN_ROTR, FS_BTN_FLIPH, FS_BTN_FLIPV,
+    FS_BTN_ADJUST, FS_BTN_FX, FS_BTN_REDEYE, FS_BTN_CLONE, FS_BTN_HEAL, FS_BTN_EXT,
+    FS_BTN_FIRST, FS_BTN_PREV, FS_BTN_NEXT, FS_BTN_LAST, FS_BTN_FIT, FS_BTN_100,
+    FS_BTN_ZIN, FS_BTN_ZOUT, FS_BTN_TAG, FS_BTN_SLIDE, FS_BTN_DEL, FS_BTN_EXIT, FS_BTN_QUIT,
+    FS_BTN_SAVECOM
+};
+
+typedef struct {
+    wchar_t **paths;
+    int count;
+    int idx;
+    wchar_t folder[MAX_PATH];
+    XEditSession session;
+    int frame_idx;
+    int frame_cnt;
+    bool is_mirror;
+
+    HWND canvas;
+    HWND top_panel, left_panel, right_panel, bottom_panel;
+    HWND top_list;
+    HWND right_exif, right_hist, right_comment;
+    HWND hud_label;
+    bool top_vis, left_vis, right_vis, bottom_vis;
+} FsState;
+
+static void fs_refresh_view(HWND hwnd, FsState *st) {
+    if (!st->session.current) return;
+    xui_canvas_set_image(st->canvas, st->session.current, true);
+
+    XHistogram hist;
+    xedit_compute_histogram(st->session.current, &hist);
+    if (st->right_hist) xui_hist_set_data(st->right_hist, &hist);
+
+    if (st->hud_label && g_settings.fs_show_filename) {
+        wchar_t buf[512];
+        const wchar_t *fn = PathFindFileNameW(st->session.source_path);
+        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Move mouse to any screen edge for Fly-Out Panels  |  Esc to Exit",
+                     st->idx + 1, st->count > 0 ? st->count : 1, fn, st->session.is_dirty ? L"*" : L"",
+                     st->session.current->width, st->session.current->height);
+        SetWindowTextW(st->hud_label, buf);
+    }
+}
+
+static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
+    if (st->count <= 0) return;
+    if (index < 0) index = g_settings.wrap_navigation ? st->count - 1 : 0;
+    if (index >= st->count) index = g_settings.wrap_navigation ? 0 : st->count - 1;
+    st->idx = index;
+
+    const wchar_t *path = st->paths[st->idx];
+    st->frame_cnt = ximg_get_frame_count(path);
+    if (frame < 0) frame = st->frame_cnt - 1;
+    if (frame >= st->frame_cnt) frame = 0;
+    st->frame_idx = frame;
+
+    XImage *loaded = ximg_load(path, st->frame_idx, g_settings.auto_rotate_exif);
+    xsession_free(&st->session);
+    if (loaded) {
+        xsession_init(&st->session, loaded, path);
+        ximg_free(loaded);
+        xui_canvas_set_tool(st->canvas, CANVAS_TOOL_VIEW);
+        fs_refresh_view(hwnd, st);
+
+        if (st->frame_idx == 0 && st->frame_cnt > 1) {
+            int acnt = 0;
+            XAnimFrame *af = ximg_load_animation(path, &acnt);
+            if (af && acnt > 1) xui_canvas_set_animation(st->canvas, af, acnt);
+        }
+    }
+
+    if (st->right_exif) {
+        XMetadata m;
+        xmeta_read(path, &m);
+        bool tagged = false; int rating = 0;
+        xdb_get_meta(path, &tagged, &rating, NULL);
+        wchar_t info[1024];
+        _snwprintf_s(info, 1024, _TRUNCATE,
+            L"File: %s\r\nSize: %dx%d (%s)\r\nBytes: %lld\r\nCamera: %s %s\r\nDate: %s\r\nExp: %s  %s  ISO %s\r\nTag: %s  Rating: %d/5",
+            PathFindFileNameW(path), m.width, m.height, m.format, (long long)m.file_size,
+            m.camera_make, m.camera_model, m.date_taken, m.exposure, m.fnumber, m.iso,
+            tagged ? L"Yes" : L"No", rating);
+        SetWindowTextW(st->right_exif, info);
+
+        if (st->right_comment) {
+            wchar_t wcom[1024] = {0};
+            MultiByteToWideChar(CP_UTF8, 0, m.jpeg_comment, -1, wcom, 1024);
+            SetWindowTextW(st->right_comment, wcom);
+            EnableWindow(st->right_comment, xmeta_is_jpeg(path));
+        }
+    }
+
+    if (st->top_list) SendMessageW(st->top_list, LB_SETCURSEL, (WPARAM)st->idx, 0);
+}
+
+static void fs_update_flyouts(HWND hwnd, FsState *st, int mx, int my) {
+    if (st->is_mirror) return;
+    RECT rc; GetClientRect(hwnd, &rc);
+    int w = rc.right, h = rc.bottom;
+
+    bool show_top = (my <= 24) || (st->top_vis && my <= 116);
+    bool show_left = !show_top && ((mx <= 22) || (st->left_vis && mx <= 190));
+    bool show_right = !show_top && ((mx >= w - 22) || (st->right_vis && mx >= w - 290));
+    bool show_bot = (my >= h - 24) || (st->bottom_vis && my >= h - 56);
+
+    if (show_top != st->top_vis) { st->top_vis = show_top; ShowWindow(st->top_panel, show_top ? SW_SHOW : SW_HIDE); }
+    if (show_left != st->left_vis) { st->left_vis = show_left; ShowWindow(st->left_panel, show_left ? SW_SHOW : SW_HIDE); }
+    if (show_right != st->right_vis) { st->right_vis = show_right; ShowWindow(st->right_panel, show_right ? SW_SHOW : SW_HIDE); }
+    if (show_bot != st->bottom_vis) { st->bottom_vis = show_bot; ShowWindow(st->bottom_panel, show_bot ? SW_SHOW : SW_HIDE); }
+}
+
+static HWND mk_btn(HWND parent, const wchar_t *txt, int id, int x, int y, int w, int h) {
+    HWND b = CreateWindowW(L"BUTTON", txt, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, x, y, w, h, parent, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(b, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+    return b;
+}
+
+static LRESULT CALLBACK fs_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COMMAND) return SendMessageW(GetParent(hwnd), msg, wp, lp);
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+        HDC dc = (HDC)wp;
+        SetTextColor(dc, RGB(230, 237, 243));
+        SetBkColor(dc, RGB(24, 28, 36));
+        static HBRUSH dark_p = NULL;
+        if (!dark_p) dark_p = CreateSolidBrush(RGB(24, 28, 36));
+        return (LRESULT)dark_p;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    FsState *st = (FsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTW *cs = (CREATESTRUCTW *)lp;
+            st = (FsState *)cs->lpCreateParams;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
+
+            RECT rc; GetClientRect(hwnd, &rc);
+            int w = rc.right, h = rc.bottom;
+
+            st->canvas = xui_canvas_create(hwnd, cs->hInstance, 4001);
+            MoveWindow(st->canvas, 0, 0, w, h, FALSE);
+
+            if (!st->is_mirror) {
+                st->hud_label = CreateWindowW(L"STATIC", L"", WS_CHILD | (g_settings.fs_show_filename ? WS_VISIBLE : 0),
+                                              12, 8, w - 24, 22, hwnd, NULL, cs->hInstance, NULL);
+                SendMessageW(st->hud_label, WM_SETFONT, (WPARAM)g_theme.font_bold, TRUE);
+
+                /* Register dark flyout panel helper class */
+                WNDCLASSEXW pwc; memset(&pwc, 0, sizeof(pwc));
+                pwc.cbSize = sizeof(pwc); pwc.lpfnWndProc = fs_panel_proc;
+                pwc.hInstance = cs->hInstance; pwc.hbrBackground = CreateSolidBrush(RGB(24, 28, 36));
+                pwc.lpszClassName = L"xImageFsFlyout";
+                RegisterClassExW(&pwc);
+
+                /* TOP FLY-OUT: Image strip */
+                st->top_panel = CreateWindowExW(WS_EX_TOPMOST, L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
+                                                0, 0, w, 108, hwnd, NULL, cs->hInstance, NULL);
+                st->top_list = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | LBS_MULTICOLUMN | LBS_NOTIFY | WS_HSCROLL,
+                                             8, 8, w - 16, 92, st->top_panel, (HMENU)4201, cs->hInstance, NULL);
+                SendMessageW(st->top_list, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                SendMessageW(st->top_list, LB_SETCOLUMNWIDTH, 160, 0);
+                for (int i = 0; i < st->count; i++) {
+                    SendMessageW(st->top_list, LB_ADDSTRING, 0, (LPARAM)PathFindFileNameW(st->paths[i]));
+                }
+
+                /* LEFT FLY-OUT: Quick Editing & Retouching */
+                st->left_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
+                                               0, 112, 182, 500, hwnd, NULL, cs->hInstance, NULL);
+                const struct { const wchar_t *t; int id; } lbtns[] = {
+                    {L"Save Edits (Ctrl+S)", FS_BTN_SAVE}, {L"Save As (Quality)...", FS_BTN_SAVEAS},
+                    {L"Undo (Ctrl+Z)", FS_BTN_UNDO},       {L"Resize (11 Filters)...", FS_BTN_RESIZE},
+                    {L"Crop Board (X)", FS_BTN_CROP},      {L"Draw Board (Ctrl+D)", FS_BTN_DRAW},
+                    {L"Rotate Left 90 (L)", FS_BTN_ROTL},  {L"Rotate Right 90 (R)", FS_BTN_ROTR},
+                    {L"Flip Horizontal (H)", FS_BTN_FLIPH},{L"Flip Vertical (V)", FS_BTN_FLIPV},
+                    {L"Adjust Colors/Levels", FS_BTN_ADJUST},{L"Special Effects...", FS_BTN_FX},
+                    {L"Red-Eye Removal", FS_BTN_REDEYE},   {L"Clone Stamp Tool", FS_BTN_CLONE},
+                    {L"Healing Brush Tool", FS_BTN_HEAL},  {L"External Editor (E)", FS_BTN_EXT}
+                };
+                for (int i = 0; i < 16; i++) {
+                    mk_btn(st->left_panel, lbtns[i].t, lbtns[i].id, 8, 8 + i * 30, 166, 26);
+                }
+
+                /* RIGHT FLY-OUT: EXIF, Histogram, JPEG Comment */
+                st->right_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
+                                                w - 285, 112, 285, 470, hwnd, NULL, cs->hInstance, NULL);
+                st->right_exif = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+                                               10, 8, 265, 155, st->right_panel, NULL, cs->hInstance, NULL);
+                SendMessageW(st->right_exif, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                st->right_hist = xui_hist_create(st->right_panel, cs->hInstance, 4202);
+                MoveWindow(st->right_hist, 10, 168, 265, 150, FALSE);
+                st->right_comment = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL,
+                                                    10, 326, 265, 96, st->right_panel, NULL, cs->hInstance, NULL);
+                SendMessageW(st->right_comment, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                mk_btn(st->right_panel, L"Save JPEG Comment (Lossless)", FS_BTN_SAVECOM, 10, 428, 265, 28);
+
+                /* BOTTOM FLY-OUT: Navigation & Controls */
+                st->bottom_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
+                                                 (w - 860) / 2, h - 48, 860, 42, hwnd, NULL, cs->hInstance, NULL);
+                const struct { const wchar_t *t; int id; int w; } bbtns[] = {
+                    {L"|<", FS_BTN_FIRST, 36}, {L"< Prev", FS_BTN_PREV, 60}, {L"Next >", FS_BTN_NEXT, 60}, {L">|", FS_BTN_LAST, 36},
+                    {L"Fit", FS_BTN_FIT, 42},  {L"100%", FS_BTN_100, 48},    {L"-", FS_BTN_ZOUT, 32},      {L"+", FS_BTN_ZIN, 32},
+                    {L"Tag", FS_BTN_TAG, 48},  {L"Slideshow", FS_BTN_SLIDE, 76}, {L"Delete", FS_BTN_DEL, 60},
+                    {L"Exit Full Screen (Esc)", FS_BTN_EXIT, 145}, {L"Quit App", FS_BTN_QUIT, 76}
+                };
+                int bx = 8;
+                for (int i = 0; i < 13; i++) {
+                    mk_btn(st->bottom_panel, bbtns[i].t, bbtns[i].id, bx, 7, bbtns[i].w, 28);
+                    bx += bbtns[i].w + 5;
+                }
+
+                SetTimer(hwnd, 99, 60, NULL); /* Poll cursor position for 4-edge flyouts even over child canvas */
+            }
+
+            if (st->count > 0) fs_load_index(hwnd, st, st->idx, 0);
+            return 0;
+        }
+
+        case WM_TIMER:
+            if (wp == 99 && st) {
+                POINT pt;
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                fs_update_flyouts(hwnd, st, pt.x, pt.y);
+            }
+            return 0;
+
+        case WM_CTLCOLORSTATIC: {
+            HDC dc = (HDC)wp;
+            SetTextColor(dc, RGB(255, 255, 255));
+            SetBkColor(dc, RGB(12, 14, 18));
+            static HBRUSH hb = NULL;
+            if (!hb) hb = CreateSolidBrush(RGB(12, 14, 18));
+            return (LRESULT)hb;
+        }
+
+        case WM_APP_NAV_NEXT: if (st) fs_load_index(hwnd, st, st->idx + 1, 0); return 0;
+        case WM_APP_NAV_PREV: if (st) fs_load_index(hwnd, st, st->idx - 1, 0); return 0;
+
+        case WM_APP_RETOUCH_STROKE: {
+            XRetouchStroke *s = (XRetouchStroke *)lp;
+            if (st && st->session.current && s) {
+                XImage *ed = xedit_clone_or_heal(st->session.current, s);
+                if (ed) { xsession_commit(&st->session, ed); fs_refresh_view(hwnd, st); }
+            }
+            free(s);
+            return 0;
+        }
+
+        case WM_APP_REDEYE_RECT: {
+            RECT *rr = (RECT *)lp;
+            if (st && st->session.current && rr) {
+                XImage *ed = xedit_redeye_removal(st->session.current, rr->left, rr->top, rr->right - rr->left, rr->bottom - rr->top);
+                if (ed) { xsession_commit(&st->session, ed); fs_refresh_view(hwnd, st); }
+            }
+            free(rr);
+            return 0;
+        }
+
+        case WM_KEYDOWN:
+            if (!st) break;
+            if (wp == VK_ESCAPE || wp == VK_RETURN || wp == VK_F11) { DestroyWindow(hwnd); return 0; }
+            if (wp == VK_RIGHT || wp == VK_SPACE || wp == VK_NEXT) {
+                if ((GetKeyState(VK_CONTROL) & 0x8000) && st->frame_cnt > 1) fs_load_index(hwnd, st, st->idx, st->frame_idx + 1);
+                else fs_load_index(hwnd, st, st->idx + 1, 0);
+                return 0;
+            }
+            if (wp == VK_LEFT || wp == VK_BACK || wp == VK_PRIOR) {
+                if ((GetKeyState(VK_CONTROL) & 0x8000) && st->frame_cnt > 1) fs_load_index(hwnd, st, st->idx, st->frame_idx - 1);
+                else fs_load_index(hwnd, st, st->idx - 1, 0);
+                return 0;
+            }
+            if (wp == VK_HOME) { fs_load_index(hwnd, st, 0, 0); return 0; }
+            if (wp == VK_END)  { fs_load_index(hwnd, st, st->count - 1, 0); return 0; }
+            if (wp == VK_OEM_PLUS || wp == VK_ADD) { xui_canvas_zoom_step(st->canvas, 1.25); return 0; }
+            if (wp == VK_OEM_MINUS || wp == VK_SUBTRACT) { xui_canvas_zoom_step(st->canvas, 0.8); return 0; }
+            if (wp == 'L') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_ROTL, 0); return 0; }
+            if (wp == 'R') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_ROTR, 0); return 0; }
+            if (wp == 'H') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_FLIPH, 0); return 0; }
+            if (wp == 'V') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_FLIPV, 0); return 0; }
+            if (wp == 'X') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_CROP, 0); return 0; }
+            if (wp == 'E') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_EXT, 0); return 0; }
+            if (wp == 'S' && !(GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_SLIDE, 0); return 0; }
+            if (wp == 'S' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_SAVE, 0); return 0; }
+            if (wp == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_UNDO, 0); return 0; }
+            if (wp == 'D' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_DRAW, 0); return 0; }
+            if (wp == VK_DELETE) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_DEL, 0); return 0; }
+            break;
+
+        case WM_COMMAND: {
+            if (!st) break;
+            int id = LOWORD(wp);
+            if (id == 4201 && HIWORD(wp) == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(st->top_list, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < st->count && sel != st->idx) fs_load_index(hwnd, st, sel, 0);
+                return 0;
+            }
+            switch (id) {
+                case FS_BTN_FIRST: fs_load_index(hwnd, st, 0, 0); break;
+                case FS_BTN_PREV:  fs_load_index(hwnd, st, st->idx - 1, 0); break;
+                case FS_BTN_NEXT:  fs_load_index(hwnd, st, st->idx + 1, 0); break;
+                case FS_BTN_LAST:  fs_load_index(hwnd, st, st->count - 1, 0); break;
+                case FS_BTN_FIT:   xui_canvas_fit(st->canvas); break;
+                case FS_BTN_100:   xui_canvas_actual_size(st->canvas); break;
+                case FS_BTN_ZIN:   xui_canvas_zoom_step(st->canvas, 1.25); break;
+                case FS_BTN_ZOUT:  xui_canvas_zoom_step(st->canvas, 0.8); break;
+                case FS_BTN_EXIT:  DestroyWindow(hwnd); break;
+                case FS_BTN_QUIT:  PostQuitMessage(0); DestroyWindow(hwnd); break;
+                case FS_BTN_UNDO:  if (xsession_undo(&st->session)) fs_refresh_view(hwnd, st); break;
+                case FS_BTN_SAVE:
+                    if (st->session.current && st->session.source_path[0]) {
+                        ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality);
+                        st->session.is_dirty = false;
+                        fs_refresh_view(hwnd, st);
+                    }
+                    break;
+                case FS_BTN_SAVEAS:
+                    if (st->session.current) {
+                        wchar_t saved[MAX_PATH] = {0};
+                        xui_dlg_save_as_compare(hwnd, st->session.current, st->session.source_path, saved);
+                    }
+                    break;
+                case FS_BTN_ROTL: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 3)); fs_refresh_view(hwnd, st); } break;
+                case FS_BTN_ROTR: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 1)); fs_refresh_view(hwnd, st); } break;
+                case FS_BTN_FLIPH: if (st->session.current) { xsession_commit(&st->session, xedit_flip_h(st->session.current)); fs_refresh_view(hwnd, st); } break;
+                case FS_BTN_FLIPV: if (st->session.current) { xsession_commit(&st->session, xedit_flip_v(st->session.current)); fs_refresh_view(hwnd, st); } break;
+                case FS_BTN_RESIZE: if (st->session.current) { XImage *r = xui_dlg_resize(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case FS_BTN_CROP:   if (st->session.current) { XImage *r = xui_dlg_crop(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case FS_BTN_DRAW:   if (st->session.current) { XImage *r = xui_dlg_draw(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case FS_BTN_ADJUST: if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 0, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case FS_BTN_FX:     if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case FS_BTN_REDEYE: xui_canvas_set_tool(st->canvas, CANVAS_TOOL_REDEYE); break;
+                case FS_BTN_CLONE:  xui_canvas_set_tool(st->canvas, CANVAS_TOOL_CLONE); break;
+                case FS_BTN_HEAL:   xui_canvas_set_tool(st->canvas, CANVAS_TOOL_HEAL); break;
+                case FS_BTN_EXT:    if (g_settings.editor_count > 0 && st->session.source_path[0]) xexternal_launch(&g_settings.editors[0], st->session.source_path); break;
+                case FS_BTN_TAG:
+                    if (st->session.source_path[0]) {
+                        bool t = false; int r = 0, o = 0;
+                        xdb_get_meta(st->session.source_path, &t, &r, &o);
+                        xdb_set_meta(st->session.source_path, !t, r, o);
+                        fs_load_index(hwnd, st, st->idx, st->frame_idx);
+                    }
+                    break;
+                case FS_BTN_SLIDE:
+                    xui_dlg_slideshow(hwnd, (const wchar_t **)st->paths, st->count);
+                    break;
+                case FS_BTN_DEL:
+                    if (st->count > 0 && MessageBoxW(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        DeleteFileW(st->paths[st->idx]);
+                        free(st->paths[st->idx]);
+                        memmove(&st->paths[st->idx], &st->paths[st->idx + 1], sizeof(wchar_t *) * (st->count - st->idx - 1));
+                        st->count--;
+                        if (st->count <= 0) DestroyWindow(hwnd);
+                        else fs_load_index(hwnd, st, st->idx < st->count ? st->idx : st->count - 1, 0);
+                    }
+                    break;
+                case FS_BTN_SAVECOM:
+                    if (st->right_comment && xmeta_is_jpeg(st->session.source_path)) {
+                        wchar_t wcom[1024]; char u8[1024];
+                        GetWindowTextW(st->right_comment, wcom, 1024);
+                        WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, 1024, NULL, NULL);
+                        xmeta_write_jpeg_comment_lossless(st->session.source_path, u8);
+                        MessageBoxW(hwnd, L"JPEG comment saved losslessly.", L"xImage", MB_OK);
+                    }
+                    break;
+            }
+            SetFocus(hwnd);
+            return 0;
+        }
+
+        case WM_DESTROY:
+            if (st) {
+                KillTimer(hwnd, 99);
+                xsession_free(&st->session);
+                for (int i = 0; i < st->count; i++) free(st->paths[i]);
+                free(st->paths);
+                free(st);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void register_fs_class(HINSTANCE hInst) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = fs_wndproc;
+    wc.hInstance = hInst;
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    wc.lpszClassName = FS_CLASS;
+    RegisterClassExW(&wc);
+}
+
+void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start_idx, const wchar_t *folder, const RECT *monitor_rect) {
+    HINSTANCE hInst = GetModuleHandleW(NULL);
+    register_fs_class(hInst);
+
+    FsState *st = (FsState *)calloc(1, sizeof(FsState));
+    st->count = count;
+    st->idx = start_idx;
+    if (folder) wcscpy_s(st->folder, MAX_PATH, folder);
+    if (count > 0) {
+        st->paths = (wchar_t **)calloc((size_t)count, sizeof(wchar_t *));
+        for (int i = 0; i < count; i++) st->paths[i] = _wcsdup(paths[i]);
+    }
+
+    int x = 0, y = 0, w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    if (monitor_rect) { x = monitor_rect->left; y = monitor_rect->top; w = monitor_rect->right - monitor_rect->left; h = monitor_rect->bottom - monitor_rect->top; }
+
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, FS_CLASS, L"xImage Full Screen", WS_POPUP | WS_VISIBLE,
+                                x, y, w, h, owner, NULL, hInst, st);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+
+    /* Modal message loop for full-screen session */
+    EnableWindow(owner, FALSE);
+    MSG msg;
+    while (IsWindow(hwnd) && GetMessageW(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    EnableWindow(owner, TRUE);
+    SetForegroundWindow(owner);
+}
+
+HWND xui_fullscreen_open_mirror(HWND owner, const RECT *monitor_rect) {
+    HINSTANCE hInst = GetModuleHandleW(NULL);
+    register_fs_class(hInst);
+    FsState *st = (FsState *)calloc(1, sizeof(FsState));
+    st->is_mirror = true;
+    int x = monitor_rect->left, y = monitor_rect->top;
+    int w = monitor_rect->right - monitor_rect->left, h = monitor_rect->bottom - monitor_rect->top;
+    return CreateWindowExW(0, FS_CLASS, L"xImage Secondary Monitor", WS_POPUP | WS_VISIBLE,
+                           x, y, w, h, owner, NULL, hInst, st);
+}
+
+void xui_fullscreen_mirror_show(HWND fs_hwnd, const wchar_t *path) {
+    if (!fs_hwnd || !IsWindow(fs_hwnd) || !path) return;
+    FsState *st = (FsState *)GetWindowLongPtrW(fs_hwnd, GWLP_USERDATA);
+    if (!st) return;
+    XImage *im = ximg_load(path, 0, g_settings.auto_rotate_exif);
+    if (im) {
+        xui_canvas_set_image(st->canvas, im, true);
+        ximg_free(im);
+    }
+}

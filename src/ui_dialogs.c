@@ -1,0 +1,1411 @@
+#include "ximage.h"
+#include "resource.h"
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shellapi.h>
+#include <mmsystem.h>
+#include <windowsx.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ==================== Modal Helper Utilities ==================== */
+
+static void run_modal(HWND owner, HWND dlg) {
+    xtheme_apply_window(dlg);
+    ShowWindow(dlg, SW_SHOW);
+    UpdateWindow(dlg);
+    if (owner) EnableWindow(owner, FALSE);
+    MSG msg;
+    while (IsWindow(dlg) && GetMessageW(&msg, NULL, 0, 0)) {
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (owner) {
+        EnableWindow(owner, TRUE);
+        SetForegroundWindow(owner);
+    }
+}
+
+static LRESULT handle_common_ctlcolor(UINT msg, WPARAM wp) {
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+        SetTextColor((HDC)wp, g_theme.text_primary);
+        SetBkColor((HDC)wp, g_theme.win_bg);
+        return (LRESULT)g_theme.br_win_bg;
+    }
+    if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
+        SetTextColor((HDC)wp, g_theme.text_primary);
+        SetBkColor((HDC)wp, g_theme.input_bg);
+        return (LRESULT)g_theme.br_input_bg;
+    }
+    return 0;
+}
+
+static HWND add_lbl(HWND p, const wchar_t *t, int x, int y, int w, int h) {
+    HWND c = CreateWindowW(L"STATIC", t, WS_CHILD | WS_VISIBLE, x, y, w, h, p, NULL, NULL, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    return c;
+}
+static HWND add_edit(HWND p, const wchar_t *t, int id, int x, int y, int w, int h, DWORD extra) {
+    HWND c = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | extra, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    return c;
+}
+static HWND add_btn(HWND p, const wchar_t *t, int id, int x, int y, int w, int h) {
+    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    return c;
+}
+static HWND add_chk(HWND p, const wchar_t *t, int id, int x, int y, int w, int h, bool chk) {
+    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    SendMessageW(c, BM_SETCHECK, chk ? BST_CHECKED : BST_UNCHECKED, 0);
+    return c;
+}
+static HWND add_cmb(HWND p, int id, int x, int y, int w, int h) {
+    HWND c = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    return c;
+}
+static HWND add_slider(HWND p, int id, int x, int y, int w, int h, int mn, int mx, int val) {
+    HWND c = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    SendMessageW(c, TBM_SETRANGE, TRUE, MAKELONG(mn, mx));
+    SendMessageW(c, TBM_SETPOS, TRUE, val);
+    return c;
+}
+
+static void register_dlg_class(const wchar_t *cls, WNDPROC proc) {
+    WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc); wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(NULL);
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW); wc.lpszClassName = cls;
+    RegisterClassExW(&wc);
+}
+
+static void center_rect(HWND owner, int w, int h, int *ox, int *oy) {
+    RECT rc;
+    if (owner && GetWindowRect(owner, &rc)) {
+        *ox = rc.left + (rc.right - rc.left - w) / 2;
+        *oy = rc.top + (rc.bottom - rc.top - h) / 2;
+    } else {
+        *ox = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+        *oy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    }
+}
+
+/* ==================== 1. Simple Input Dialog ==================== */
+
+typedef struct { wchar_t *buf; size_t cap; bool ok; HWND edit; } InputState;
+
+static LRESULT CALLBACK input_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    InputState *st = (InputState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_COMMAND) {
+        if (LOWORD(wp) == IDOK && st) { GetWindowTextW(st->edit, st->buf, (int)st->cap); st->ok = true; DestroyWindow(hwnd); return 0; }
+        if (LOWORD(wp) == IDCANCEL) { DestroyWindow(hwnd); return 0; }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt, wchar_t *buf, size_t cap) {
+    register_dlg_class(L"xImgInputDlg", input_proc);
+    int x, y; center_rect(owner, 420, 155, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgInputDlg", title, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 420, 155, owner, NULL, NULL, NULL);
+    InputState st = { buf, cap, false, NULL };
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+    add_lbl(dlg, prompt, 14, 14, 380, 20);
+    st.edit = add_edit(dlg, buf, 101, 14, 38, 380, 26, 0);
+    add_btn(dlg, L"OK", IDOK, 224, 80, 80, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 314, 80, 80, 28);
+    SetFocus(st.edit);
+    run_modal(owner, dlg);
+    return st.ok;
+}
+
+/* ==================== 2. Resize / Resample (11 Algorithms) ==================== */
+
+typedef struct { const XImage *src; XImage *result; HWND edW, edH, chkAsp, cmbAlg; bool updating; } ResizeState;
+
+static LRESULT CALLBACK resize_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    ResizeState *st = (ResizeState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp), code = HIWORD(wp);
+        if (!st->updating && code == EN_CHANGE && (id == 101 || id == 102) &&
+            SendMessageW(st->chkAsp, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+            wchar_t b[32]; GetWindowTextW(id == 101 ? st->edW : st->edH, b, 32);
+            int val = _wtoi(b);
+            if (val > 0) {
+                st->updating = true;
+                if (id == 101) {
+                    int nh = (int)(val * (double)st->src->height / st->src->width + 0.5);
+                    _snwprintf_s(b, 32, _TRUNCATE, L"%d", nh > 0 ? nh : 1);
+                    SetWindowTextW(st->edH, b);
+                } else {
+                    int nw = (int)(val * (double)st->src->width / st->src->height + 0.5);
+                    _snwprintf_s(b, 32, _TRUNCATE, L"%d", nw > 0 ? nw : 1);
+                    SetWindowTextW(st->edW, b);
+                }
+                st->updating = false;
+            }
+        }
+        if (id == IDOK) {
+            wchar_t bw[32], bh[32];
+            GetWindowTextW(st->edW, bw, 32); GetWindowTextW(st->edH, bh, 32);
+            int nw = _wtoi(bw), nh = _wtoi(bh);
+            int alg = (int)SendMessageW(st->cmbAlg, CB_GETCURSEL, 0, 0);
+            if (nw > 0 && nh > 0) st->result = xedit_resize(st->src, nw, nh, (XResampleAlg)alg);
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (id == IDCANCEL) { DestroyWindow(hwnd); return 0; }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+XImage *xui_dlg_resize(HWND owner, const XImage *src) {
+    register_dlg_class(L"xImgResizeDlg", resize_proc);
+    int x, y; center_rect(owner, 430, 260, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgResizeDlg", L"Resize / Resample (11 Algorithms)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 430, 260, owner, NULL, NULL, NULL);
+    ResizeState st; memset(&st, 0, sizeof(st)); st.src = src;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    wchar_t info[64], sw[32], sh[32];
+    _snwprintf_s(info, 64, _TRUNCATE, L"Original Dimensions: %d x %d px", src->width, src->height);
+    _snwprintf_s(sw, 32, _TRUNCATE, L"%d", src->width);
+    _snwprintf_s(sh, 32, _TRUNCATE, L"%d", src->height);
+    add_lbl(dlg, info, 16, 14, 380, 20);
+    add_lbl(dlg, L"Width:", 16, 48, 50, 20);  st.edW = add_edit(dlg, sw, 101, 70, 45, 95, 24, ES_NUMBER);
+    add_lbl(dlg, L"Height:", 185, 48, 50, 20); st.edH = add_edit(dlg, sh, 102, 240, 45, 95, 24, ES_NUMBER);
+    st.chkAsp = add_chk(dlg, L"Preserve aspect ratio", 103, 16, 82, 220, 22, true);
+    add_lbl(dlg, L"Resampling Algorithm (11 options):", 16, 114, 300, 20);
+    st.cmbAlg = add_cmb(dlg, 104, 16, 138, 380, 240);
+    for (int i = 0; i < RESAMPLE_COUNT; i++) SendMessageW(st.cmbAlg, CB_ADDSTRING, 0, (LPARAM)xedit_resample_name((XResampleAlg)i));
+    SendMessageW(st.cmbAlg, CB_SETCURSEL, (WPARAM)g_settings.default_resample, 0);
+
+    add_btn(dlg, L"Apply Resize", IDOK, 200, 182, 105, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 315, 182, 80, 28);
+    run_modal(owner, dlg);
+    return st.result;
+}
+
+/* ==================== 3. Interactive Crop Board ==================== */
+
+typedef struct {
+    const XImage *src; XImage *result;
+    HWND cmb_ratio, lbl_info;
+    bool drag; POINT p1, p2; double aspect;
+    RECT img_rect;
+} CropState;
+
+static LRESULT CALLBACK crop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    CropState *st = (CropState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        FillRect(mem, &rc, g_theme.br_win_bg);
+
+        RECT area = { 10, 10, rc.right - 10, rc.bottom - 52 };
+        HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg); FillRect(mem, &area, cbg); DeleteObject(cbg);
+
+        int aw = area.right - area.left, ah = area.bottom - area.top;
+        double sc = (double)aw / st->src->width;
+        if ((double)ah / st->src->height < sc) sc = (double)ah / st->src->height;
+        int dw = (int)(st->src->width * sc), dh = (int)(st->src->height * sc);
+        st->img_rect.left = area.left + (aw - dw) / 2;
+        st->img_rect.top = area.top + (ah - dh) / 2;
+        st->img_rect.right = st->img_rect.left + dw;
+        st->img_rect.bottom = st->img_rect.top + dh;
+        ximg_draw_to_hdc(mem, st->src, st->img_rect.left, st->img_rect.top, dw, dh, true);
+
+        if (abs(st->p2.x - st->p1.x) > 2 && abs(st->p2.y - st->p1.y) > 2) {
+            HPEN pen = CreatePen(PS_SOLID, 2, RGB(56, 189, 248));
+            HGDIOBJ op = SelectObject(mem, pen), ob2 = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
+            Rectangle(mem, st->p1.x, st->p1.y, st->p2.x, st->p2.y);
+            SelectObject(mem, ob2); SelectObject(mem, op); DeleteObject(pen);
+        }
+
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN && st) {
+        st->drag = true; SetCapture(hwnd);
+        st->p1.x = st->p2.x = GET_X_LPARAM(lp);
+        st->p1.y = st->p2.y = GET_Y_LPARAM(lp);
+        return 0;
+    }
+    if (msg == WM_MOUSEMOVE && st && st->drag) {
+        int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
+        if (st->aspect > 0.0) {
+            int dx = mx - st->p1.x;
+            int dy = (int)(abs(dx) / st->aspect) * (my >= st->p1.y ? 1 : -1);
+            my = st->p1.y + dy;
+        }
+        st->p2.x = mx; st->p2.y = my;
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP && st && st->drag) { st->drag = false; ReleaseCapture(); return 0; }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 201 && HIWORD(wp) == CBN_SELCHANGE) {
+            static const double ratios[] = { 0.0, 1.0, 4.0/3.0, 1.5, 16.0/9.0, 1.25, 0.7071, 8.5/11.0 };
+            int sel = (int)SendMessageW(st->cmb_ratio, CB_GETCURSEL, 0, 0);
+            st->aspect = (sel >= 0 && sel < 8) ? ratios[sel] : 0.0;
+        } else if (id == IDOK) {
+            int dw = st->img_rect.right - st->img_rect.left;
+            int dh = st->img_rect.bottom - st->img_rect.top;
+            if (dw > 0 && dh > 0 && abs(st->p2.x - st->p1.x) > 4 && abs(st->p2.y - st->p1.y) > 4) {
+                int lx = st->p1.x < st->p2.x ? st->p1.x : st->p2.x;
+                int ty = st->p1.y < st->p2.y ? st->p1.y : st->p2.y;
+                int rx = st->p1.x > st->p2.x ? st->p1.x : st->p2.x;
+                int by = st->p1.y > st->p2.y ? st->p1.y : st->p2.y;
+                int ix = (int)((lx - st->img_rect.left) * (double)st->src->width / dw);
+                int iy = (int)((ty - st->img_rect.top) * (double)st->src->height / dh);
+                int iw = (int)((rx - lx) * (double)st->src->width / dw);
+                int ih = (int)((by - ty) * (double)st->src->height / dh);
+                st->result = xedit_crop(st->src, ix, iy, iw, ih);
+            }
+            DestroyWindow(hwnd);
+        } else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+XImage *xui_dlg_crop(HWND owner, const XImage *src) {
+    register_dlg_class(L"xImgCropDlg", crop_proc);
+    int x, y; center_rect(owner, 920, 660, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgCropDlg", L"Crop Board (Drag to select region)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 920, 660, owner, NULL, NULL, NULL);
+    CropState st; memset(&st, 0, sizeof(st)); st.src = src;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    RECT rc; GetClientRect(dlg, &rc);
+    add_lbl(dlg, L"Aspect Ratio:", 12, rc.bottom - 36, 85, 22);
+    st.cmb_ratio = add_cmb(dlg, 201, 100, rc.bottom - 38, 170, 200);
+    const wchar_t *rn[] = { L"Freeform", L"1:1 Square", L"4:3", L"3:2 Photo", L"16:9 Wide", L"5:4", L"Paper A4", L"Paper Letter" };
+    for (int i = 0; i < 8; i++) SendMessageW(st.cmb_ratio, CB_ADDSTRING, 0, (LPARAM)rn[i]);
+    SendMessageW(st.cmb_ratio, CB_SETCURSEL, 0, 0);
+    add_btn(dlg, L"Apply Crop", IDOK, rc.right - 205, rc.bottom - 40, 100, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 95, rc.bottom - 40, 82, 28);
+    run_modal(owner, dlg);
+    return st.result;
+}
+
+/* ==================== 4. Interactive Draw Board ==================== */
+
+typedef struct {
+    const XImage *src; XImage *preview; XImage *result;
+    XAnnotation annots[XIMAGE_MAX_ANNOTS]; int count;
+    XAnnotation draft; bool drawing;
+    HWND cmb_tool, cmb_col, ed_text, chk_shadow;
+    RECT img_rect;
+} DrawBoardState;
+
+static COLORREF draw_pick_color(int idx) {
+    static const COLORREF cols[] = { RGB(255,45,45), RGB(250,204,21), RGB(59,130,246), RGB(34,197,94), RGB(255,255,255), RGB(17,17,17) };
+    return (idx >= 0 && idx < 6) ? cols[idx] : cols[0];
+}
+
+static void draw_rebuild_preview(DrawBoardState *st) {
+    ximg_free(st->preview);
+    XAnnotation tmp[XIMAGE_MAX_ANNOTS + 1];
+    memcpy(tmp, st->annots, sizeof(XAnnotation) * (size_t)st->count);
+    int tot = st->count;
+    if (st->drawing) tmp[tot++] = st->draft;
+    st->preview = xedit_render_annotations(st->src, tmp, tot);
+}
+
+static POINT draw_to_img(DrawBoardState *st, int mx, int my) {
+    int dw = st->img_rect.right - st->img_rect.left;
+    int dh = st->img_rect.bottom - st->img_rect.top;
+    POINT p = {0, 0};
+    if (dw <= 0 || dh <= 0) return p;
+    p.x = (LONG)((mx - st->img_rect.left) * (double)st->src->width / dw);
+    p.y = (LONG)((my - st->img_rect.top) * (double)st->src->height / dh);
+    return p;
+}
+
+static LRESULT CALLBACK draw_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    DrawBoardState *st = (DrawBoardState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        FillRect(mem, &rc, g_theme.br_win_bg);
+        RECT area = { 10, 44, rc.right - 10, rc.bottom - 50 };
+        HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg); FillRect(mem, &area, cbg); DeleteObject(cbg);
+        const XImage *show = st->preview ? st->preview : st->src;
+        int aw = area.right - area.left, ah = area.bottom - area.top;
+        double sc = (double)aw / show->width; if ((double)ah / show->height < sc) sc = (double)ah / show->height;
+        int dw = (int)(show->width * sc), dh = (int)(show->height * sc);
+        st->img_rect.left = area.left + (aw - dw)/2; st->img_rect.top = area.top + (ah - dh)/2;
+        st->img_rect.right = st->img_rect.left + dw; st->img_rect.bottom = st->img_rect.top + dh;
+        ximg_draw_to_hdc(mem, show, st->img_rect.left, st->img_rect.top, dw, dh, true);
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN && st) {
+        int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
+        if (my < 44) return 0;
+        POINT ip = draw_to_img(st, mx, my);
+        memset(&st->draft, 0, sizeof(st->draft));
+        st->draft.tool = (XAnnotTool)SendMessageW(st->cmb_tool, CB_GETCURSEL, 0, 0);
+        st->draft.color = draw_pick_color((int)SendMessageW(st->cmb_col, CB_GETCURSEL, 0, 0));
+        st->draft.stroke_width = st->src->width / 250 + 3;
+        st->draft.shadow = SendMessageW(st->chk_shadow, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        GetWindowTextW(st->ed_text, st->draft.text, 128);
+        st->draft.x1 = st->draft.x2 = ip.x;
+        st->draft.y1 = st->draft.y2 = ip.y;
+        if (st->draft.tool == ANNOT_TEXT) {
+            if (st->count < XIMAGE_MAX_ANNOTS) st->annots[st->count++] = st->draft;
+            draw_rebuild_preview(st); InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        st->drawing = true; SetCapture(hwnd);
+        return 0;
+    }
+    if (msg == WM_MOUSEMOVE && st && st->drawing) {
+        POINT ip = draw_to_img(st, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        st->draft.x2 = ip.x; st->draft.y2 = ip.y;
+        if (st->draft.tool == ANNOT_FREEHAND) {
+            st->draft.pts = (POINT *)realloc(st->draft.pts, sizeof(POINT) * (size_t)(st->draft.pt_count + 1));
+            st->draft.pts[st->draft.pt_count++] = ip;
+        }
+        draw_rebuild_preview(st); InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP && st && st->drawing) {
+        st->drawing = false; ReleaseCapture();
+        if (st->count < XIMAGE_MAX_ANNOTS) st->annots[st->count++] = st->draft;
+        else free(st->draft.pts);
+        draw_rebuild_preview(st); InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 301 && st->count > 0) { free(st->annots[--st->count].pts); draw_rebuild_preview(st); InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == 302) { for (int i = 0; i < st->count; i++) free(st->annots[i].pts); st->count = 0; draw_rebuild_preview(st); InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDOK) { st->result = xedit_render_annotations(st->src, st->annots, st->count); DestroyWindow(hwnd); }
+        else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+XImage *xui_dlg_draw(HWND owner, const XImage *src) {
+    register_dlg_class(L"xImgDrawDlg", draw_proc);
+    int x, y; center_rect(owner, 980, 680, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgDrawDlg", L"Draw Board - Annotate Image", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 980, 680, owner, NULL, NULL, NULL);
+    DrawBoardState st; memset(&st, 0, sizeof(st)); st.src = src;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    RECT rc; GetClientRect(dlg, &rc);
+    st.cmb_tool = add_cmb(dlg, 201, 10, 8, 120, 200);
+    const wchar_t *tn[] = { L"Arrow", L"Line", L"Rectangle", L"Oval", L"Highlight", L"Text", L"Callout", L"Freehand" };
+    for (int i = 0; i < 8; i++) SendMessageW(st.cmb_tool, CB_ADDSTRING, 0, (LPARAM)tn[i]);
+    SendMessageW(st.cmb_tool, CB_SETCURSEL, 0, 0);
+
+    st.cmb_col = add_cmb(dlg, 202, 138, 8, 95, 180);
+    const wchar_t *cn[] = { L"Red", L"Yellow", L"Blue", L"Green", L"White", L"Black" };
+    for (int i = 0; i < 6; i++) SendMessageW(st.cmb_col, CB_ADDSTRING, 0, (LPARAM)cn[i]);
+    SendMessageW(st.cmb_col, CB_SETCURSEL, 0, 0);
+
+    add_lbl(dlg, L"Text:", 244, 11, 36, 20);
+    st.ed_text = add_edit(dlg, L"Annotation", 203, 282, 8, 170, 24, 0);
+    st.chk_shadow = add_chk(dlg, L"Shadow", 204, 464, 9, 75, 22, true);
+    add_btn(dlg, L"Undo", 301, 550, 7, 65, 26);
+    add_btn(dlg, L"Clear", 302, 622, 7, 65, 26);
+
+    add_btn(dlg, L"Apply Annotations", IDOK, rc.right - 230, rc.bottom - 38, 130, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    run_modal(owner, dlg);
+    for (int i = 0; i < st.count; i++) free(st.annots[i].pts);
+    ximg_free(st.preview);
+    return st.result;
+}
+
+/* ==================== 5. Adjust Colors / Lighting / Levels / Curves / Effects ==================== */
+
+typedef struct {
+    const XImage *full_src; XImage *prev_src; XImage *prev_out; XImage *result;
+    int mode; /* 0=Lighting,1=Colors,2=Levels,3=Curves,4=Sharpen/Blur,5=SpecialFX */
+    XSpecialEffect fx;
+    HWND cmb_mode, cmb_fx, sl[6];
+} AdjustState;
+
+static XImage *adjust_apply_to(AdjustState *st, const XImage *in) {
+    int v[6];
+    for (int i = 0; i < 6; i++) v[i] = (int)SendMessageW(st->sl[i], TBM_GETPOS, 0, 0);
+
+    switch (st->mode) {
+        case 0: {
+            XLightingOpts o = { v[0] - 100.0, v[1] - 100.0, v[2] - 100.0, v[3] - 100.0 };
+            return xedit_lighting(in, &o);
+        }
+        case 1: {
+            XColorOpts o; memset(&o, 0, sizeof(o));
+            o.brightness = v[0] - 100.0; o.contrast = v[1] - 100.0;
+            o.gamma = 0.2 + (v[2] / 100.0) * 1.6;
+            o.red = v[3] - 100.0; o.green = v[4] - 100.0; o.blue = v[5] - 100.0;
+            return xedit_colors(in, &o);
+        }
+        case 2: {
+            XLevelsOpts o = { v[0], 0.2 + (v[1] / 100.0) * 1.6, v[2] < v[0] + 5 ? v[0] + 5 : v[2], v[3], v[4], 0 };
+            return xedit_levels(in, &o);
+        }
+        case 3: {
+            XCurvesOpts o;
+            o.y[0] = v[0]; o.y[1] = v[1]; o.y[2] = v[2]; o.y[3] = v[3]; o.y[4] = v[4];
+            return xedit_curves(in, &o);
+        }
+        case 4:
+            return (v[1] > 100) ? xedit_blur(in, (v[1] - 100) / 10 + 1) : xedit_sharpen(in, v[0] / 40.0);
+        default: {
+            XSpecialFxOpts o = { st->fx, v[0] / 8 + 2, v[1] - 100, RGB(255,255,255), RGB(0,0,0) };
+            return xedit_special_effect(in, &o);
+        }
+    }
+}
+
+static void adjust_reset_sliders(AdjustState *st) {
+    for (int i = 0; i < 6; i++) SendMessageW(st->sl[i], TBM_SETRANGE, TRUE, MAKELONG(0, 200));
+    if (st->mode == 2) {
+        SendMessageW(st->sl[0], TBM_SETRANGE, TRUE, MAKELONG(0, 240)); SendMessageW(st->sl[0], TBM_SETPOS, TRUE, 0);
+        SendMessageW(st->sl[1], TBM_SETPOS, TRUE, 50);
+        SendMessageW(st->sl[2], TBM_SETRANGE, TRUE, MAKELONG(15, 255)); SendMessageW(st->sl[2], TBM_SETPOS, TRUE, 255);
+        SendMessageW(st->sl[3], TBM_SETRANGE, TRUE, MAKELONG(0, 255)); SendMessageW(st->sl[3], TBM_SETPOS, TRUE, 0);
+        SendMessageW(st->sl[4], TBM_SETRANGE, TRUE, MAKELONG(0, 255)); SendMessageW(st->sl[4], TBM_SETPOS, TRUE, 255);
+        SendMessageW(st->sl[5], TBM_SETPOS, TRUE, 100);
+    } else if (st->mode == 3) {
+        int defs[5] = { 0, 64, 128, 192, 255 };
+        for (int i = 0; i < 5; i++) {
+            SendMessageW(st->sl[i], TBM_SETRANGE, TRUE, MAKELONG(0, 255));
+            SendMessageW(st->sl[i], TBM_SETPOS, TRUE, defs[i]);
+        }
+    } else if (st->mode == 1) {
+        for (int i = 0; i < 6; i++) SendMessageW(st->sl[i], TBM_SETPOS, TRUE, i == 2 ? 50 : 100);
+    } else if (st->mode == 5) {
+        SendMessageW(st->sl[0], TBM_SETPOS, TRUE, 64);
+        SendMessageW(st->sl[1], TBM_SETPOS, TRUE, 140);
+    } else {
+        for (int i = 0; i < 6; i++) SendMessageW(st->sl[i], TBM_SETPOS, TRUE, 100);
+    }
+}
+
+static LRESULT CALLBACK adjust_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    AdjustState *st = (AdjustState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        FillRect(mem, &rc, g_theme.br_win_bg);
+
+        /* Side-by-side Original vs Live Preview */
+        int px = 270, pw = (rc.right - 290) / 2, ph = rc.bottom - 70;
+        const XImage *imgs[2] = { st->prev_src, st->prev_out ? st->prev_out : st->prev_src };
+        const wchar_t *titles[2] = { L"Original", L"Live Preview" };
+        for (int k = 0; k < 2; k++) {
+            RECT box = { px + k * (pw + 8), 28, px + k * (pw + 8) + pw, 28 + ph };
+            HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg); FillRect(mem, &box, cbg); DeleteObject(cbg);
+            SetBkMode(mem, TRANSPARENT); SetTextColor(mem, g_theme.text_primary); SelectObject(mem, g_theme.font_bold);
+            TextOutW(mem, box.left + 6, 8, titles[k], (int)wcslen(titles[k]));
+            double sc = (double)pw / imgs[k]->width; if ((double)ph / imgs[k]->height < sc) sc = (double)ph / imgs[k]->height;
+            int dw = (int)(imgs[k]->width * sc), dh = (int)(imgs[k]->height * sc);
+            ximg_draw_to_hdc(mem, imgs[k], box.left + (pw - dw)/2, box.top + (ph - dh)/2, dw, dh, true);
+        }
+
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_HSCROLL && st) {
+        ximg_free(st->prev_out);
+        st->prev_out = adjust_apply_to(st, st->prev_src);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 201 && HIWORD(wp) == CBN_SELCHANGE) {
+            st->mode = (int)SendMessageW(st->cmb_mode, CB_GETCURSEL, 0, 0);
+            adjust_reset_sliders(st);
+            ximg_free(st->prev_out); st->prev_out = adjust_apply_to(st, st->prev_src);
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (id == 202 && HIWORD(wp) == CBN_SELCHANGE) {
+            st->fx = (XSpecialEffect)SendMessageW(st->cmb_fx, CB_GETCURSEL, 0, 0);
+            ximg_free(st->prev_out); st->prev_out = adjust_apply_to(st, st->prev_src);
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (id == 301) {
+            adjust_reset_sliders(st);
+            ximg_free(st->prev_out); st->prev_out = adjust_apply_to(st, st->prev_src);
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (id == IDOK) {
+            st->result = adjust_apply_to(st, st->full_src);
+            DestroyWindow(hwnd);
+        } else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+XImage *xui_dlg_adjust_effects(HWND owner, const XImage *src, int initial_tab, XSpecialEffect initial_fx) {
+    register_dlg_class(L"xImgAdjustDlg", adjust_proc);
+    int x, y; center_rect(owner, 1020, 620, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgAdjustDlg", L"Adjustments & Special Effects", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 1020, 620, owner, NULL, NULL, NULL);
+    AdjustState st; memset(&st, 0, sizeof(st));
+    st.full_src = src; st.mode = initial_tab; st.fx = initial_fx;
+    st.prev_src = (src->width > 480 || src->height > 480)
+        ? xedit_resize(src, src->width > src->height ? 480 : (int)(480.0 * src->width / src->height),
+                       src->height >= src->width ? 480 : (int)(480.0 * src->height / src->width), RESAMPLE_BILINEAR)
+        : ximg_clone(src);
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    add_lbl(dlg, L"Adjustment Mode:", 12, 10, 240, 20);
+    st.cmb_mode = add_cmb(dlg, 201, 12, 32, 240, 200);
+    const wchar_t *mn[] = { L"Lighting (Shadows/Highlights)", L"Colors (Bright/Contrast/Gamma/RGB)", L"Levels (Black/Mid/White)", L"Curves (5-Point Tone)", L"Sharpen / Gaussian Blur", L"Special Effects (6 Effects)" };
+    for (int i = 0; i < 6; i++) SendMessageW(st.cmb_mode, CB_ADDSTRING, 0, (LPARAM)mn[i]);
+    SendMessageW(st.cmb_mode, CB_SETCURSEL, initial_tab, 0);
+
+    add_lbl(dlg, L"Special Effect:", 12, 66, 240, 20);
+    st.cmb_fx = add_cmb(dlg, 202, 12, 88, 240, 200);
+    const wchar_t *fn[] = { L"Drop Shadow", L"Framing / Mat Border", L"Bump Map (Relief)", L"Pencil Sketch", L"Oil Painting", L"Lens / Spherize" };
+    for (int i = 0; i < 6; i++) SendMessageW(st.cmb_fx, CB_ADDSTRING, 0, (LPARAM)fn[i]);
+    SendMessageW(st.cmb_fx, CB_SETCURSEL, (WPARAM)initial_fx, 0);
+
+    const wchar_t *sl_lbls[6] = { L"Param 1 (Shadows / Bright / Black / Radius):", L"Param 2 (Highlights / Contrast / Gamma / Blur):",
+                                  L"Param 3 (Contrast / Gamma / White / Mid):", L"Param 4 (Saturation / Red / OutBlk / Hi):",
+                                  L"Param 5 (Green / OutWht / Whites):", L"Param 6 (Blue Channel):" };
+    for (int i = 0; i < 6; i++) {
+        add_lbl(dlg, sl_lbls[i], 12, 128 + i * 62, 245, 18);
+        st.sl[i] = add_slider(dlg, 400 + i, 12, 148 + i * 62, 240, 28, 0, 200, 100);
+    }
+    adjust_reset_sliders(&st);
+    st.prev_out = adjust_apply_to(&st, st.prev_src);
+
+    RECT rc; GetClientRect(dlg, &rc);
+    add_btn(dlg, L"Reset", 301, 12, rc.bottom - 38, 80, 28);
+    add_btn(dlg, L"Apply Changes", IDOK, rc.right - 220, rc.bottom - 38, 120, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    run_modal(owner, dlg);
+    ximg_free(st.prev_src); ximg_free(st.prev_out);
+    return st.result;
+}
+
+/* ==================== 6. Save As Side-by-Side Quality Comparison ==================== */
+
+typedef struct {
+    const XImage *src; const wchar_t *src_path; wchar_t *out_saved; bool ok;
+    HWND cmb_fmt, sl_qual, lbl_size;
+    uint8_t *encoded; size_t encoded_sz;
+    XImage *comp_prev;
+} SaveAsState;
+
+static void saveas_recompute(SaveAsState *st) {
+    free(st->encoded); st->encoded = NULL; st->encoded_sz = 0;
+    ximg_free(st->comp_prev); st->comp_prev = NULL;
+
+    const wchar_t *exts[] = { L".jpg", L".png", L".bmp", L".tif", L".gif", L".tga", L".pdf" };
+    int fi = (int)SendMessageW(st->cmb_fmt, CB_GETCURSEL, 0, 0);
+    if (fi < 0 || fi >= 7) fi = 0;
+    int q = (int)SendMessageW(st->sl_qual, TBM_GETPOS, 0, 0);
+
+    st->encoded = ximg_encode_memory(st->src, exts[fi], q, &st->encoded_sz);
+    wchar_t buf[128];
+    _snwprintf_s(buf, 128, _TRUNCATE, L"Quality: %d%%   |   Estimated Output Size: %.1f KB (%zu bytes)",
+                 q, st->encoded_sz / 1024.0, st->encoded_sz);
+    SetWindowTextW(st->lbl_size, buf);
+
+    if (st->encoded && st->encoded_sz > 0 && fi != 6) {
+        wchar_t tmp[MAX_PATH], tf[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        _snwprintf_s(tf, MAX_PATH, _TRUNCATE, L"%sximg_qprev%s", tmp, exts[fi]);
+        FILE *f = _wfopen(tf, L"wb");
+        if (f) { fwrite(st->encoded, 1, st->encoded_sz, f); fclose(f); st->comp_prev = ximg_load(tf, 0, false); DeleteFileW(tf); }
+    }
+}
+
+static LRESULT CALLBACK saveas_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    SaveAsState *st = (SaveAsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        FillRect(mem, &rc, g_theme.br_win_bg);
+        int pw = (rc.right - 36) / 2, ph = rc.bottom - 110;
+        const XImage *imgs[2] = { st->src, st->comp_prev ? st->comp_prev : st->src };
+        for (int k = 0; k < 2; k++) {
+            RECT box = { 12 + k * (pw + 12), 52, 12 + k * (pw + 12) + pw, 52 + ph };
+            HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg); FillRect(mem, &box, cbg); DeleteObject(cbg);
+            double sc = (double)pw / imgs[k]->width; if ((double)ph / imgs[k]->height < sc) sc = (double)ph / imgs[k]->height;
+            int dw = (int)(imgs[k]->width * sc), dh = (int)(imgs[k]->height * sc);
+            ximg_draw_to_hdc(mem, imgs[k], box.left + (pw - dw)/2, box.top + (ph - dh)/2, dw, dh, true);
+        }
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_HSCROLL && st) { saveas_recompute(st); InvalidateRect(hwnd, NULL, FALSE); return 0; }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 201 && HIWORD(wp) == CBN_SELCHANGE) { saveas_recompute(st); InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDOK) {
+            const wchar_t *exts[] = { L"jpg", L"png", L"bmp", L"tif", L"gif", L"tga", L"pdf" };
+            int fi = (int)SendMessageW(st->cmb_fmt, CB_GETCURSEL, 0, 0);
+            wchar_t out[MAX_PATH] = {0};
+            if (st->src_path && st->src_path[0]) {
+                wcscpy_s(out, MAX_PATH, PathFindFileNameW(st->src_path));
+                PathRemoveExtensionW(out);
+            } else wcscpy_s(out, MAX_PATH, L"image");
+            wcscat_s(out, MAX_PATH, L"."); wcscat_s(out, MAX_PATH, exts[fi >= 0 && fi < 7 ? fi : 0]);
+            OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
+            ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"All Supported\0*.*\0"; ofn.lpstrFile = out; ofn.nMaxFile = MAX_PATH;
+            ofn.Flags = OFN_OVERWRITEPROMPT;
+            if (GetSaveFileNameW(&ofn)) {
+                int q = (int)SendMessageW(st->sl_qual, TBM_GETPOS, 0, 0);
+                if (ximg_save(st->src, out, q)) {
+                    if (st->out_saved) wcscpy_s(st->out_saved, MAX_PATH, out);
+                    st->ok = true;
+                    DestroyWindow(hwnd);
+                }
+            }
+        } else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool xui_dlg_save_as_compare(HWND owner, const XImage *src, const wchar_t *src_path, wchar_t *out_saved_path) {
+    register_dlg_class(L"xImgSaveAsDlg", saveas_proc);
+    int x, y; center_rect(owner, 960, 620, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSaveAsDlg", L"Save As - Quality & File Size Compare", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 960, 620, owner, NULL, NULL, NULL);
+    SaveAsState st; memset(&st, 0, sizeof(st)); st.src = src; st.src_path = src_path; st.out_saved = out_saved_path;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    add_lbl(dlg, L"Format:", 12, 14, 52, 20);
+    st.cmb_fmt = add_cmb(dlg, 201, 68, 11, 80, 200);
+    const wchar_t *fmts[] = { L"JPG", L"PNG", L"BMP", L"TIFF", L"GIF", L"TGA", L"PDF" };
+    for (int i = 0; i < 7; i++) SendMessageW(st.cmb_fmt, CB_ADDSTRING, 0, (LPARAM)fmts[i]);
+    SendMessageW(st.cmb_fmt, CB_SETCURSEL, 0, 0);
+
+    add_lbl(dlg, L"Quality:", 162, 14, 52, 20);
+    st.sl_qual = add_slider(dlg, 202, 218, 11, 160, 26, 5, 100, g_settings.default_jpeg_quality);
+    st.lbl_size = add_lbl(dlg, L"Calculating...", 390, 14, 540, 20);
+
+    RECT rc; GetClientRect(dlg, &rc);
+    add_btn(dlg, L"Save File...", IDOK, rc.right - 205, rc.bottom - 38, 105, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    saveas_recompute(&st);
+    run_modal(owner, dlg);
+    free(st.encoded); ximg_free(st.comp_prev);
+    return st.ok;
+}
+
+/* ==================== 7. Compare Side-by-Side (up to 4 images) ==================== */
+
+typedef struct { HWND canvases[4]; int count; HWND chk_sync; bool syncing; const wchar_t *paths[4]; } CompareState;
+
+static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    CompareState *st = (CompareState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_APP_VIEW_SYNC && st && !st->syncing && SendMessageW(st->chk_sync, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        st->syncing = true;
+        double z, ox, oy;
+        xui_canvas_get_view((HWND)wp, &z, &ox, &oy);
+        for (int i = 0; i < st->count; i++) {
+            if (st->canvases[i] != (HWND)wp) xui_canvas_sync_view(st->canvases[i], z, ox, oy);
+        }
+        st->syncing = false;
+        return 0;
+    }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 301) for (int i = 0; i < st->count; i++) xui_canvas_fit(st->canvases[i]);
+        else if (id == 302) for (int i = 0; i < st->count; i++) xui_canvas_actual_size(st->canvases[i]);
+        else if (id == 303) for (int i = 0; i < st->count; i++) xui_canvas_zoom_step(st->canvases[i], 1.25);
+        else if (id == 304) for (int i = 0; i < st->count; i++) xui_canvas_zoom_step(st->canvases[i], 0.8);
+        else if (id >= 500 && id < 504) {
+            int k = id - 500;
+            if (k < st->count && MessageBoxW(hwnd, L"Delete this image?", L"Cull Image", MB_YESNO) == IDYES) {
+                DeleteFileW(st->paths[k]);
+                xui_canvas_set_image(st->canvases[k], NULL, true);
+            }
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void xui_dlg_compare(HWND owner, const wchar_t **paths, int count) {
+    if (count > 4) count = 4;
+    register_dlg_class(L"xImgCompareDlg", compare_proc);
+    int x, y; center_rect(owner, 1240, 760, &x, &y);
+    HWND dlg = CreateWindowExW(0, L"xImgCompareDlg", L"Compare Images Side-by-Side (Synchronized Zoom & Pan)",
+                               WS_OVERLAPPEDWINDOW, x, y, 1240, 760, owner, NULL, NULL, NULL);
+    CompareState st; memset(&st, 0, sizeof(st)); st.count = count;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    st.chk_sync = add_chk(dlg, L"Synchronize Zoom & Pan", 300, 12, 8, 180, 24, true);
+    add_btn(dlg, L"Fit All", 301, 200, 7, 65, 26);
+    add_btn(dlg, L"100% All", 302, 272, 7, 72, 26);
+    add_btn(dlg, L"Zoom +", 303, 352, 7, 65, 26);
+    add_btn(dlg, L"Zoom -", 304, 424, 7, 65, 26);
+
+    RECT rc; GetClientRect(dlg, &rc);
+    int cols = count <= 1 ? 1 : 2, rows = count <= 2 ? 1 : 2;
+    int cw = (rc.right - 20) / cols, ch = (rc.bottom - 52) / rows;
+    HINSTANCE hi = GetModuleHandleW(NULL);
+
+    for (int i = 0; i < count; i++) {
+        st.paths[i] = paths[i];
+        int c = i % cols, r = i / cols;
+        int px = 8 + c * cw, py = 44 + r * ch;
+        add_lbl(dlg, PathFindFileNameW(paths[i]), px + 4, py, cw - 90, 20);
+        add_btn(dlg, L"Delete", 500 + i, px + cw - 76, py - 2, 68, 22);
+        st.canvases[i] = xui_canvas_create(dlg, hi, 600 + i);
+        MoveWindow(st.canvases[i], px + 4, py + 24, cw - 12, ch - 32, FALSE);
+        XImage *im = ximg_load(paths[i], 0, g_settings.auto_rotate_exif);
+        if (im) { xui_canvas_set_image(st.canvases[i], im, true); ximg_free(im); }
+    }
+    run_modal(owner, dlg);
+}
+
+/* ==================== 8. Musical Slideshow (156 Transitions + MCI Audio) ==================== */
+
+typedef struct {
+    const wchar_t **paths; int count; int idx;
+    XImage *prev_img; XImage *cur_img;
+    int trans_id; bool random_trans; double progress;
+    bool playing; bool paused;
+    wchar_t music_path[MAX_PATH];
+    HWND cmb_trans, chk_rand, ed_sec, ed_music;
+} SlideState;
+
+static void slide_stop_music(void) { mciSendStringW(L"close ximg_bgm", NULL, 0, NULL); }
+
+static void slide_start_music(const wchar_t *path) {
+    if (!path || !path[0]) return;
+    slide_stop_music();
+    wchar_t cmd[MAX_PATH + 64];
+    _snwprintf_s(cmd, MAX_PATH + 64, _TRUNCATE, L"open \"%s\" alias ximg_bgm", path);
+    if (mciSendStringW(cmd, NULL, 0, NULL) == 0) {
+        mciSendStringW(L"play ximg_bgm repeat", NULL, 0, NULL);
+    }
+}
+
+static void slide_advance(HWND hwnd, SlideState *st, int delta) {
+    if (st->count <= 0) return;
+    st->idx = (st->idx + delta + st->count) % st->count;
+    ximg_free(st->prev_img);
+    st->prev_img = st->cur_img;
+    st->cur_img = ximg_load(st->paths[st->idx], 0, g_settings.auto_rotate_exif);
+    st->trans_id = st->random_trans ? (rand() % xslide_get_transition_count()) : st->trans_id;
+    st->progress = 0.0;
+    SetTimer(hwnd, 2, 25, NULL); /* 40fps transition timer */
+    InvalidateRect(hwnd, NULL, FALSE);
+}
+
+static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    SlideState *st = (SlideState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc && (!st || !st->playing)) return cc;
+
+    if (msg == WM_PAINT && st && st->playing) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        int w = rc.right, h = rc.bottom;
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, w, h);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        FillRect(mem, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+        if (st->prev_img && st->progress < 1.0) {
+            double sc = (double)w / st->prev_img->width; if ((double)h / st->prev_img->height < sc) sc = (double)h / st->prev_img->height;
+            int dw = (int)(st->prev_img->width * sc), dh = (int)(st->prev_img->height * sc);
+            ximg_draw_to_hdc(mem, st->prev_img, (w - dw)/2, (h - dh)/2, dw, dh, true);
+        }
+
+        if (st->cur_img) {
+            const XSlideshowTransition *tr = xslide_get_transition(st->trans_id);
+            double t = st->progress > 1.0 ? 1.0 : st->progress;
+            double sc = (double)w / st->cur_img->width; if ((double)h / st->cur_img->height < sc) sc = (double)h / st->cur_img->height;
+            int dw = (int)(st->cur_img->width * sc), dh = (int)(st->cur_img->height * sc);
+            int dx = (w - dw)/2, dy = (h - dh)/2;
+
+            int sv = SaveDC(mem);
+            if (t < 1.0) {
+                if (tr->kind == 2) { /* Slide/Push */
+                    double rad = tr->angle_deg * 3.14159265 / 180.0;
+                    dx -= (int)(cos(rad) * w * (1.0 - t));
+                    dy -= (int)(sin(rad) * h * (1.0 - t));
+                } else if (tr->kind == 3) { /* Zoom */
+                    double z = tr->reverse ? (1.4 - 0.4 * t) : (0.25 + 0.75 * t);
+                    dw = (int)(dw * z); dh = (int)(dh * z);
+                    dx = (w - dw)/2; dy = (h - dh)/2;
+                } else if (tr->kind == 5) { /* Iris circle */
+                    int rad = (int)(sqrt((double)w*w + (double)h*h) * 0.55 * t);
+                    HRGN rgn = CreateEllipticRgn(w/2 - rad, h/2 - rad, w/2 + rad, h/2 + rad);
+                    SelectClipRgn(mem, rgn); DeleteObject(rgn);
+                } else if (tr->kind == 4) { /* Blinds */
+                    int slats = tr->segments > 1 ? tr->segments : 6;
+                    HRGN comb = CreateRectRgn(0, 0, 0, 0);
+                    for (int s = 0; s < slats; s++) {
+                        int y0 = (s * h) / slats, sh = (int)((h / (double)slats) * t) + 1;
+                        HRGN r = CreateRectRgn(0, y0, w, y0 + sh);
+                        CombineRgn(comb, comb, r, RGN_OR); DeleteObject(r);
+                    }
+                    SelectClipRgn(mem, comb); DeleteObject(comb);
+                } else { /* Wipe / Split / Fade reveal */
+                    int rw = (int)(w * t);
+                    HRGN rgn = CreateRectRgn(0, 0, rw, h);
+                    SelectClipRgn(mem, rgn); DeleteObject(rgn);
+                }
+            }
+            ximg_draw_to_hdc(mem, st->cur_img, dx, dy, dw > 0 ? dw : 1, dh > 0 ? dh : 1, true);
+            RestoreDC(mem, sv);
+
+            wchar_t cap[256];
+            _snwprintf_s(cap, 256, _TRUNCATE, L"[%d/%d] %s  -  #%d %s  (Space: Pause, Esc: Stop)",
+                         st->idx + 1, st->count, PathFindFileNameW(st->paths[st->idx]), tr->id, tr->name);
+            SetBkColor(mem, RGB(0,0,0)); SetBkMode(mem, OPAQUE); SetTextColor(mem, RGB(255,255,255));
+            SelectObject(mem, g_theme.font_ui);
+            TextOutW(mem, 20, h - 34, cap, (int)wcslen(cap));
+        }
+
+        BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    if (msg == WM_ERASEBKGND) {
+        if (!st || !st->playing) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); }
+        return 1;
+    }
+
+    if (msg == WM_TIMER && st && st->playing) {
+        if (wp == 1 && !st->paused) slide_advance(hwnd, st, 1);
+        else if (wp == 2) {
+            st->progress += 0.06;
+            if (st->progress >= 1.0) { st->progress = 1.0; KillTimer(hwnd, 2); }
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    }
+
+    if (msg == WM_KEYDOWN && st && st->playing) {
+        if (wp == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
+        if (wp == VK_SPACE) { st->paused = !st->paused; return 0; }
+        if (wp == VK_RIGHT) { slide_advance(hwnd, st, 1); return 0; }
+        if (wp == VK_LEFT)  { slide_advance(hwnd, st, -1); return 0; }
+    }
+
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 301) {
+            wchar_t mf[MAX_PATH] = {0};
+            OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
+            ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"Audio (MP3, WAV, WMA)\0*.mp3;*.wav;*.wma\0All Files\0*.*\0";
+            ofn.lpstrFile = mf; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_FILEMUSTEXIST;
+            if (GetOpenFileNameW(&ofn)) { wcscpy_s(st->music_path, MAX_PATH, mf); SetWindowTextW(st->ed_music, mf); }
+        } else if (id == IDOK) {
+            st->trans_id = (int)SendMessageW(st->cmb_trans, CB_GETCURSEL, 0, 0);
+            st->random_trans = SendMessageW(st->chk_rand, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            wchar_t sb[32]; GetWindowTextW(st->ed_sec, sb, 32);
+            int sec = _wtoi(sb); if (sec < 1) sec = 4;
+
+            /* Hide setup controls & enter full-screen playback */
+            HWND child = GetWindow(hwnd, GW_CHILD);
+            while (child) { ShowWindow(child, SW_HIDE); child = GetWindow(child, GW_HWNDNEXT); }
+            SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_FRAMECHANGED);
+
+            st->playing = true; st->idx = -1;
+            if (st->music_path[0]) slide_start_music(st->music_path);
+            slide_advance(hwnd, st, 1);
+            SetTimer(hwnd, 1, (UINT)(sec * 1000), NULL);
+            SetFocus(hwnd);
+        } else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+
+    if (msg == WM_DESTROY && st) {
+        KillTimer(hwnd, 1); KillTimer(hwnd, 2);
+        slide_stop_music();
+        ximg_free(st->prev_img); ximg_free(st->cur_img);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void xui_dlg_slideshow(HWND owner, const wchar_t **paths, int count) {
+    register_dlg_class(L"xImgSlideDlg", slide_proc);
+    int x, y; center_rect(owner, 560, 290, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSlideDlg", L"Musical Slideshow (156 Transition Effects)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 290, owner, NULL, NULL, NULL);
+    SlideState st; memset(&st, 0, sizeof(st)); st.paths = paths; st.count = count;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    add_lbl(dlg, L"Transition Effect (156 available):", 16, 16, 260, 20);
+    st.cmb_trans = add_cmb(dlg, 201, 16, 38, 510, 260);
+    int tcnt = xslide_get_transition_count();
+    for (int i = 0; i < tcnt; i++) {
+        const XSlideshowTransition *t = xslide_get_transition(i);
+        wchar_t label[128];
+        _snwprintf_s(label, 128, _TRUNCATE, L"#%03d [%s] %s", t->id, t->category, t->name);
+        SendMessageW(st.cmb_trans, CB_ADDSTRING, 0, (LPARAM)label);
+    }
+    SendMessageW(st.cmb_trans, CB_SETCURSEL, 0, 0);
+
+    st.chk_rand = add_chk(dlg, L"Randomize across all 156 transitions", 202, 16, 74, 280, 22, true);
+    add_lbl(dlg, L"Interval (sec):", 320, 76, 95, 20);
+    st.ed_sec = add_edit(dlg, L"4", 203, 420, 73, 55, 24, ES_NUMBER);
+
+    add_lbl(dlg, L"Background Music (MP3 / WMA / WAV):", 16, 114, 280, 20);
+    st.ed_music = add_edit(dlg, L"", 204, 16, 138, 415, 24, 0);
+    add_btn(dlg, L"Browse...", 301, 440, 137, 86, 26);
+
+    add_btn(dlg, L"Start Slideshow", IDOK, 310, 206, 125, 30);
+    add_btn(dlg, L"Cancel", IDCANCEL, 445, 206, 82, 30);
+    run_modal(owner, dlg);
+}
+
+/* ==================== 9. Batch Convert & Rename ==================== */
+
+typedef struct {
+    const wchar_t **files; int count;
+    HWND ed_out, cmb_fmt, ed_q, chk_res, ed_w, ed_h, cmb_alg, chk_gray, ed_wm;
+    HWND ed_tmpl, ed_start, ed_srch, ed_repl, cmb_case;
+} BatchDlgState;
+
+static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    BatchDlgState *st = (BatchDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == 301) { /* Convert */
+            XBatchConvertOpts o; memset(&o, 0, sizeof(o));
+            GetWindowTextW(st->ed_out, o.out_dir, MAX_PATH);
+            const wchar_t *fmts[] = { L"jpg", L"png", L"bmp", L"tif", L"gif", L"tga", L"pdf" };
+            int fi = (int)SendMessageW(st->cmb_fmt, CB_GETCURSEL, 0, 0);
+            wcscpy_s(o.format, 16, fmts[fi >= 0 && fi < 7 ? fi : 0]);
+            wchar_t b[32];
+            GetWindowTextW(st->ed_q, b, 32); o.quality = _wtoi(b); if (o.quality < 10) o.quality = 90;
+            o.overwrite = true;
+            o.enable_resize = SendMessageW(st->chk_res, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            GetWindowTextW(st->ed_w, b, 32); o.resize_w = _wtoi(b);
+            GetWindowTextW(st->ed_h, b, 32); o.resize_h = _wtoi(b);
+            o.keep_aspect = true;
+            o.resample_alg = (XResampleAlg)SendMessageW(st->cmb_alg, CB_GETCURSEL, 0, 0);
+            o.grayscale = SendMessageW(st->chk_gray, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            GetWindowTextW(st->ed_wm, o.watermark_text, 128);
+            o.enable_watermark = o.watermark_text[0] != 0;
+
+            int failed = 0;
+            int ok = xbatch_convert(st->files, st->count, &o, &failed);
+            wchar_t msgb[128];
+            _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Convert complete!\nSucceeded: %d\nFailed: %d", ok, failed);
+            MessageBoxW(hwnd, msgb, L"Batch Convert", MB_OK | MB_ICONINFORMATION);
+        } else if (id == 302) { /* Rename */
+            XBatchRenameOpts o; memset(&o, 0, sizeof(o));
+            GetWindowTextW(st->ed_tmpl, o.tmpl, 128);
+            wchar_t b[32]; GetWindowTextW(st->ed_start, b, 32); o.start_num = _wtoi(b);
+            o.step = 1;
+            GetWindowTextW(st->ed_srch, o.search, 64);
+            GetWindowTextW(st->ed_repl, o.replace, 64);
+            o.case_mode = (int)SendMessageW(st->cmb_case, CB_GETCURSEL, 0, 0);
+
+            int failed = 0;
+            int ok = xbatch_rename(st->files, st->count, &o, &failed);
+            wchar_t msgb[128];
+            _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Rename complete!\nRenamed: %d\nFailed: %d", ok, failed);
+            MessageBoxW(hwnd, msgb, L"Batch Rename", MB_OK | MB_ICONINFORMATION);
+            DestroyWindow(hwnd);
+        } else if (id == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void xui_dlg_batch(HWND owner, const wchar_t **paths, int count, const wchar_t *default_dir) {
+    register_dlg_class(L"xImgBatchDlg", batch_proc);
+    int x, y; center_rect(owner, 620, 480, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgBatchDlg", L"Batch Convert & Batch Rename", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 620, 480, owner, NULL, NULL, NULL);
+    BatchDlgState st; memset(&st, 0, sizeof(st)); st.files = paths; st.count = count;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    wchar_t hdr[128], outd[MAX_PATH];
+    _snwprintf_s(hdr, 128, _TRUNCATE, L"BATCH CONVERT (%d file(s) queued)", count);
+    _snwprintf_s(outd, MAX_PATH, _TRUNCATE, L"%s\\Converted", default_dir);
+    add_lbl(dlg, hdr, 16, 12, 400, 20);
+    add_lbl(dlg, L"Output Dir:", 16, 38, 72, 20); st.ed_out = add_edit(dlg, outd, 201, 92, 35, 495, 24, 0);
+    add_lbl(dlg, L"Format:", 16, 70, 55, 20); st.cmb_fmt = add_cmb(dlg, 202, 74, 67, 82, 200);
+    const wchar_t *fmts[] = { L"JPG", L"PNG", L"BMP", L"TIFF", L"GIF", L"TGA", L"PDF" };
+    for (int i = 0; i < 7; i++) SendMessageW(st.cmb_fmt, CB_ADDSTRING, 0, (LPARAM)fmts[i]);
+    SendMessageW(st.cmb_fmt, CB_SETCURSEL, 0, 0);
+    add_lbl(dlg, L"Quality:", 172, 70, 52, 20); st.ed_q = add_edit(dlg, L"90", 203, 226, 67, 50, 24, ES_NUMBER);
+    st.chk_gray = add_chk(dlg, L"Grayscale", 204, 294, 68, 95, 22, false);
+
+    st.chk_res = add_chk(dlg, L"Resize W/H:", 205, 16, 102, 95, 22, false);
+    st.ed_w = add_edit(dlg, L"1920", 206, 115, 100, 62, 24, ES_NUMBER);
+    st.ed_h = add_edit(dlg, L"1080", 207, 184, 100, 62, 24, ES_NUMBER);
+    st.cmb_alg = add_cmb(dlg, 208, 256, 100, 195, 220);
+    for (int i = 0; i < RESAMPLE_COUNT; i++) SendMessageW(st.cmb_alg, CB_ADDSTRING, 0, (LPARAM)xedit_resample_name((XResampleAlg)i));
+    SendMessageW(st.cmb_alg, CB_SETCURSEL, 0, 0);
+
+    add_lbl(dlg, L"Watermark:", 16, 136, 72, 20); st.ed_wm = add_edit(dlg, L"", 209, 92, 133, 300, 24, 0);
+    add_btn(dlg, L"Convert All", 301, 465, 132, 122, 28);
+
+    add_lbl(dlg, L"BATCH RENAME (Tokens: #### sequence, $N orig name, $Y $M $D date)", 16, 188, 560, 20);
+    add_lbl(dlg, L"Template:", 16, 218, 70, 20); st.ed_tmpl = add_edit(dlg, L"Photo_$Y$M$D_####", 210, 92, 215, 240, 24, 0);
+    add_lbl(dlg, L"Start #:", 348, 218, 52, 20); st.ed_start = add_edit(dlg, L"1", 211, 404, 215, 55, 24, ES_NUMBER);
+    add_lbl(dlg, L"Search:", 16, 252, 70, 20); st.ed_srch = add_edit(dlg, L"", 212, 92, 249, 170, 24, 0);
+    add_lbl(dlg, L"Replace:", 278, 252, 60, 20); st.ed_repl = add_edit(dlg, L"", 213, 342, 249, 170, 24, 0);
+    add_lbl(dlg, L"Case:", 16, 286, 70, 20); st.cmb_case = add_cmb(dlg, 214, 92, 283, 150, 120);
+    SendMessageW(st.cmb_case, CB_ADDSTRING, 0, (LPARAM)L"Keep Original");
+    SendMessageW(st.cmb_case, CB_ADDSTRING, 0, (LPARAM)L"lowercase");
+    SendMessageW(st.cmb_case, CB_ADDSTRING, 0, (LPARAM)L"UPPERCASE");
+    SendMessageW(st.cmb_case, CB_SETCURSEL, 0, 0);
+    add_btn(dlg, L"Rename All", 302, 465, 282, 122, 28);
+
+    add_btn(dlg, L"Close", IDCANCEL, 505, 402, 82, 28);
+    run_modal(owner, dlg);
+}
+
+/* ==================== 10. Contact Sheet, Montage, Print, Scanner, Email, EXIF ==================== */
+
+void xui_dlg_contact_sheet(HWND owner, const wchar_t **paths, int count, const wchar_t *default_dir) {
+    wchar_t out[MAX_PATH];
+    _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\ContactSheet.png", default_dir);
+    OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"PNG Image\0*.png\0JPEG Image\0*.jpg\0Multi-Page PDF\0*.pdf\0";
+    ofn.lpstrFile = out; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_OVERWRITEPROMPT;
+    if (!GetSaveFileNameW(&ofn)) return;
+
+    XContactSheetOpts o; memset(&o, 0, sizeof(o));
+    o.cols = 4; o.rows = 5; o.page_w = 1800; o.page_h = 2540; o.margin = 60; o.spacing = 28;
+    o.bg_color = RGB(255,255,255); o.text_color = RGB(30,30,30);
+    wcscpy_s(o.header, 128, L"xImage Contact Sheet");
+    wcscpy_s(o.footer, 128, L"Created with xImage (Pure C)");
+    o.show_names = true; o.show_dims = true; o.drop_shadow = true;
+
+    if (xcreate_save_contact_sheet(paths, count, &o, out)) {
+        MessageBoxW(owner, L"Contact sheet created successfully!", L"Contact Sheet", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+void xui_dlg_montage(HWND owner, const wchar_t **paths, int count, const wchar_t *default_dir) {
+    XMontageOpts o; memset(&o, 0, sizeof(o));
+    o.canvas_w = GetSystemMetrics(SM_CXSCREEN);
+    o.canvas_h = GetSystemMetrics(SM_CYSCREEN);
+    o.bg_color = RGB(27, 30, 38); o.frame_color = RGB(255, 255, 255);
+    o.frame_width = 14; o.random_tilt = true; o.drop_shadow = true; o.seed = GetTickCount();
+
+    XImage *montage = xcreate_montage(paths, count, &o);
+    if (!montage) return;
+
+    wchar_t out[MAX_PATH];
+    _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\xImage_Montage.png", default_dir);
+    ximg_save(montage, out, 95);
+    ximg_free(montage);
+
+    if (MessageBoxW(owner, L"Artistic photo montage saved to xImage_Montage.png!\n\nSet it as your Desktop Wallpaper now?",
+                    L"Wallpaper Anywhere", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        xcreate_set_wallpaper(out, 0);
+    }
+}
+
+void xui_dlg_print(HWND owner, const wchar_t **paths, int count) {
+    XPrintOpts o; memset(&o, 0, sizeof(o));
+    o.cols = 1; o.rows = 1; o.margin_in = 0.5; o.fit_to_cell = true; o.print_filename = true;
+    xprint_images(owner, paths, count, &o);
+}
+
+void xui_dlg_scanner(HWND owner, const wchar_t *default_dir) {
+    XImage *pages[32]; int cnt = 0;
+    while (cnt < 32) {
+        XImage *pg = xscanner_acquire_page(owner);
+        if (!pg) {
+            if (cnt == 0) MessageBoxW(owner, L"No scanner acquired or scan cancelled.", L"Scanner (WIA)", MB_OK);
+            break;
+        }
+        pages[cnt++] = pg;
+        if (MessageBoxW(owner, L"Page scanned! Scan another page into this batch?", L"Batch Scan", MB_YESNO) != IDYES) break;
+    }
+    if (cnt > 0) {
+        wchar_t out[MAX_PATH];
+        _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\ScannedBatch.pdf", default_dir);
+        OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
+        ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = owner;
+        ofn.lpstrFilter = L"PDF Document\0*.pdf\0PNG Image\0*.png\0JPEG Image\0*.jpg\0TIFF\0*.tif\0";
+        ofn.lpstrFile = out; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_OVERWRITEPROMPT;
+        if (GetSaveFileNameW(&ofn)) {
+            const wchar_t *ext = PathFindExtensionW(out);
+            if (ext && _wcsicmp(ext, L".pdf") == 0) ximg_save_pdf_pages(pages, cnt, out, 90);
+            else ximg_save(pages[0], out, 90);
+        }
+        for (int i = 0; i < cnt; i++) ximg_free(pages[i]);
+    }
+}
+
+void xui_dlg_email(HWND owner, const wchar_t **paths, int count) {
+    wchar_t tmp[MAX_PATH], out_dir[MAX_PATH], first[MAX_PATH] = {0};
+    GetTempPathW(MAX_PATH, tmp);
+    _snwprintf_s(out_dir, MAX_PATH, _TRUNCATE, L"%sxImage_Email_%u", tmp, GetTickCount());
+    int n = xcreate_export_email(paths, count, 1600, 82, out_dir, first);
+    if (n > 0) {
+        ShellExecuteW(NULL, L"open", L"mailto:?subject=Shared%20Photos", NULL, NULL, SW_SHOWNORMAL);
+        wchar_t arg[MAX_PATH + 16];
+        _snwprintf_s(arg, MAX_PATH + 16, _TRUNCATE, L"/select,\"%s\"", first);
+        ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
+    }
+}
+
+typedef struct { const wchar_t *path; HWND ed_com; } ExifDlgState;
+
+static LRESULT CALLBACK exif_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    ExifDlgState *st = (ExifDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_COMMAND && st) {
+        if (LOWORD(wp) == IDOK) {
+            wchar_t wcom[1024]; char u8[1024];
+            GetWindowTextW(st->ed_com, wcom, 1024);
+            WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, 1024, NULL, NULL);
+            if (xmeta_write_jpeg_comment_lossless(st->path, u8))
+                MessageBoxW(hwnd, L"JPEG comment saved losslessly (zero recompression).", L"EXIF & Comment", MB_OK);
+            DestroyWindow(hwnd);
+        } else if (LOWORD(wp) == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
+    register_dlg_class(L"xImgExifDlg", exif_proc);
+    int x, y; center_rect(owner, 520, 390, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgExifDlg", L"EXIF Metadata & Lossless JPEG Comment", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 520, 390, owner, NULL, NULL, NULL);
+    ExifDlgState st = { file_path, NULL };
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    XMetadata m; xmeta_read(file_path, &m);
+    wchar_t info[1024];
+    _snwprintf_s(info, 1024, _TRUNCATE,
+        L"File: %s\r\nFormat: %s  |  Dimensions: %d x %d  |  File Size: %lld bytes\r\n"
+        L"Camera: %s %s\r\nDate Taken: %s\r\nExposure: %s   Aperture: %s   ISO: %s   Focal: %s",
+        PathFindFileNameW(file_path), m.format, m.width, m.height, (long long)m.file_size,
+        m.camera_make, m.camera_model, m.date_taken, m.exposure, m.fnumber, m.iso, m.focal_length);
+    add_lbl(dlg, info, 16, 14, 480, 130);
+    add_lbl(dlg, L"JPEG Comment (Lossless COM marker):", 16, 154, 360, 20);
+    wchar_t wcom[1024] = {0}; MultiByteToWideChar(CP_UTF8, 0, m.jpeg_comment, -1, wcom, 1024);
+    st.ed_com = add_edit(dlg, wcom, 101, 16, 178, 476, 110, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN);
+    EnableWindow(st.ed_com, xmeta_is_jpeg(file_path));
+
+    HWND okb = add_btn(dlg, L"Save Comment", IDOK, 290, 306, 110, 28);
+    EnableWindow(okb, xmeta_is_jpeg(file_path));
+    add_btn(dlg, L"Close", IDCANCEL, 410, 306, 82, 28);
+    run_modal(owner, dlg);
+}
+
+/* ==================== 11. Comprehensive Settings Dialog ==================== */
+
+typedef struct {
+    bool saved;
+    HWND cmb_theme, chk_upd, ed_owner, ed_repo, chk_port, chk_dual;
+    HWND cmb_wheel, chk_click, chk_rot, chk_smooth, chk_mag, ed_msz, ed_mzm, cmb_mshp;
+    HWND ed_ext_exe;
+} SetDlgState;
+
+static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    SetDlgState *st = (SetDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = handle_common_ctlcolor(msg, wp);
+    if (cc) return cc;
+    if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_COMMAND && st) {
+        if (LOWORD(wp) == IDOK) {
+            g_settings.theme_mode = (XThemeMode)SendMessageW(st->cmb_theme, CB_GETCURSEL, 0, 0);
+            g_settings.auto_update_enabled = SendMessageW(st->chk_upd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            GetWindowTextW(st->ed_owner, g_settings.github_owner, 64);
+            GetWindowTextW(st->ed_repo, g_settings.github_repo, 64);
+            g_settings.allow_dual_instances = SendMessageW(st->chk_dual, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.wheel_action = (XWheelAction)SendMessageW(st->cmb_wheel, CB_GETCURSEL, 0, 0);
+            g_settings.single_click_actual_size = SendMessageW(st->chk_click, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.auto_rotate_exif = SendMessageW(st->chk_rot, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.smooth_scaling = SendMessageW(st->chk_smooth, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.magnifier_enabled = SendMessageW(st->chk_mag, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            wchar_t b[32];
+            GetWindowTextW(st->ed_msz, b, 32); g_settings.magnifier_size = _wtoi(b);
+            GetWindowTextW(st->ed_mzm, b, 32); g_settings.magnifier_zoom = wcstod(b, NULL);
+            g_settings.magnifier_shape = (XMagShape)SendMessageW(st->cmb_mshp, CB_GETCURSEL, 0, 0);
+
+            GetWindowTextW(st->ed_ext_exe, g_settings.editors[0].exe_path, MAX_PATH);
+            if (g_settings.editor_count == 0) g_settings.editor_count = 1;
+
+            bool want_port = SendMessageW(st->chk_port, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (want_port != g_settings.portable_mode) xsettings_set_portable(&g_settings, want_port, NULL);
+            else xsettings_save(&g_settings, NULL);
+
+            xtheme_set_mode(g_settings.theme_mode);
+            st->saved = true;
+            DestroyWindow(hwnd);
+        } else if (LOWORD(wp) == IDCANCEL) DestroyWindow(hwnd);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool xui_dlg_settings(HWND owner) {
+    register_dlg_class(L"xImgSetDlg", settings_proc);
+    int x, y; center_rect(owner, 560, 490, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 490, owner, NULL, NULL, NULL);
+    SetDlgState st; memset(&st, 0, sizeof(st));
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    add_lbl(dlg, L"Theme Mode:", 16, 16, 120, 20);
+    st.cmb_theme = add_cmb(dlg, 101, 145, 13, 240, 120);
+    SendMessageW(st.cmb_theme, CB_ADDSTRING, 0, (LPARAM)L"Follow System (Default)");
+    SendMessageW(st.cmb_theme, CB_ADDSTRING, 0, (LPARAM)L"Light Mode");
+    SendMessageW(st.cmb_theme, CB_ADDSTRING, 0, (LPARAM)L"Dark Mode");
+    SendMessageW(st.cmb_theme, CB_SETCURSEL, (WPARAM)g_settings.theme_mode, 0);
+
+    st.chk_upd = add_chk(dlg, L"Enable Auto-Update from GitHub Releases", 102, 16, 50, 350, 22, g_settings.auto_update_enabled);
+    add_lbl(dlg, L"GitHub Owner:", 16, 80, 95, 20); st.ed_owner = add_edit(dlg, g_settings.github_owner, 103, 115, 77, 140, 24, 0);
+    add_lbl(dlg, L"Repo:", 270, 80, 45, 20); st.ed_repo = add_edit(dlg, g_settings.github_repo, 104, 320, 77, 150, 24, 0);
+
+    st.chk_port = add_chk(dlg, L"Portable Mode (store settings & DB in app folder for USB)", 105, 16, 112, 460, 22, g_settings.portable_mode);
+    st.chk_dual = add_chk(dlg, L"Allow Dual / Multiple Instances", 106, 16, 138, 300, 22, g_settings.allow_dual_instances);
+
+    add_lbl(dlg, L"Mouse Wheel Action:", 16, 174, 130, 20);
+    st.cmb_wheel = add_cmb(dlg, 107, 155, 171, 210, 120);
+    SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Zoom In / Out");
+    SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Next / Previous Image");
+    SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Scroll Vertically");
+    SendMessageW(st.cmb_wheel, CB_SETCURSEL, (WPARAM)g_settings.wheel_action, 0);
+
+    st.chk_click = add_chk(dlg, L"Single-click toggles Best Fit / Actual Size (100%)", 108, 16, 204, 380, 22, g_settings.single_click_actual_size);
+    st.chk_rot = add_chk(dlg, L"Auto-rotate images by EXIF orientation", 109, 16, 228, 320, 22, g_settings.auto_rotate_exif);
+    st.chk_smooth = add_chk(dlg, L"Smooth high-quality scaling", 110, 16, 252, 260, 22, g_settings.smooth_scaling);
+
+    st.chk_mag = add_chk(dlg, L"Enable One-Click Magnifier (hold Left click)", 111, 16, 286, 360, 22, g_settings.magnifier_enabled);
+    wchar_t ms[16], mz[16];
+    _snwprintf_s(ms, 16, _TRUNCATE, L"%d", g_settings.magnifier_size);
+    _snwprintf_s(mz, 16, _TRUNCATE, L"%.1f", g_settings.magnifier_zoom);
+    add_lbl(dlg, L"Mag Size:", 16, 318, 65, 20); st.ed_msz = add_edit(dlg, ms, 112, 84, 315, 60, 24, ES_NUMBER);
+    add_lbl(dlg, L"Zoom:", 158, 318, 45, 20); st.ed_mzm = add_edit(dlg, mz, 113, 208, 315, 55, 24, 0);
+    st.cmb_mshp = add_cmb(dlg, 114, 280, 315, 110, 100);
+    SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Square");
+    SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Circle");
+    SendMessageW(st.cmb_mshp, CB_SETCURSEL, (WPARAM)g_settings.magnifier_shape, 0);
+
+    add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 358, 250, 20);
+    st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 380, 510, 24, 0);
+
+    add_btn(dlg, L"Save Settings", IDOK, 320, 418, 115, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 418, 82, 28);
+    run_modal(owner, dlg);
+    return st.saved;
+}
+
+/* ==================== 12. Interactive Screen Capture Overlay ==================== */
+
+typedef struct {
+    const XImage *full; bool freehand; XImage *result;
+    bool drag; POINT p1, p2;
+    POINT *pts; int pt_cnt;
+} CapState;
+
+static LRESULT CALLBACK cap_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    CapState *st = (CapState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ ob = SelectObject(mem, bm);
+        ximg_draw_to_hdc(mem, st->full, 0, 0, rc.right, rc.bottom, false);
+        if (st->drag) {
+            HPEN pen = CreatePen(PS_SOLID, 2, st->freehand ? RGB(255,80,40) : RGB(56,189,248));
+            HGDIOBJ op = SelectObject(mem, pen), ob2 = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
+            if (st->freehand && st->pt_cnt >= 2) Polyline(mem, st->pts, st->pt_cnt);
+            else Rectangle(mem, st->p1.x, st->p1.y, st->p2.x, st->p2.y);
+            SelectObject(mem, ob2); SelectObject(mem, op); DeleteObject(pen);
+        }
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN && st) {
+        st->drag = true; SetCapture(hwnd);
+        st->p1.x = st->p2.x = GET_X_LPARAM(lp); st->p1.y = st->p2.y = GET_Y_LPARAM(lp);
+        if (st->freehand) {
+            st->pt_cnt = 1; st->pts = (POINT *)realloc(st->pts, sizeof(POINT)); st->pts[0] = st->p1;
+        }
+        return 0;
+    }
+    if (msg == WM_MOUSEMOVE && st && st->drag) {
+        st->p2.x = GET_X_LPARAM(lp); st->p2.y = GET_Y_LPARAM(lp);
+        if (st->freehand) {
+            st->pts = (POINT *)realloc(st->pts, sizeof(POINT) * (size_t)(st->pt_cnt + 1));
+            st->pts[st->pt_cnt++] = st->p2;
+        }
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP && st && st->drag) {
+        st->drag = false; ReleaseCapture();
+        if (st->freehand && st->pt_cnt >= 3) {
+            st->result = xcapture_freehand_polygon(st->full, st->pts, st->pt_cnt);
+        } else if (!st->freehand && abs(st->p2.x - st->p1.x) > 4 && abs(st->p2.y - st->p1.y) > 4) {
+            int lx = st->p1.x < st->p2.x ? st->p1.x : st->p2.x;
+            int ty = st->p1.y < st->p2.y ? st->p1.y : st->p2.y;
+            st->result = xedit_crop(st->full, lx, ty, abs(st->p2.x - st->p1.x), abs(st->p2.y - st->p1.y));
+        }
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+XImage *xui_dlg_capture_overlay(HWND owner, const XImage *full_screen, bool freehand) {
+    if (!full_screen) return NULL;
+    register_dlg_class(L"xImgCapOverlay", cap_proc);
+    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    HWND dlg = CreateWindowExW(WS_EX_TOPMOST, L"xImgCapOverlay", L"Capture", WS_POPUP | WS_VISIBLE, vx, vy, vw, vh, owner, NULL, NULL, NULL);
+    CapState st; memset(&st, 0, sizeof(st)); st.full = full_screen; st.freehand = freehand;
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+    SetCursor(LoadCursorW(NULL, IDC_CROSS));
+    run_modal(owner, dlg);
+    free(st.pts);
+    return st.result;
+}

@@ -1,0 +1,1565 @@
+#include "ximage.h"
+#include "resource.h"
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define MAIN_CLASS  L"xImageMainClass"
+#define THUMB_CLASS L"xImageThumbGridClass"
+
+enum {
+    IDC_BTN_UP = 2001, IDC_BTN_REFRESH, IDC_BTN_FS, IDC_BTN_COMPARE, IDC_BTN_SLIDE,
+    IDC_BTN_ROTL, IDC_BTN_ROTR, IDC_BTN_CROP, IDC_BTN_DRAW, IDC_BTN_BATCH,
+    IDC_BTN_CAPTURE, IDC_BTN_PRINT, IDC_BTN_THEME, IDC_BTN_SETTINGS,
+    IDC_ADDR_EDIT, IDC_ADDR_GO,
+    IDC_FILTER_EDIT, IDC_CHK_TAGGED, IDC_CMB_RATING, IDC_CMB_SORT, IDC_BTN_SORTDIR, IDC_THUMB_SLIDER,
+    IDC_TREE, IDC_PREVIEW_CANVAS, IDC_HISTOGRAM, IDC_THUMB_GRID, IDC_STATUSBAR
+};
+
+typedef struct {
+    HWND hwnd;
+    HINSTANCE hInst;
+
+    HWND addr_edit, filter_edit, chk_tagged, cmb_rating, cmb_sort, btn_sortdir, thumb_slider, btn_theme;
+    HWND tree, preview_canvas, histogram, thumb_grid, statusbar;
+    HWND mirror_fs;
+
+    wchar_t current_folder[MAX_PATH];
+    wchar_t tree_root[MAX_PATH];
+
+    XBrowserItem *all_items;
+    int all_count;
+    int *vis_indices;
+    int vis_count;
+    int selected_vis;
+    bool *selected_flags; /* multi-selection aligned with vis_indices */
+    int scroll_y;
+
+    XEditSession session;
+    int frame_idx;
+    int frame_cnt;
+
+    XUpdateRelease pending_update;
+    bool has_pending_update;
+} AppState;
+
+static AppState g_app;
+
+static void format_size(int64_t b, wchar_t *out, size_t cap) {
+    if (b < 1024) _snwprintf_s(out, cap, _TRUNCATE, L"%lld B", (long long)b);
+    else if (b < 1024 * 1024) _snwprintf_s(out, cap, _TRUNCATE, L"%.1f KB", b / 1024.0);
+    else _snwprintf_s(out, cap, _TRUNCATE, L"%.2f MB", b / (1024.0 * 1024.0));
+}
+
+static bool browse_folder_dialog(HWND owner, const wchar_t *title, wchar_t *out_path) {
+    BROWSEINFOW bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = owner;
+    bi.lpszTitle = title;
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return false;
+    bool ok = SHGetPathFromIDListW(pidl, out_path) != FALSE;
+    CoTaskMemFree(pidl);
+    return ok;
+}
+
+static void update_status_bar(void) {
+    int imgs = 0, sel = 0;
+    int64_t total_b = 0;
+    for (int i = 0; i < g_app.all_count; i++) {
+        if (!g_app.all_items[i].is_folder) { imgs++; total_b += g_app.all_items[i].file_size; }
+    }
+    for (int i = 0; i < g_app.vis_count; i++) if (g_app.selected_flags[i]) sel++;
+
+    wchar_t sz[32], p0[128], p1[64], p2[256], p3[128];
+    format_size(total_b, sz, 32);
+    _snwprintf_s(p0, 128, _TRUNCATE, L" %d images (%s)", imgs, sz);
+    _snwprintf_s(p1, 64, _TRUNCATE, L" %d selected", sel);
+
+    if (g_app.session.current) {
+        _snwprintf_s(p2, 256, _TRUNCATE, L" %s%s  |  %dx%d  |  Page %d/%d",
+                     PathFindFileNameW(g_app.session.source_path), g_app.session.is_dirty ? L"*" : L"",
+                     g_app.session.current->width, g_app.session.current->height,
+                     g_app.frame_idx + 1, g_app.frame_cnt > 0 ? g_app.frame_cnt : 1);
+    } else {
+        wcscpy_s(p2, 256, L" Ready");
+    }
+
+    const wchar_t *tname = (g_settings.theme_mode == THEME_LIGHT) ? L"Light"
+                         : (g_settings.theme_mode == THEME_DARK)  ? L"Dark"
+                         : (g_effective_theme == EFF_THEME_DARK ? L"Follow System (Dark)" : L"Follow System (Light)");
+    _snwprintf_s(p3, 128, _TRUNCATE, L" %s%sTheme: %s",
+                 g_settings.portable_mode ? L"[PORTABLE] " : L"",
+                 g_app.has_pending_update ? L"[UPDATE READY] " : L"", tname);
+
+    SendMessageW(g_app.statusbar, SB_SETTEXTW, 0, (LPARAM)p0);
+    SendMessageW(g_app.statusbar, SB_SETTEXTW, 1, (LPARAM)p1);
+    SendMessageW(g_app.statusbar, SB_SETTEXTW, 2, (LPARAM)p2);
+    SendMessageW(g_app.statusbar, SB_SETTEXTW, 3, (LPARAM)p3);
+}
+
+static void sync_theme_ui(void) {
+    xtheme_apply_window(g_app.hwnd);
+    TreeView_SetBkColor(g_app.tree, g_theme.surface_bg);
+    TreeView_SetTextColor(g_app.tree, g_theme.text_primary);
+
+    HMENU menu = GetMenu(g_app.hwnd);
+    CheckMenuItem(menu, IDM_VIEW_THEME_SYSTEM, g_settings.theme_mode == THEME_SYSTEM ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(menu, IDM_VIEW_THEME_LIGHT,  g_settings.theme_mode == THEME_LIGHT  ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(menu, IDM_VIEW_THEME_DARK,   g_settings.theme_mode == THEME_DARK   ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(menu, IDM_VIEW_SHOW_FOLDERS, g_settings.show_folders ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(menu, IDM_VIEW_DUAL_MONITOR, g_settings.dual_monitor_preview ? MF_CHECKED : MF_UNCHECKED);
+
+    SetWindowTextW(g_app.btn_theme,
+                   g_settings.theme_mode == THEME_LIGHT ? L"Light" :
+                   (g_settings.theme_mode == THEME_DARK ? L"Dark" : L"System"));
+
+    InvalidateRect(g_app.hwnd, NULL, TRUE);
+    InvalidateRect(g_app.preview_canvas, NULL, TRUE);
+    InvalidateRect(g_app.histogram, NULL, TRUE);
+    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+    update_status_bar();
+}
+
+static void refresh_favorites_menu(void) {
+    HMENU top = GetMenu(g_app.hwnd);
+    HMENU fav = GetSubMenu(top, 6);
+    if (!fav) return;
+    while (GetMenuItemCount(fav) > 2) DeleteMenu(fav, 2, MF_BYPOSITION);
+    for (int i = 0; i < g_settings.fav_count; i++) {
+        AppendMenuW(fav, MF_STRING, IDM_FAV_BASE + i, g_settings.favorites[i]);
+    }
+}
+
+static void refresh_preview_session(void) {
+    if (!g_app.session.current) {
+        xui_canvas_set_image(g_app.preview_canvas, NULL, true);
+        xui_hist_set_data(g_app.histogram, NULL);
+        update_status_bar();
+        return;
+    }
+    xui_canvas_set_image(g_app.preview_canvas, g_app.session.current, true);
+    XHistogram hist;
+    xedit_compute_histogram(g_app.session.current, &hist);
+    xui_hist_set_data(g_app.histogram, &hist);
+    update_status_bar();
+}
+
+static void load_preview_for_vis_index(int vis_idx, int frame) {
+    if (vis_idx < 0 || vis_idx >= g_app.vis_count) return;
+    XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vis_idx]];
+    if (it->is_folder) return;
+
+    g_app.frame_cnt = ximg_get_frame_count(it->file_path);
+    if (frame < 0) frame = g_app.frame_cnt - 1;
+    if (frame >= g_app.frame_cnt) frame = 0;
+    g_app.frame_idx = frame;
+
+    XImage *loaded = ximg_load(it->file_path, frame, g_settings.auto_rotate_exif);
+    xsession_free(&g_app.session);
+    if (loaded) {
+        it->width = loaded->width;
+        it->height = loaded->height;
+        xsession_init(&g_app.session, loaded, it->file_path);
+        ximg_free(loaded);
+        refresh_preview_session();
+
+        if (frame == 0 && g_app.frame_cnt > 1) {
+            int acnt = 0;
+            XAnimFrame *af = ximg_load_animation(it->file_path, &acnt);
+            if (af && acnt > 1) xui_canvas_set_animation(g_app.preview_canvas, af, acnt);
+        }
+        if (g_app.mirror_fs && IsWindow(g_app.mirror_fs)) {
+            xui_fullscreen_mirror_show(g_app.mirror_fs, it->file_path);
+        }
+    }
+}
+
+static int cmp_browser_idx(const void *a, const void *b) {
+    const XBrowserItem *ia = &g_app.all_items[*(const int *)a];
+    const XBrowserItem *ib = &g_app.all_items[*(const int *)b];
+    if (ia->is_folder != ib->is_folder) return ia->is_folder ? -1 : 1;
+
+    int res = 0;
+    switch (g_settings.sort_field) {
+        case SORT_DATE_MODIFIED: res = CompareFileTime(&ia->modified, &ib->modified); break;
+        case SORT_SIZE:          res = (ia->file_size < ib->file_size) ? -1 : (ia->file_size > ib->file_size ? 1 : 0); break;
+        case SORT_TYPE:          res = _wcsicmp(PathFindExtensionW(ia->file_name), PathFindExtensionW(ib->file_name)); break;
+        case SORT_RATING:        res = ia->rating - ib->rating; break;
+        case SORT_CUSTOM:        res = ia->custom_order - ib->custom_order; break;
+        default:                 res = _wcsicmp(ia->file_name, ib->file_name); break;
+    }
+    return g_settings.sort_desc ? -res : res;
+}
+
+static void apply_filter_and_sort(void) {
+    wchar_t q[128] = {0};
+    if (g_app.filter_edit) GetWindowTextW(g_app.filter_edit, q, 128);
+    bool tagged_only = g_app.chk_tagged && (SendMessageW(g_app.chk_tagged, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    int min_rate = g_app.cmb_rating ? (int)SendMessageW(g_app.cmb_rating, CB_GETCURSEL, 0, 0) : 0;
+    if (min_rate < 0) min_rate = 0;
+
+    free(g_app.vis_indices);
+    free(g_app.selected_flags);
+    g_app.vis_indices = (int *)calloc((size_t)(g_app.all_count + 1), sizeof(int));
+    g_app.selected_flags = (bool *)calloc((size_t)(g_app.all_count + 1), sizeof(bool));
+    g_app.vis_count = 0;
+
+    for (int i = 0; i < g_app.all_count; i++) {
+        XBrowserItem *it = &g_app.all_items[i];
+        if (q[0] && !StrStrIW(it->file_name, q)) continue;
+        if (!it->is_folder) {
+            if (tagged_only && !it->is_tagged) continue;
+            if (min_rate > 0 && it->rating < min_rate) continue;
+        }
+        g_app.vis_indices[g_app.vis_count++] = i;
+    }
+
+    if (g_app.vis_count > 1) qsort(g_app.vis_indices, (size_t)g_app.vis_count, sizeof(int), cmp_browser_idx);
+    g_app.selected_vis = -1;
+    g_app.scroll_y = 0;
+    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+    update_status_bar();
+}
+
+static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file) {
+    if (!folder || GetFileAttributesW(folder) == INVALID_FILE_ATTRIBUTES) return;
+
+    wcscpy_s(g_app.current_folder, MAX_PATH, folder);
+    wcscpy_s(g_settings.last_folder, MAX_PATH, folder);
+    xsettings_save(&g_settings, NULL);
+    SetWindowTextW(g_app.addr_edit, folder);
+
+    for (int i = 0; i < g_app.all_count; i++) ximg_free(g_app.all_items[i].thumb);
+    free(g_app.all_items);
+    g_app.all_items = NULL;
+    g_app.all_count = 0;
+
+    int cap = 64;
+    g_app.all_items = (XBrowserItem *)calloc((size_t)cap, sizeof(XBrowserItem));
+
+    wchar_t pattern[MAX_PATH];
+    _snwprintf_s(pattern, MAX_PATH, _TRUNCATE, L"%s\\*", folder);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (!g_settings.show_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
+            bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (is_dir && !g_settings.show_folders) continue;
+            if (!is_dir && !ximg_is_supported_file(fd.cFileName)) continue;
+
+            if (g_app.all_count >= cap) {
+                cap *= 2;
+                g_app.all_items = (XBrowserItem *)realloc(g_app.all_items, sizeof(XBrowserItem) * (size_t)cap);
+            }
+            XBrowserItem *it = &g_app.all_items[g_app.all_count++];
+            memset(it, 0, sizeof(*it));
+            _snwprintf_s(it->file_path, MAX_PATH, _TRUNCATE, L"%s\\%s", folder, fd.cFileName);
+            wcscpy_s(it->file_name, MAX_PATH, fd.cFileName);
+            it->is_folder = is_dir;
+            it->modified = fd.ftLastWriteTime;
+            LARGE_INTEGER li; li.HighPart = (LONG)fd.nFileSizeHigh; li.LowPart = fd.nFileSizeLow;
+            it->file_size = li.QuadPart;
+            if (!is_dir) xdb_get_meta(it->file_path, &it->is_tagged, &it->rating, &it->custom_order);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+
+    apply_filter_and_sort();
+
+    int target_vis = -1;
+    for (int i = 0; i < g_app.vis_count; i++) {
+        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+        if (select_file && _wcsicmp(it->file_path, select_file) == 0) { target_vis = i; break; }
+        if (!select_file && !it->is_folder && target_vis < 0) target_vis = i;
+    }
+    if (target_vis >= 0) {
+        g_app.selected_vis = target_vis;
+        g_app.selected_flags[target_vis] = true;
+        load_preview_for_vis_index(target_vis, 0);
+    } else {
+        xsession_free(&g_app.session);
+        refresh_preview_session();
+    }
+    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+}
+
+/* ==================== Folder Tree Helpers ==================== */
+
+static HTREEITEM tree_add_dir(HWND tree, HTREEITEM parent, const wchar_t *label, const wchar_t *path) {
+    TVINSERTSTRUCTW tvis;
+    memset(&tvis, 0, sizeof(tvis));
+    tvis.hParent = parent;
+    tvis.hInsertAfter = TVI_LAST;
+    tvis.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN;
+    tvis.item.pszText = (LPWSTR)label;
+    tvis.item.lParam = (LPARAM)_wcsdup(path);
+    tvis.item.cChildren = 1;
+    return TreeView_InsertItem(tree, &tvis);
+}
+
+static void tree_free_params(HWND tree, HTREEITEM item) {
+    while (item) {
+        HTREEITEM child = TreeView_GetChild(tree, item);
+        if (child) tree_free_params(tree, child);
+        TVITEMW ti; memset(&ti, 0, sizeof(ti));
+        ti.mask = TVIF_PARAM; ti.hItem = item;
+        if (TreeView_GetItem(tree, &ti) && ti.lParam) free((void *)ti.lParam);
+        item = TreeView_GetNextSibling(tree, item);
+    }
+}
+
+static void rebuild_folder_tree(const wchar_t *custom_root) {
+    tree_free_params(g_app.tree, TreeView_GetRoot(g_app.tree));
+    TreeView_DeleteAllItems(g_app.tree);
+
+    if (custom_root && custom_root[0]) {
+        wcscpy_s(g_app.tree_root, MAX_PATH, custom_root);
+        tree_add_dir(g_app.tree, TVI_ROOT, PathFindFileNameW(custom_root), custom_root);
+        return;
+    }
+    g_app.tree_root[0] = 0;
+
+    int csidls[3] = { CSIDL_MYPICTURES, CSIDL_DESKTOP, CSIDL_PERSONAL };
+    const wchar_t *labels[3] = { L"Pictures", L"Desktop", L"Documents" };
+    for (int i = 0; i < 3; i++) {
+        wchar_t p[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, csidls[i], NULL, 0, p))) {
+            tree_add_dir(g_app.tree, TVI_ROOT, labels[i], p);
+        }
+    }
+
+    DWORD drives = GetLogicalDrives();
+    for (int i = 0; i < 26; i++) {
+        if (drives & (1u << i)) {
+            wchar_t root[8] = { (wchar_t)(L'A' + i), L':', L'\\', 0 };
+            if (GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR) {
+                tree_add_dir(g_app.tree, TVI_ROOT, root, root);
+            }
+        }
+    }
+}
+
+/* ==================== Thumbnail Grid Custom Control ==================== */
+
+static void thumb_grid_metrics(HWND hwnd, int *out_cols, int *out_cell_w, int *out_cell_h) {
+    RECT rc; GetClientRect(hwnd, &rc);
+    int cw = g_settings.thumb_size + 24;
+    int ch = g_settings.thumb_size + 44;
+    int cols = (rc.right - 16) / cw;
+    if (cols < 1) cols = 1;
+    *out_cols = cols; *out_cell_w = cw; *out_cell_h = ch;
+}
+
+static int thumb_hit_test(HWND hwnd, int mx, int my, bool *hit_tag_box) {
+    int cols, cw, ch;
+    thumb_grid_metrics(hwnd, &cols, &cw, &ch);
+    int y = my + g_app.scroll_y - 8;
+    int x = mx - 8;
+    if (x < 0 || y < 0) return -1;
+    int col = x / cw, row = y / ch;
+    if (col >= cols) return -1;
+    int idx = row * cols + col;
+    if (idx < 0 || idx >= g_app.vis_count) return -1;
+    if (hit_tag_box) {
+        int lx = x % cw, ly = y % ch;
+        *hit_tag_box = (lx >= 10 && lx <= 28 && ly >= 10 && ly <= 28);
+    }
+    return idx;
+}
+
+static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    static int drag_idx = -1;
+    switch (msg) {
+        case WM_ERASEBKGND: return 1;
+
+        case WM_MOUSEWHEEL: {
+            int delta = GET_WHEEL_DELTA_WPARAM(wp);
+            g_app.scroll_y -= delta / 2;
+            if (g_app.scroll_y < 0) g_app.scroll_y = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+
+        case WM_VSCROLL: {
+            SCROLLINFO si; memset(&si, 0, sizeof(si)); si.cbSize = sizeof(si); si.fMask = SIF_ALL;
+            GetScrollInfo(hwnd, SB_VERT, &si);
+            int y = si.nPos;
+            switch (LOWORD(wp)) {
+                case SB_LINEUP:   y -= 40; break;
+                case SB_LINEDOWN: y += 40; break;
+                case SB_PAGEUP:   y -= (int)si.nPage; break;
+                case SB_PAGEDOWN: y += (int)si.nPage; break;
+                case SB_THUMBTRACK: y = si.nTrackPos; break;
+            }
+            if (y < 0) y = 0;
+            g_app.scroll_y = y;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+
+        case WM_LBUTTONDOWN: {
+            SetFocus(hwnd);
+            bool hit_tag = false;
+            int idx = thumb_hit_test(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), &hit_tag);
+            if (idx < 0) return 0;
+
+            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[idx]];
+            if (hit_tag && !it->is_folder) {
+                it->is_tagged = !it->is_tagged;
+                xdb_set_meta(it->file_path, it->is_tagged, it->rating, it->custom_order);
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (!ctrl && !shift) {
+                memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                g_app.selected_flags[idx] = true;
+            } else if (ctrl) {
+                g_app.selected_flags[idx] = !g_app.selected_flags[idx];
+            } else if (shift && g_app.selected_vis >= 0) {
+                int lo = g_app.selected_vis < idx ? g_app.selected_vis : idx;
+                int hi = g_app.selected_vis > idx ? g_app.selected_vis : idx;
+                for (int k = lo; k <= hi; k++) g_app.selected_flags[k] = true;
+            }
+            g_app.selected_vis = idx;
+            drag_idx = idx;
+            if (!it->is_folder) load_preview_for_vis_index(idx, 0);
+            InvalidateRect(hwnd, NULL, FALSE);
+            update_status_bar();
+            return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            if (drag_idx >= 0) {
+                int drop_idx = thumb_hit_test(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), NULL);
+                if (drop_idx >= 0 && drop_idx != drag_idx && drop_idx < g_app.vis_count) {
+                    /* Drag-and-drop custom order rearrange */
+                    int tmp = g_app.vis_indices[drag_idx];
+                    if (drag_idx < drop_idx)
+                        memmove(&g_app.vis_indices[drag_idx], &g_app.vis_indices[drag_idx + 1], sizeof(int) * (drop_idx - drag_idx));
+                    else
+                        memmove(&g_app.vis_indices[drop_idx + 1], &g_app.vis_indices[drop_idx], sizeof(int) * (drag_idx - drop_idx));
+                    g_app.vis_indices[drop_idx] = tmp;
+                    int ord = 1;
+                    for (int i = 0; i < g_app.vis_count; i++) {
+                        XBrowserItem *bi = &g_app.all_items[g_app.vis_indices[i]];
+                        if (!bi->is_folder) {
+                            bi->custom_order = ord++;
+                            xdb_set_meta(bi->file_path, bi->is_tagged, bi->rating, bi->custom_order);
+                        }
+                    }
+                    g_settings.sort_field = SORT_CUSTOM;
+                    SendMessageW(g_app.cmb_sort, CB_SETCURSEL, SORT_CUSTOM, 0);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+                drag_idx = -1;
+            }
+            return 0;
+        }
+
+        case WM_LBUTTONDBLCLK: {
+            int idx = thumb_hit_test(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), NULL);
+            if (idx < 0) return 0;
+            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[idx]];
+            if (it->is_folder) navigate_to_folder(it->file_path, NULL);
+            else SendMessageW(g_app.hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0);
+            return 0;
+        }
+
+        case WM_MBUTTONDOWN:
+            SendMessageW(g_app.hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0);
+            return 0;
+
+        case WM_RBUTTONUP: {
+            int idx = thumb_hit_test(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), NULL);
+            if (idx >= 0 && !g_app.selected_flags[idx]) {
+                memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                g_app.selected_flags[idx] = true;
+                g_app.selected_vis = idx;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            HMENU pop = CreatePopupMenu();
+            AppendMenuW(pop, MF_STRING, IDM_VIEW_FULLSCREEN, L"Open in Full Screen (Enter)");
+            AppendMenuW(pop, MF_STRING, IDM_TOOLS_COMPARE, L"Compare Selected (up to 4)...");
+            AppendMenuW(pop, MF_STRING, IDM_TOOLS_SLIDESHOW, L"Start Slideshow...");
+            AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(pop, MF_STRING, IDM_VIEW_TAG_TOGGLE, L"Tag / Untag Selected (\\)");
+            AppendMenuW(pop, MF_STRING, IDM_VIEW_RATE_5, L"Rate 5 Stars");
+            AppendMenuW(pop, MF_STRING, IDM_VIEW_RATE_0, L"Clear Rating");
+            AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_ROT_LEFT, L"Rotate Left 90");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_ROT_RIGHT, L"Rotate Right 90");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_CROP, L"Crop Board...");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_DRAW, L"Draw Board...");
+            AppendMenuW(pop, MF_STRING, IDM_TOOLS_BATCH, L"Batch Convert / Rename...");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_EXT_EDITOR, L"Edit with External Program (E)");
+            AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(pop, MF_STRING, IDM_FILE_COPY_TO, L"Copy to Folder...");
+            AppendMenuW(pop, MF_STRING, IDM_FILE_MOVE_TO, L"Move to Folder...");
+            AppendMenuW(pop, MF_STRING, IDM_FILE_RENAME, L"Rename...");
+            AppendMenuW(pop, MF_STRING, IDM_FILE_DELETE, L"Delete");
+            AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(pop, MF_STRING, IDM_CREATE_CONTACT, L"Contact Sheet...");
+            AppendMenuW(pop, MF_STRING, IDM_CREATE_MONTAGE, L"Photo Montage (Wallpaper Anywhere)...");
+            AppendMenuW(pop, MF_STRING, IDM_CREATE_WALL_FILL, L"Set as Desktop Wallpaper");
+            AppendMenuW(pop, MF_STRING, IDM_FILE_EXPLORER, L"Open in Explorer (W)");
+
+            POINT pt; GetCursorPos(&pt);
+            TrackPopupMenu(pop, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_app.hwnd, NULL);
+            DestroyMenu(pop);
+            return 0;
+        }
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc; GetClientRect(hwnd, &rc);
+            int w = rc.right, h = rc.bottom;
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bm = CreateCompatibleBitmap(hdc, w > 0 ? w : 1, h > 0 ? h : 1);
+            HGDIOBJ ob = SelectObject(mem, bm);
+
+            FillRect(mem, &rc, g_theme.br_surface_bg);
+
+            int cols, cw, ch;
+            thumb_grid_metrics(hwnd, &cols, &cw, &ch);
+            int total_rows = (g_app.vis_count + cols - 1) / cols;
+            int content_h = total_rows * ch + 16;
+
+            SCROLLINFO si; memset(&si, 0, sizeof(si)); si.cbSize = sizeof(si);
+            si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+            si.nMin = 0; si.nMax = content_h > h ? content_h : h;
+            si.nPage = (UINT)h;
+            if (g_app.scroll_y > si.nMax - (int)si.nPage) g_app.scroll_y = si.nMax - (int)si.nPage;
+            if (g_app.scroll_y < 0) g_app.scroll_y = 0;
+            si.nPos = g_app.scroll_y;
+            SetScrollInfo(hwnd, SB_VERT, &si, TRUE);
+
+            int first_row = g_app.scroll_y / ch;
+            int last_row = (g_app.scroll_y + h) / ch + 1;
+            int loaded_this_paint = 0;
+
+            SetBkMode(mem, TRANSPARENT);
+            for (int r = first_row; r <= last_row; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int vi = r * cols + c;
+                    if (vi < 0 || vi >= g_app.vis_count) continue;
+                    XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vi]];
+
+                    int cx = 8 + c * cw, cy = 8 + r * ch - g_app.scroll_y;
+                    RECT card = { cx + 4, cy + 4, cx + cw - 4, cy + ch - 4 };
+                    bool sel = g_app.selected_flags[vi];
+
+                    FillRect(mem, &card, sel ? g_theme.br_selection_bg : g_theme.br_panel_bg);
+                    HPEN bp = CreatePen(PS_SOLID, sel ? 2 : 1, sel ? g_theme.accent : g_theme.border);
+                    HGDIOBJ op = SelectObject(mem, bp);
+                    HGDIOBJ ob2 = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
+                    Rectangle(mem, card.left, card.top, card.right, card.bottom);
+                    SelectObject(mem, ob2); SelectObject(mem, op); DeleteObject(bp);
+
+                    int img_box = g_settings.thumb_size;
+                    RECT ibox = { card.left + 6, card.top + 6, card.right - 6, card.top + 6 + img_box - 10 };
+                    HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg);
+                    FillRect(mem, &ibox, cbg);
+                    DeleteObject(cbg);
+
+                    if (it->is_folder) {
+                        HBRUSH fb = CreateSolidBrush(RGB(234, 179, 8));
+                        RECT fr = { ibox.left + 22, ibox.top + 28, ibox.right - 22, ibox.bottom - 18 };
+                        FillRect(mem, &fr, fb);
+                        DeleteObject(fb);
+                    } else {
+                        if (!it->thumb_loaded && loaded_this_paint < 6) {
+                            it->thumb = ximg_generate_thumbnail(it->file_path, g_settings.thumb_size, &it->width, &it->height);
+                            it->thumb_loaded = true;
+                            loaded_this_paint++;
+                        }
+                        if (it->thumb) {
+                            int bw = ibox.right - ibox.left - 4, bh = ibox.bottom - ibox.top - 4;
+                            double sc = (double)bw / it->thumb->width;
+                            if ((double)bh / it->thumb->height < sc) sc = (double)bh / it->thumb->height;
+                            int dw = (int)(it->thumb->width * sc), dh = (int)(it->thumb->height * sc);
+                            if (dw < 1) dw = 1; if (dh < 1) dh = 1;
+                            ximg_draw_to_hdc(mem, it->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, true);
+                        } else if (!it->thumb_loaded) {
+                            /* Trigger another incremental paint pass for remaining visible thumbs */
+                            PostMessageW(hwnd, WM_APP_THUMB_LOADED, 0, 0);
+                        }
+
+                        /* Tag checkbox badge */
+                        RECT tag_rc = { card.left + 8, card.top + 8, card.left + 22, card.top + 22 };
+                        HBRUSH tb = CreateSolidBrush(it->is_tagged ? g_theme.tag_badge : RGB(50, 55, 65));
+                        FillRect(mem, &tag_rc, tb); DeleteObject(tb);
+                        if (it->is_tagged) {
+                            SelectObject(mem, g_theme.font_small);
+                            SetTextColor(mem, RGB(255, 255, 255));
+                            TextOutW(mem, tag_rc.left + 3, tag_rc.top - 1, L"T", 1);
+                        }
+
+                        /* Star rating badge */
+                        if (it->rating > 0) {
+                            wchar_t stars[8] = {0};
+                            for (int s = 0; s < it->rating && s < 5; s++) stars[s] = L'*';
+                            RECT sr = { ibox.right - 44, ibox.bottom - 16, ibox.right - 2, ibox.bottom - 2 };
+                            HBRUSH sb = CreateSolidBrush(RGB(20, 20, 25));
+                            FillRect(mem, &sr, sb); DeleteObject(sb);
+                            SelectObject(mem, g_theme.font_bold);
+                            SetTextColor(mem, RGB(251, 191, 36));
+                            DrawTextW(mem, stars, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        }
+                    }
+
+                    /* Filename + Dimensions */
+                    SelectObject(mem, g_theme.font_small);
+                    SetTextColor(mem, g_theme.text_primary);
+                    RECT fnr = { card.left + 4, ibox.bottom + 3, card.right - 4, ibox.bottom + 19 };
+                    DrawTextW(mem, it->file_name, -1, &fnr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    if (!it->is_folder) {
+                        wchar_t sub[64], sz[24];
+                        format_size(it->file_size, sz, 24);
+                        if (it->width > 0) _snwprintf_s(sub, 64, _TRUNCATE, L"%dx%d | %s", it->width, it->height, sz);
+                        else wcscpy_s(sub, 64, sz);
+                        SetTextColor(mem, g_theme.text_secondary);
+                        RECT dr = { card.left + 4, ibox.bottom + 18, card.right - 4, card.bottom - 2 };
+                        DrawTextW(mem, sub, -1, &dr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                }
+            }
+
+            BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, ob);
+            DeleteObject(bm);
+            DeleteDC(mem);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_APP_THUMB_LOADED:
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* ==================== Selected Files Helper ==================== */
+
+static int collect_selected_files(const wchar_t ***out_list, bool fallback_all) {
+    int cap = g_app.vis_count > 0 ? g_app.vis_count : 1;
+    const wchar_t **arr = (const wchar_t **)calloc((size_t)cap, sizeof(wchar_t *));
+    int n = 0;
+    for (int i = 0; i < g_app.vis_count; i++) {
+        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+        if (!it->is_folder && g_app.selected_flags[i]) arr[n++] = it->file_path;
+    }
+    if (n == 0 && fallback_all) {
+        for (int i = 0; i < g_app.vis_count; i++) {
+            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+            if (!it->is_folder) arr[n++] = it->file_path;
+        }
+    }
+    *out_list = arr;
+    return n;
+}
+
+/* ==================== Background Auto-Update Thread ==================== */
+
+static DWORD WINAPI update_check_thread(LPVOID param) {
+    HWND target = (HWND)param;
+    XUpdateRelease *rel = (XUpdateRelease *)calloc(1, sizeof(XUpdateRelease));
+    if (xupdate_check_github(g_settings.github_owner, g_settings.github_repo, rel)) {
+        PostMessageW(target, WM_APP_UPDATE_READY, 1, (LPARAM)rel);
+    } else {
+        free(rel);
+    }
+    return 0;
+}
+
+static void handle_update_prompt(const XUpdateRelease *rel, bool show_uptodate_msg) {
+    if (!rel) return;
+    g_settings.last_update_check_unix = (int64_t)time(NULL);
+    xsettings_save(&g_settings, NULL);
+
+    if (rel->update_available) {
+        g_app.pending_update = *rel;
+        g_app.has_pending_update = true;
+        update_status_bar();
+
+        wchar_t msg[1024], wtag[64];
+        MultiByteToWideChar(CP_UTF8, 0, rel->tag_name, -1, wtag, 64);
+        _snwprintf_s(msg, 1024, _TRUNCATE,
+            L"A new version of xImage (%s) is available on GitHub!\n\nCurrent: v%s\nLatest: %s\n\nDownload and auto-update now?",
+            wtag, XIMAGE_VERSION_STR, wtag);
+        if (MessageBoxW(g_app.hwnd, msg, L"xImage Auto-Update", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+            if (rel->asset_url[0]) {
+                wchar_t local_asset[MAX_PATH] = {0};
+                if (xupdate_download_asset(rel, local_asset, MAX_PATH) && xupdate_launch_installer(local_asset)) {
+                    PostQuitMessage(0);
+                } else {
+                    MessageBoxW(g_app.hwnd, L"Download failed. Opening GitHub release page instead.", L"Auto-Update", MB_OK);
+                    wchar_t wurl[256];
+                    MultiByteToWideChar(CP_UTF8, 0, rel->html_url, -1, wurl, 256);
+                    ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+                }
+            } else if (rel->html_url[0]) {
+                wchar_t wurl[256];
+                MultiByteToWideChar(CP_UTF8, 0, rel->html_url, -1, wurl, 256);
+                ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+            }
+        }
+    } else if (show_uptodate_msg) {
+        wchar_t msg[256];
+        _snwprintf_s(msg, 256, _TRUNCATE, L"xImage v%s is up to date!", XIMAGE_VERSION_STR);
+        MessageBoxW(g_app.hwnd, msg, L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/* ==================== Layout & Main Window Proc ==================== */
+
+static void layout_main_window(void) {
+    RECT rc; GetClientRect(g_app.hwnd, &rc);
+    int w = rc.right, h = rc.bottom;
+    int top_h = 68;
+    int status_h = 24;
+    int body_h = h - top_h - status_h;
+    if (body_h < 100) body_h = 100;
+
+    MoveWindow(g_app.addr_edit, 770, 5, w - 825 > 100 ? w - 825 : 100, 24, TRUE);
+    HWND goBtn = GetDlgItem(g_app.hwnd, IDC_ADDR_GO);
+    if (goBtn) MoveWindow(goBtn, w - 48, 5, 42, 24, TRUE);
+
+    int left_w = 320;
+    int tree_h = body_h * 45 / 100;
+    int hist_h = 135;
+    int prev_h = body_h - tree_h - hist_h - 8;
+    if (prev_h < 80) prev_h = 80;
+
+    MoveWindow(g_app.tree, 4, top_h, left_w - 6, tree_h, TRUE);
+    MoveWindow(g_app.preview_canvas, 4, top_h + tree_h + 4, left_w - 6, prev_h, TRUE);
+    MoveWindow(g_app.histogram, 4, top_h + tree_h + prev_h + 8, left_w - 6, hist_h, TRUE);
+    MoveWindow(g_app.thumb_grid, left_w + 4, top_h, w - left_w - 8, body_h, TRUE);
+
+    SendMessageW(g_app.statusbar, WM_SIZE, 0, 0);
+    int parts[4] = { 210, 330, w - 260, -1 };
+    SendMessageW(g_app.statusbar, SB_SETPARTS, 4, (LPARAM)parts);
+}
+
+static BOOL CALLBACK enum_secondary_mon(HMONITOR hMon, HDC dc, LPRECT r, LPARAM data) {
+    (void)dc;
+    MONITORINFO mi; mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(hMon, &mi) && !(mi.dwFlags & MONITORINFOF_PRIMARY)) {
+        *(RECT *)data = *r;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void save_captured_and_select(XImage *cap) {
+    if (!cap) return;
+    SYSTEMTIME st; GetLocalTime(&st);
+    wchar_t out[MAX_PATH];
+    _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\Capture_%04d%02d%02d_%02d%02d%02d.png",
+                 g_app.current_folder, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    ximg_save(cap, out, 95);
+    ximg_free(cap);
+    navigate_to_folder(g_app.current_folder, out);
+}
+
+static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE: {
+            g_app.hwnd = hwnd;
+            HINSTANCE hi = g_app.hInst;
+
+            /* Toolbar Row 1 */
+            const struct { const wchar_t *t; int id; int w; } tbtns[] = {
+                {L"Up", IDC_BTN_UP, 36}, {L"Refr", IDC_BTN_REFRESH, 42},
+                {L"Full Screen", IDC_BTN_FS, 74}, {L"Compare", IDC_BTN_COMPARE, 64}, {L"Slideshow", IDC_BTN_SLIDE, 68},
+                {L"RotL", IDC_BTN_ROTL, 42}, {L"RotR", IDC_BTN_ROTR, 42},
+                {L"Crop", IDC_BTN_CROP, 46}, {L"Draw", IDC_BTN_DRAW, 46}, {L"Batch", IDC_BTN_BATCH, 48},
+                {L"Capture", IDC_BTN_CAPTURE, 58}, {L"Print", IDC_BTN_PRINT, 44},
+                {L"System", IDC_BTN_THEME, 56}, {L"Settings", IDC_BTN_SETTINGS, 58}
+            };
+            int bx = 6;
+            for (int i = 0; i < 14; i++) {
+                HWND b = CreateWindowW(L"BUTTON", tbtns[i].t, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       bx, 5, tbtns[i].w, 24, hwnd, (HMENU)(INT_PTR)tbtns[i].id, hi, NULL);
+                SendMessageW(b, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                if (tbtns[i].id == IDC_BTN_THEME) g_app.btn_theme = b;
+                bx += tbtns[i].w + 3;
+            }
+            g_app.addr_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                              770, 5, 420, 24, hwnd, (HMENU)IDC_ADDR_EDIT, hi, NULL);
+            SendMessageW(g_app.addr_edit, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+            HWND gob = CreateWindowW(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE, 1200, 5, 42, 24, hwnd, (HMENU)IDC_ADDR_GO, hi, NULL);
+            SendMessageW(gob, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+
+            /* Filter / Sort Row 2 */
+            HWND flbl = CreateWindowW(L"STATIC", L"Filter:", WS_CHILD | WS_VISIBLE, 8, 39, 38, 20, hwnd, NULL, hi, NULL);
+            SendMessageW(flbl, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+            g_app.filter_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                                48, 36, 150, 22, hwnd, (HMENU)IDC_FILTER_EDIT, hi, NULL);
+            SendMessageW(g_app.filter_edit, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+
+            g_app.chk_tagged = CreateWindowW(L"BUTTON", L"Tagged Only", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                                             208, 36, 95, 22, hwnd, (HMENU)IDC_CHK_TAGGED, hi, NULL);
+            SendMessageW(g_app.chk_tagged, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+
+            g_app.cmb_rating = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
+                                             310, 36, 75, 160, hwnd, (HMENU)IDC_CMB_RATING, hi, NULL);
+            SendMessageW(g_app.cmb_rating, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+            const wchar_t *rnames[] = { L"All *", L"1*+", L"2*+", L"3*+", L"4*+", L"5*" };
+            for (int i = 0; i < 6; i++) SendMessageW(g_app.cmb_rating, CB_ADDSTRING, 0, (LPARAM)rnames[i]);
+            SendMessageW(g_app.cmb_rating, CB_SETCURSEL, 0, 0);
+
+            g_app.cmb_sort = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
+                                           394, 36, 122, 180, hwnd, (HMENU)IDC_CMB_SORT, hi, NULL);
+            SendMessageW(g_app.cmb_sort, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+            const wchar_t *snames[] = { L"Sort: Name", L"Sort: Modified", L"Sort: Size", L"Sort: Type", L"Sort: Rating", L"Sort: Custom" };
+            for (int i = 0; i < 6; i++) SendMessageW(g_app.cmb_sort, CB_ADDSTRING, 0, (LPARAM)snames[i]);
+            SendMessageW(g_app.cmb_sort, CB_SETCURSEL, (WPARAM)g_settings.sort_field, 0);
+
+            g_app.btn_sortdir = CreateWindowW(L"BUTTON", g_settings.sort_desc ? L"Desc" : L"Asc", WS_CHILD | WS_VISIBLE,
+                                              522, 36, 48, 22, hwnd, (HMENU)IDC_BTN_SORTDIR, hi, NULL);
+            SendMessageW(g_app.btn_sortdir, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+
+            HWND tlbl = CreateWindowW(L"STATIC", L"Thumb:", WS_CHILD | WS_VISIBLE, 584, 39, 46, 20, hwnd, NULL, hi, NULL);
+            SendMessageW(tlbl, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+            g_app.thumb_slider = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS,
+                                               632, 36, 120, 22, hwnd, (HMENU)IDC_THUMB_SLIDER, hi, NULL);
+            SendMessageW(g_app.thumb_slider, TBM_SETRANGE, TRUE, MAKELONG(96, 280));
+            SendMessageW(g_app.thumb_slider, TBM_SETPOS, TRUE, g_settings.thumb_size);
+
+            /* 3 Main Panes */
+            g_app.tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+                WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
+                0, 0, 100, 100, hwnd, (HMENU)IDC_TREE, hi, NULL);
+            SendMessageW(g_app.tree, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+
+            g_app.preview_canvas = xui_canvas_create(hwnd, hi, IDC_PREVIEW_CANVAS);
+            g_app.histogram = xui_hist_create(hwnd, hi, IDC_HISTOGRAM);
+
+            g_app.thumb_grid = CreateWindowExW(WS_EX_CLIENTEDGE, THUMB_CLASS, L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
+                0, 0, 100, 100, hwnd, (HMENU)IDC_THUMB_GRID, hi, NULL);
+
+            g_app.statusbar = CreateWindowExW(0, STATUSCLASSNAMEW, NULL, WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+                                              0, 0, 0, 0, hwnd, (HMENU)IDC_STATUSBAR, hi, NULL);
+
+            DragAcceptFiles(hwnd, TRUE);
+            rebuild_folder_tree(NULL);
+            refresh_favorites_menu();
+            sync_theme_ui();
+            layout_main_window();
+            return 0;
+        }
+
+        case WM_SIZE:
+            layout_main_window();
+            return 0;
+
+        case WM_SETTINGCHANGE:
+            if (lp && _wcsicmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0) {
+                xtheme_refresh_system();
+                sync_theme_ui();
+            }
+            return 0;
+
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            HDC dc = (HDC)wp;
+            SetTextColor(dc, g_theme.text_primary);
+            SetBkColor(dc, g_theme.win_bg);
+            return (LRESULT)g_theme.br_win_bg;
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC dc = (HDC)wp;
+            SetTextColor(dc, g_theme.text_primary);
+            SetBkColor(dc, g_theme.input_bg);
+            return (LRESULT)g_theme.br_input_bg;
+        }
+        case WM_ERASEBKGND: {
+            RECT rc; GetClientRect(hwnd, &rc);
+            FillRect((HDC)wp, &rc, g_theme.br_win_bg);
+            return 1;
+        }
+
+        case WM_HSCROLL:
+            if ((HWND)lp == g_app.thumb_slider) {
+                int sz = (int)SendMessageW(g_app.thumb_slider, TBM_GETPOS, 0, 0);
+                if (sz != g_settings.thumb_size) {
+                    g_settings.thumb_size = sz;
+                    xsettings_save(&g_settings, NULL);
+                    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+                }
+            }
+            return 0;
+
+        case WM_DROPFILES: {
+            HDROP drop = (HDROP)wp;
+            wchar_t file[MAX_PATH];
+            if (DragQueryFileW(drop, 0, file, MAX_PATH)) {
+                DWORD attr = GetFileAttributesW(file);
+                if (attr != INVALID_FILE_ATTRIBUTES) {
+                    if (attr & FILE_ATTRIBUTE_DIRECTORY) navigate_to_folder(file, NULL);
+                    else {
+                        wchar_t dir[MAX_PATH]; wcscpy_s(dir, MAX_PATH, file); PathRemoveFileSpecW(dir);
+                        navigate_to_folder(dir, file);
+                    }
+                }
+            }
+            DragFinish(drop);
+            return 0;
+        }
+
+        case WM_APP_UPDATE_READY: {
+            XUpdateRelease *rel = (XUpdateRelease *)lp;
+            if (rel) { handle_update_prompt(rel, false); free(rel); }
+            return 0;
+        }
+
+        case WM_APP_NAV_NEXT:
+            if (g_app.vis_count > 0) {
+                int next = (g_app.selected_vis + 1) % g_app.vis_count;
+                memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                g_app.selected_flags[next] = true; g_app.selected_vis = next;
+                load_preview_for_vis_index(next, 0);
+                InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+            }
+            return 0;
+
+        case WM_APP_NAV_PREV:
+            if (g_app.vis_count > 0) {
+                int prev = (g_app.selected_vis - 1 + g_app.vis_count) % g_app.vis_count;
+                memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                g_app.selected_flags[prev] = true; g_app.selected_vis = prev;
+                load_preview_for_vis_index(prev, 0);
+                InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+            }
+            return 0;
+
+        case WM_APP_RETOUCH_STROKE: {
+            XRetouchStroke *s = (XRetouchStroke *)lp;
+            if (g_app.session.current && s) {
+                XImage *ed = xedit_clone_or_heal(g_app.session.current, s);
+                if (ed) { xsession_commit(&g_app.session, ed); refresh_preview_session(); }
+            }
+            free(s);
+            return 0;
+        }
+
+        case WM_APP_REDEYE_RECT: {
+            RECT *rr = (RECT *)lp;
+            if (g_app.session.current && rr) {
+                XImage *ed = xedit_redeye_removal(g_app.session.current, rr->left, rr->top, rr->right - rr->left, rr->bottom - rr->top);
+                if (ed) { xsession_commit(&g_app.session, ed); refresh_preview_session(); }
+            }
+            free(rr);
+            return 0;
+        }
+
+        case WM_NOTIFY: {
+            NMHDR *nm = (NMHDR *)lp;
+            if (nm->idFrom == IDC_TREE) {
+                if (nm->code == TVN_ITEMEXPANDINGW) {
+                    NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
+                    if ((tv->action & TVE_EXPAND) && !TreeView_GetChild(g_app.tree, tv->itemNew.hItem)) {
+                        const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
+                        if (p) {
+                            wchar_t pat[MAX_PATH];
+                            _snwprintf_s(pat, MAX_PATH, _TRUNCATE, L"%s\\*", p);
+                            WIN32_FIND_DATAW fd;
+                            HANDLE fh = FindFirstFileW(pat, &fd);
+                            if (fh != INVALID_HANDLE_VALUE) {
+                                do {
+                                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                                        wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0 &&
+                                        !(fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) {
+                                        wchar_t sub[MAX_PATH];
+                                        _snwprintf_s(sub, MAX_PATH, _TRUNCATE, L"%s\\%s", p, fd.cFileName);
+                                        tree_add_dir(g_app.tree, tv->itemNew.hItem, fd.cFileName, sub);
+                                    }
+                                } while (FindNextFileW(fh, &fd));
+                                FindClose(fh);
+                            }
+                        }
+                    }
+                } else if (nm->code == TVN_SELCHANGEDW) {
+                    NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
+                    const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
+                    if (p && _wcsicmp(p, g_app.current_folder) != 0) navigate_to_folder(p, NULL);
+                } else if (nm->code == NM_RCLICK) {
+                    HMENU pop = CreatePopupMenu();
+                    AppendMenuW(pop, MF_STRING, ID_TREE_SET_ROOT, L"Set Root Here");
+                    AppendMenuW(pop, MF_STRING, ID_TREE_RESET_ROOT, L"Reset Root to Computer");
+                    AppendMenuW(pop, MF_STRING, IDM_FAV_ADD, L"Add to Favorites");
+                    AppendMenuW(pop, MF_STRING, IDM_FILE_EXPLORER, L"Open in Explorer");
+                    POINT pt; GetCursorPos(&pt);
+                    TrackPopupMenu(pop, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+                    DestroyMenu(pop);
+                }
+            }
+            return 0;
+        }
+
+        case WM_COMMAND: {
+            int id = LOWORD(wp), code = HIWORD(wp);
+            if (id == IDC_FILTER_EDIT && code == EN_CHANGE) { apply_filter_and_sort(); return 0; }
+            if (id == IDC_CHK_TAGGED || (id == IDC_CMB_RATING && code == CBN_SELCHANGE)) { apply_filter_and_sort(); return 0; }
+            if (id == IDC_CMB_SORT && code == CBN_SELCHANGE) {
+                g_settings.sort_field = (XSortField)SendMessageW(g_app.cmb_sort, CB_GETCURSEL, 0, 0);
+                xsettings_save(&g_settings, NULL);
+                apply_filter_and_sort();
+                return 0;
+            }
+            if (id == IDC_BTN_SORTDIR) {
+                g_settings.sort_desc = !g_settings.sort_desc;
+                SetWindowTextW(g_app.btn_sortdir, g_settings.sort_desc ? L"Desc" : L"Asc");
+                xsettings_save(&g_settings, NULL);
+                apply_filter_and_sort();
+                return 0;
+            }
+
+            if (id >= IDM_FAV_BASE && id < IDM_FAV_BASE + XIMAGE_MAX_FAVS) {
+                int fi = id - IDM_FAV_BASE;
+                if (fi < g_settings.fav_count) navigate_to_folder(g_settings.favorites[fi], NULL);
+                return 0;
+            }
+
+            switch (id) {
+                case IDC_BTN_UP: {
+                    wchar_t parent[MAX_PATH]; wcscpy_s(parent, MAX_PATH, g_app.current_folder);
+                    if (PathRemoveFileSpecW(parent) && parent[0]) navigate_to_folder(parent, NULL);
+                    break;
+                }
+                case IDC_ADDR_GO: {
+                    wchar_t p[MAX_PATH]; GetWindowTextW(g_app.addr_edit, p, MAX_PATH);
+                    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) navigate_to_folder(p, NULL);
+                    break;
+                }
+                case IDC_BTN_REFRESH:
+                case IDM_VIEW_REFRESH:
+                    navigate_to_folder(g_app.current_folder, g_app.session.source_path[0] ? g_app.session.source_path : NULL);
+                    break;
+
+                case ID_TREE_SET_ROOT:   rebuild_folder_tree(g_app.current_folder); break;
+                case ID_TREE_RESET_ROOT: rebuild_folder_tree(NULL); break;
+
+                case IDM_FILE_OPEN: {
+                    wchar_t buf[MAX_PATH] = {0};
+                    OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
+                    ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = hwnd;
+                    ofn.lpstrFilter = L"Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.ico;*.tga;*.pcx;*.cr2;*.nef;*.arw;*.dng\0All Files\0*.*\0";
+                    ofn.lpstrFile = buf; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_FILEMUSTEXIST;
+                    if (GetOpenFileNameW(&ofn)) {
+                        wchar_t dir[MAX_PATH]; wcscpy_s(dir, MAX_PATH, buf); PathRemoveFileSpecW(dir);
+                        navigate_to_folder(dir, buf);
+                    }
+                    break;
+                }
+                case IDM_FILE_NEW_INSTANCE: {
+                    wchar_t exe[MAX_PATH], arg[MAX_PATH + 4];
+                    GetModuleFileNameW(NULL, exe, MAX_PATH);
+                    _snwprintf_s(arg, MAX_PATH + 4, _TRUNCATE, L"\"%s\"", g_app.current_folder);
+                    ShellExecuteW(NULL, L"open", exe, arg, NULL, SW_SHOWNORMAL);
+                    break;
+                }
+                case IDM_FILE_SAVE:
+                    if (g_app.session.current && g_app.session.source_path[0]) {
+                        ximg_save(g_app.session.current, g_app.session.source_path, g_settings.default_jpeg_quality);
+                        g_app.session.is_dirty = false;
+                        navigate_to_folder(g_app.current_folder, g_app.session.source_path);
+                    }
+                    break;
+                case IDM_FILE_SAVE_AS:
+                    if (g_app.session.current) {
+                        wchar_t saved[MAX_PATH] = {0};
+                        if (xui_dlg_save_as_compare(hwnd, g_app.session.current, g_app.session.source_path, saved) && saved[0]) {
+                            wchar_t dir[MAX_PATH]; wcscpy_s(dir, MAX_PATH, saved); PathRemoveFileSpecW(dir);
+                            navigate_to_folder(dir, saved);
+                        }
+                    }
+                    break;
+                case IDM_FILE_COPY_TO:
+                case IDM_FILE_MOVE_TO: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    wchar_t dest[MAX_PATH] = {0};
+                    if (cnt > 0 && browse_folder_dialog(hwnd, id == IDM_FILE_COPY_TO ? L"Copy To Folder" : L"Move To Folder", dest)) {
+                        for (int i = 0; i < cnt; i++) {
+                            wchar_t tgt[MAX_PATH];
+                            _snwprintf_s(tgt, MAX_PATH, _TRUNCATE, L"%s\\%s", dest, PathFindFileNameW(files[i]));
+                            if (id == IDM_FILE_COPY_TO) CopyFileW(files[i], tgt, FALSE);
+                            else if (MoveFileExW(files[i], tgt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+                                xdb_rename_entry(files[i], tgt);
+                        }
+                        if (id == IDM_FILE_MOVE_TO) navigate_to_folder(g_app.current_folder, NULL);
+                    }
+                    free(files);
+                    break;
+                }
+                case IDM_FILE_RENAME:
+                    if (g_app.session.source_path[0]) {
+                        wchar_t name[MAX_PATH];
+                        wcscpy_s(name, MAX_PATH, PathFindFileNameW(g_app.session.source_path));
+                        if (xui_dlg_input_text(hwnd, L"Rename Image", L"New filename:", name, MAX_PATH)) {
+                            wchar_t np[MAX_PATH];
+                            _snwprintf_s(np, MAX_PATH, _TRUNCATE, L"%s\\%s", g_app.current_folder, name);
+                            if (MoveFileW(g_app.session.source_path, np)) {
+                                xdb_rename_entry(g_app.session.source_path, np);
+                                navigate_to_folder(g_app.current_folder, np);
+                            }
+                        }
+                    }
+                    break;
+                case IDM_FILE_DELETE: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    if (cnt > 0 && MessageBoxW(hwnd, L"Delete selected image(s)?", L"Confirm Delete", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        for (int i = 0; i < cnt; i++) DeleteFileW(files[i]);
+                        navigate_to_folder(g_app.current_folder, NULL);
+                    }
+                    free(files);
+                    break;
+                }
+                case IDM_FILE_EMAIL: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    if (cnt > 0) xui_dlg_email(hwnd, files, cnt);
+                    free(files);
+                    break;
+                }
+                case IDC_BTN_PRINT:
+                case IDM_FILE_PRINT: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    if (cnt > 0) xui_dlg_print(hwnd, files, cnt);
+                    free(files);
+                    break;
+                }
+                case IDM_FILE_SCAN:
+                    xui_dlg_scanner(hwnd, g_app.current_folder);
+                    navigate_to_folder(g_app.current_folder, NULL);
+                    break;
+                case IDM_FILE_EXPLORER: {
+                    wchar_t arg[MAX_PATH + 16];
+                    if (g_app.session.source_path[0]) _snwprintf_s(arg, MAX_PATH + 16, _TRUNCATE, L"/select,\"%s\"", g_app.session.source_path);
+                    else _snwprintf_s(arg, MAX_PATH + 16, _TRUNCATE, L"\"%s\"", g_app.current_folder);
+                    ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
+                    break;
+                }
+                case IDM_FILE_EXIT: DestroyWindow(hwnd); break;
+
+                case IDM_EDIT_UNDO: if (xsession_undo(&g_app.session)) refresh_preview_session(); break;
+                case IDM_EDIT_REDO: if (xsession_redo(&g_app.session)) refresh_preview_session(); break;
+                case IDM_EDIT_RESIZE: if (g_app.session.current) { XImage *r = xui_dlg_resize(hwnd, g_app.session.current); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDC_BTN_CROP:
+                case IDM_EDIT_CROP: if (g_app.session.current) { XImage *r = xui_dlg_crop(hwnd, g_app.session.current); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDC_BTN_DRAW:
+                case IDM_EDIT_DRAW: if (g_app.session.current) { XImage *r = xui_dlg_draw(hwnd, g_app.session.current); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDC_BTN_ROTL:
+                case IDM_EDIT_ROT_LEFT:  if (g_app.session.current) { xsession_commit(&g_app.session, xedit_rotate90(g_app.session.current, 3)); refresh_preview_session(); } break;
+                case IDC_BTN_ROTR:
+                case IDM_EDIT_ROT_RIGHT: if (g_app.session.current) { xsession_commit(&g_app.session, xedit_rotate90(g_app.session.current, 1)); refresh_preview_session(); } break;
+                case IDM_EDIT_ROT_180:   if (g_app.session.current) { xsession_commit(&g_app.session, xedit_rotate90(g_app.session.current, 2)); refresh_preview_session(); } break;
+                case IDM_EDIT_FLIP_H:    if (g_app.session.current) { xsession_commit(&g_app.session, xedit_flip_h(g_app.session.current)); refresh_preview_session(); } break;
+                case IDM_EDIT_FLIP_V:    if (g_app.session.current) { xsession_commit(&g_app.session, xedit_flip_v(g_app.session.current)); refresh_preview_session(); } break;
+                case IDM_EDIT_CLONE:     xui_canvas_set_tool(g_app.preview_canvas, CANVAS_TOOL_CLONE); break;
+                case IDM_EDIT_HEAL:      xui_canvas_set_tool(g_app.preview_canvas, CANVAS_TOOL_HEAL); break;
+                case IDM_EDIT_REDEYE:    xui_canvas_set_tool(g_app.preview_canvas, CANVAS_TOOL_REDEYE); break;
+                case IDM_EDIT_POINTER:   xui_canvas_set_tool(g_app.preview_canvas, CANVAS_TOOL_VIEW); break;
+                case IDM_EDIT_EXIF:      if (g_app.session.source_path[0]) xui_dlg_exif_comment(hwnd, g_app.session.source_path); break;
+                case IDM_EDIT_EXT_EDITOR: if (g_settings.editor_count > 0 && g_app.session.source_path[0]) xexternal_launch(&g_settings.editors[0], g_app.session.source_path); break;
+
+                case IDM_COLOR_LIGHTING: if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 0, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_COLOR_ADJUST:   if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 1, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_COLOR_LEVELS:   if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 2, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_COLOR_CURVES:   if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 3, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_SHARPEN_BLUR:if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 4, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_DROPSHADOW:  if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_FRAMING:     if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_FRAMING); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_BUMPMAP:     if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_BUMPMAP); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_SKETCH:      if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_SKETCH); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_OILPAINT:    if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_OILPAINT); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+                case IDM_FX_LENS:        if (g_app.session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, g_app.session.current, 5, SPECIAL_FX_LENS); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
+
+                case IDM_COLOR_GRAYSCALE:    if (g_app.session.current) { xsession_commit(&g_app.session, xedit_color_effect(g_app.session.current, COLOR_FX_GRAYSCALE)); refresh_preview_session(); } break;
+                case IDM_COLOR_SEPIA:        if (g_app.session.current) { xsession_commit(&g_app.session, xedit_color_effect(g_app.session.current, COLOR_FX_SEPIA)); refresh_preview_session(); } break;
+                case IDM_COLOR_NEGATIVE:     if (g_app.session.current) { xsession_commit(&g_app.session, xedit_color_effect(g_app.session.current, COLOR_FX_NEGATIVE)); refresh_preview_session(); } break;
+                case IDM_COLOR_AUTO_COLOR:   if (g_app.session.current) { xsession_commit(&g_app.session, xedit_color_effect(g_app.session.current, COLOR_FX_AUTO_COLOR)); refresh_preview_session(); } break;
+                case IDM_COLOR_AUTO_CONTRAST:if (g_app.session.current) { xsession_commit(&g_app.session, xedit_color_effect(g_app.session.current, COLOR_FX_AUTO_CONTRAST)); refresh_preview_session(); } break;
+
+                case IDC_BTN_FS:
+                case IDM_VIEW_FULLSCREEN: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, true);
+                    if (cnt > 0) {
+                        /* Pass all visible images, starting at selected */
+                        free(files);
+                        const wchar_t **all = (const wchar_t **)calloc((size_t)(g_app.vis_count + 1), sizeof(wchar_t *));
+                        int n = 0, start = 0;
+                        for (int i = 0; i < g_app.vis_count; i++) {
+                            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                            if (!it->is_folder) {
+                                if (i == g_app.selected_vis) start = n;
+                                all[n++] = it->file_path;
+                            }
+                        }
+                        if (n > 0) xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder, NULL);
+                        free(all);
+                        navigate_to_folder(g_app.current_folder, NULL);
+                    } else free(files);
+                    break;
+                }
+                case IDM_VIEW_FIT_ACTUAL: xui_canvas_toggle_fit_actual(g_app.preview_canvas); break;
+                case IDM_VIEW_ZOOM_IN:    xui_canvas_zoom_step(g_app.preview_canvas, 1.25); break;
+                case IDM_VIEW_ZOOM_OUT:   xui_canvas_zoom_step(g_app.preview_canvas, 0.8); break;
+                case IDM_VIEW_PREV_FRAME: if (g_app.selected_vis >= 0 && g_app.frame_cnt > 1) load_preview_for_vis_index(g_app.selected_vis, g_app.frame_idx - 1); break;
+                case IDM_VIEW_NEXT_FRAME: if (g_app.selected_vis >= 0 && g_app.frame_cnt > 1) load_preview_for_vis_index(g_app.selected_vis, g_app.frame_idx + 1); break;
+
+                case IDM_VIEW_SHOW_FOLDERS:
+                    g_settings.show_folders = !g_settings.show_folders;
+                    xsettings_save(&g_settings, NULL);
+                    sync_theme_ui();
+                    navigate_to_folder(g_app.current_folder, NULL);
+                    break;
+
+                case IDM_VIEW_DUAL_MONITOR:
+                    g_settings.dual_monitor_preview = !g_settings.dual_monitor_preview;
+                    xsettings_save(&g_settings, NULL);
+                    if (g_settings.dual_monitor_preview) {
+                        RECT sec = {0};
+                        EnumDisplayMonitors(NULL, NULL, enum_secondary_mon, (LPARAM)&sec);
+                        if (sec.right > sec.left) {
+                            g_app.mirror_fs = xui_fullscreen_open_mirror(hwnd, &sec);
+                            if (g_app.session.source_path[0]) xui_fullscreen_mirror_show(g_app.mirror_fs, g_app.session.source_path);
+                        } else {
+                            MessageBoxW(hwnd, L"Only one monitor detected.", L"Dual Monitor", MB_OK);
+                            g_settings.dual_monitor_preview = false;
+                        }
+                    } else if (g_app.mirror_fs) {
+                        DestroyWindow(g_app.mirror_fs);
+                        g_app.mirror_fs = NULL;
+                    }
+                    sync_theme_ui();
+                    break;
+
+                case IDM_VIEW_THEME_SYSTEM: xtheme_set_mode(THEME_SYSTEM); xsettings_save(&g_settings, NULL); sync_theme_ui(); break;
+                case IDM_VIEW_THEME_LIGHT:  xtheme_set_mode(THEME_LIGHT);  xsettings_save(&g_settings, NULL); sync_theme_ui(); break;
+                case IDM_VIEW_THEME_DARK:   xtheme_set_mode(THEME_DARK);   xsettings_save(&g_settings, NULL); sync_theme_ui(); break;
+                case IDC_BTN_THEME: {
+                    XThemeMode next = (g_settings.theme_mode == THEME_SYSTEM) ? THEME_LIGHT : (g_settings.theme_mode == THEME_LIGHT ? THEME_DARK : THEME_SYSTEM);
+                    xtheme_set_mode(next); xsettings_save(&g_settings, NULL); sync_theme_ui();
+                    break;
+                }
+
+                case IDM_VIEW_TAG_TOGGLE:
+                    for (int i = 0; i < g_app.vis_count; i++) {
+                        if (g_app.selected_flags[i]) {
+                            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                            if (!it->is_folder) {
+                                it->is_tagged = !it->is_tagged;
+                                xdb_set_meta(it->file_path, it->is_tagged, it->rating, it->custom_order);
+                            }
+                        }
+                    }
+                    InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+                    break;
+
+                case IDM_VIEW_RATE_0: case IDM_VIEW_RATE_1: case IDM_VIEW_RATE_2:
+                case IDM_VIEW_RATE_3: case IDM_VIEW_RATE_4: case IDM_VIEW_RATE_5: {
+                    int rating = id - IDM_VIEW_RATE_0;
+                    for (int i = 0; i < g_app.vis_count; i++) {
+                        if (g_app.selected_flags[i]) {
+                            XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                            if (!it->is_folder) {
+                                it->rating = rating;
+                                xdb_set_meta(it->file_path, it->is_tagged, it->rating, it->custom_order);
+                            }
+                        }
+                    }
+                    InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+                    break;
+                }
+
+                case IDC_BTN_COMPARE:
+                case IDM_TOOLS_COMPARE: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    if (cnt < 2) { free(files); cnt = collect_selected_files(&files, true); }
+                    if (cnt >= 2) xui_dlg_compare(hwnd, files, cnt > 4 ? 4 : cnt);
+                    else MessageBoxW(hwnd, L"Select 2 to 4 images to compare.", L"Compare", MB_OK);
+                    free(files);
+                    navigate_to_folder(g_app.current_folder, NULL);
+                    break;
+                }
+
+                case IDC_BTN_SLIDE:
+                case IDM_TOOLS_SLIDESHOW: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, false);
+                    if (cnt < 2) { free(files); cnt = collect_selected_files(&files, true); }
+                    if (cnt > 0) xui_dlg_slideshow(hwnd, files, cnt);
+                    free(files);
+                    break;
+                }
+
+                case IDC_BTN_BATCH:
+                case IDM_TOOLS_BATCH: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, true);
+                    xui_dlg_batch(hwnd, files, cnt, g_app.current_folder);
+                    free(files);
+                    navigate_to_folder(g_app.current_folder, NULL);
+                    break;
+                }
+
+                case IDM_TOOLS_CAP_PRIMARY:
+                    ShowWindow(hwnd, SW_MINIMIZE); Sleep(300);
+                    { XImage *c = xcapture_primary_screen(); ShowWindow(hwnd, SW_RESTORE); save_captured_and_select(c); }
+                    break;
+                case IDM_TOOLS_CAP_ALL:
+                    ShowWindow(hwnd, SW_MINIMIZE); Sleep(300);
+                    { XImage *c = xcapture_all_monitors(); ShowWindow(hwnd, SW_RESTORE); save_captured_and_select(c); }
+                    break;
+                case IDM_TOOLS_CAP_WINDOW:
+                    ShowWindow(hwnd, SW_MINIMIZE); Sleep(3000);
+                    { XImage *c = xcapture_active_window(); ShowWindow(hwnd, SW_RESTORE); save_captured_and_select(c); }
+                    break;
+                case IDC_BTN_CAPTURE:
+                case IDM_TOOLS_CAP_RECT:
+                case IDM_TOOLS_CAP_FREEHAND: {
+                    ShowWindow(hwnd, SW_MINIMIZE); Sleep(300);
+                    XImage *full = xcapture_all_monitors();
+                    XImage *cropped = xui_dlg_capture_overlay(hwnd, full, id == IDM_TOOLS_CAP_FREEHAND);
+                    ximg_free(full);
+                    ShowWindow(hwnd, SW_RESTORE);
+                    save_captured_and_select(cropped);
+                    break;
+                }
+
+                case IDM_CREATE_CONTACT: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, true);
+                    if (cnt > 0) xui_dlg_contact_sheet(hwnd, files, cnt, g_app.current_folder);
+                    free(files);
+                    break;
+                }
+                case IDM_CREATE_MONTAGE: {
+                    const wchar_t **files = NULL;
+                    int cnt = collect_selected_files(&files, true);
+                    if (cnt > 0) xui_dlg_montage(hwnd, files, cnt, g_app.current_folder);
+                    free(files);
+                    break;
+                }
+                case IDM_CREATE_WALL_FILL:   if (g_app.session.source_path[0]) xcreate_set_wallpaper(g_app.session.source_path, 0); break;
+                case IDM_CREATE_WALL_FIT:    if (g_app.session.source_path[0]) xcreate_set_wallpaper(g_app.session.source_path, 1); break;
+                case IDM_CREATE_WALL_CENTER: if (g_app.session.source_path[0]) xcreate_set_wallpaper(g_app.session.source_path, 2); break;
+
+                case IDM_FAV_ADD:
+                    if (g_settings.fav_count < XIMAGE_MAX_FAVS) {
+                        wcscpy_s(g_settings.favorites[g_settings.fav_count++], MAX_PATH, g_app.current_folder);
+                        xsettings_save(&g_settings, NULL);
+                        refresh_favorites_menu();
+                    }
+                    break;
+
+                case IDC_BTN_SETTINGS:
+                case IDM_SET_PREFS:
+                    if (xui_dlg_settings(hwnd)) {
+                        sync_theme_ui();
+                        navigate_to_folder(g_app.current_folder, NULL);
+                    }
+                    break;
+
+                case IDM_SET_CHECK_UPDATE: {
+                    XUpdateRelease rel;
+                    if (xupdate_check_github(g_settings.github_owner, g_settings.github_repo, &rel)) {
+                        handle_update_prompt(&rel, true);
+                    } else {
+                        MessageBoxW(hwnd, L"No published GitHub releases found yet (or repository is private without XIMAGE_GITHUB_TOKEN).",
+                                    L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+                    }
+                    break;
+                }
+                case IDM_SET_CLEAR_CACHE:
+                    xdb_clear_thumb_cache();
+                    MessageBoxW(hwnd, L"Thumbnail cache cleared.", L"xImage", MB_OK);
+                    break;
+                case IDM_SET_ABOUT:
+                    MessageBoxW(hwnd,
+                        L"xImage v" XIMAGE_VERSION_STR L" (Pure C17 Native Win32)\n\n"
+                        L"Full-featured Windows image browser, full-screen viewer, editor, batch converter, and slideshow studio inspired by FastStone Image Viewer.\n\n"
+                        L"- Light, Dark, and Follow System themes (default: Follow System)\n"
+                        L"- GitHub Releases Auto-Update\n"
+                        L"- Zero external runtime dependencies",
+                        L"About xImage", MB_OK | MB_ICONINFORMATION);
+                    break;
+            }
+            return 0;
+        }
+
+        case WM_DESTROY:
+            if (g_app.mirror_fs) DestroyWindow(g_app.mirror_fs);
+            tree_free_params(g_app.tree, TreeView_GetRoot(g_app.tree));
+            xsession_free(&g_app.session);
+            for (int i = 0; i < g_app.all_count; i++) ximg_free(g_app.all_items[i].thumb);
+            free(g_app.all_items);
+            free(g_app.vis_indices);
+            free(g_app.selected_flags);
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void handle_global_keydown(HWND hwnd, WPARAM vk) {
+    HWND foc = GetFocus();
+    if (foc == g_app.addr_edit || foc == g_app.filter_edit) {
+        if (foc == g_app.addr_edit && vk == VK_RETURN) SendMessageW(hwnd, WM_COMMAND, IDC_ADDR_GO, 0);
+        return;
+    }
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (ctrl && vk == 'Z') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_UNDO, 0); return; }
+    if (ctrl && vk == 'Y') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_REDO, 0); return; }
+    if (ctrl && shift && vk == 'S') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE_AS, 0); return; }
+    if (ctrl && vk == 'S') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE, 0); return; }
+    if (ctrl && vk == 'O') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_OPEN, 0); return; }
+    if (ctrl && vk == 'R') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_RESIZE, 0); return; }
+    if (ctrl && vk == 'D') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_DRAW, 0); return; }
+    if (ctrl && vk == 'P') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_PRINT, 0); return; }
+    if (ctrl && vk == VK_PRIOR) { SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_PREV_FRAME, 0); return; }
+    if (ctrl && vk == VK_NEXT)  { SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_NEXT_FRAME, 0); return; }
+    if (ctrl) return;
+
+    switch (vk) {
+        case VK_RETURN: case VK_F11: SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0); break;
+        case VK_F2:     SendMessageW(hwnd, WM_COMMAND, IDM_FILE_RENAME, 0); break;
+        case VK_F3:     SendMessageW(hwnd, WM_COMMAND, IDM_TOOLS_BATCH, 0); break;
+        case VK_F5:     SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_REFRESH, 0); break;
+        case VK_F12:    SendMessageW(hwnd, WM_COMMAND, IDM_SET_PREFS, 0); break;
+        case VK_DELETE: SendMessageW(hwnd, WM_COMMAND, IDM_FILE_DELETE, 0); break;
+        case 'L':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_ROT_LEFT, 0); break;
+        case 'R':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_ROT_RIGHT, 0); break;
+        case 'H':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_FLIP_H, 0); break;
+        case 'V':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_FLIP_V, 0); break;
+        case 'X':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_CROP, 0); break;
+        case 'D':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_EXIF, 0); break;
+        case 'E':       SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_EXT_EDITOR, 0); break;
+        case 'W':       SendMessageW(hwnd, WM_COMMAND, IDM_FILE_EXPLORER, 0); break;
+        case 'P':       SendMessageW(hwnd, WM_COMMAND, IDM_TOOLS_COMPARE, 0); break;
+        case 'S':       SendMessageW(hwnd, WM_COMMAND, IDM_TOOLS_SLIDESHOW, 0); break;
+        case 'C':       SendMessageW(hwnd, WM_COMMAND, IDM_FILE_COPY_TO, 0); break;
+        case 'M':       SendMessageW(hwnd, WM_COMMAND, IDM_FILE_MOVE_TO, 0); break;
+        case VK_OEM_5:  SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_TAG_TOGGLE, 0); break;
+        case '0': case '1': case '2': case '3': case '4': case '5':
+            SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_RATE_0 + (vk - '0'), 0); break;
+    }
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmdShow) {
+    (void)hPrev;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES };
+    InitCommonControlsEx(&icc);
+
+    memset(&g_app, 0, sizeof(g_app));
+    g_app.hInst = hInst;
+
+    xsettings_load(&g_settings, NULL);
+
+    HANDLE single_mutex = NULL;
+    if (!g_settings.allow_dual_instances) {
+        single_mutex = CreateMutexW(NULL, TRUE, L"xImage_PureC_SingleInstance");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            MessageBoxW(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
+            CoUninitialize();
+            return 0;
+        }
+    }
+
+    wchar_t data_dir[MAX_PATH];
+    xsettings_get_data_dir(data_dir, MAX_PATH, NULL);
+    xdb_init(data_dir);
+    xtheme_init(g_settings.theme_mode);
+
+    xui_canvas_register(hInst);
+    xui_hist_register(hInst);
+
+    WNDCLASSEXW twc; memset(&twc, 0, sizeof(twc));
+    twc.cbSize = sizeof(twc); twc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+    twc.lpfnWndProc = thumb_grid_proc; twc.hInstance = hInst;
+    twc.hCursor = LoadCursorW(NULL, IDC_ARROW); twc.lpszClassName = THUMB_CLASS;
+    RegisterClassExW(&twc);
+
+    WNDCLASSEXW mwc; memset(&mwc, 0, sizeof(mwc));
+    mwc.cbSize = sizeof(mwc); mwc.style = CS_HREDRAW | CS_VREDRAW;
+    mwc.lpfnWndProc = main_wndproc; mwc.hInstance = hInst;
+    mwc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    mwc.lpszMenuName = MAKEINTRESOURCEW(100);
+    mwc.lpszClassName = MAIN_CLASS;
+    RegisterClassExW(&mwc);
+
+    HWND hwnd = CreateWindowExW(0, MAIN_CLASS, L"xImage", WS_OVERLAPPEDWINDOW,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 1340, 840, NULL, NULL, hInst, NULL);
+    ShowWindow(hwnd, nCmdShow);
+    UpdateWindow(hwnd);
+
+    /* Open command-line folder/file or last folder */
+    wchar_t start_folder[MAX_PATH], start_file[MAX_PATH] = {0};
+    wcscpy_s(start_folder, MAX_PATH, g_settings.last_folder);
+    if (lpCmdLine && lpCmdLine[0]) {
+        wchar_t arg[MAX_PATH];
+        wcscpy_s(arg, MAX_PATH, lpCmdLine);
+        PathUnquoteSpacesW(arg);
+        DWORD a = GetFileAttributesW(arg);
+        if (a != INVALID_FILE_ATTRIBUTES) {
+            if (a & FILE_ATTRIBUTE_DIRECTORY) wcscpy_s(start_folder, MAX_PATH, arg);
+            else {
+                wcscpy_s(start_file, MAX_PATH, arg);
+                wcscpy_s(start_folder, MAX_PATH, arg);
+                PathRemoveFileSpecW(start_folder);
+            }
+        }
+    }
+    navigate_to_folder(start_folder, start_file[0] ? start_file : NULL);
+
+    /* Background GitHub Auto-Update check if enabled */
+    if (g_settings.auto_update_enabled) {
+        int64_t now = (int64_t)time(NULL);
+        if (now - g_settings.last_update_check_unix >= (int64_t)g_settings.update_check_interval_hours * 3600) {
+            HANDLE th = CreateThread(NULL, 0, update_check_thread, hwnd, 0, NULL);
+            if (th) CloseHandle(th);
+        }
+    }
+
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
+            handle_global_keydown(hwnd, msg.wParam);
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    xtheme_cleanup();
+    xdb_shutdown();
+    if (single_mutex) CloseHandle(single_mutex);
+    CoUninitialize();
+    return (int)msg.wParam;
+}

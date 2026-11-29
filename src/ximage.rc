@@ -1,0 +1,163 @@
+#include <windows.h>
+#include "resource.h"
+
+1 RT_MANIFEST
+BEGIN
+  "<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>\r\n"
+  "<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"">\r\n"
+  "  <assemblyIdentity version=""1.0.0.0"" processorArchitecture=""*"" name=""bommerts.xImage"" type=""win32""/>\r\n"
+  "  <description>xImage - Pure C Image Viewer</description>\r\n"
+  "  <dependency>\r\n"
+  "    <dependentAssembly>\r\n"
+  "      <assemblyIdentity type=""win32"" name=""Microsoft.Windows.Common-Controls"" version=""6.0.0.0"" processorArchitecture=""*"" publicKeyToken=""6595b64144ccf1df"" language=""*""/>\r\n"
+  "    </dependentAssembly>\r\n"
+  "  </dependency>\r\n"
+  "  <application xmlns=""urn:schemas-microsoft-com:asm.v3"">\r\n"
+  "    <windowsSettings>\r\n"
+  "      <dpiAware xmlns=""http://schemas.microsoft.com/SMI/2005/WindowsSettings"">true/pm</dpiAware>\r\n"
+  "      <dpiAwareness xmlns=""http://schemas.microsoft.com/SMI/2016/WindowsSettings"">PerMonitorV2</dpiAwareness>\r\n"
+  "    </windowsSettings>\r\n"
+  "  </application>\r\n"
+  "</assembly>\r\n"
+END
+
+100 MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Open Image...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM "Open &New Window (Dual Instance)", IDM_FILE_NEW_INSTANCE
+        MENUITEM SEPARATOR
+        MENUITEM "&Save Current Edits\tCtrl+S", IDM_FILE_SAVE
+        MENUITEM "Save &As (Quality Compare)...\tCtrl+Shift+S", IDM_FILE_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "&Copy Selected to Folder...\tC", IDM_FILE_COPY_TO
+        MENUITEM "&Move Selected to Folder...\tM", IDM_FILE_MOVE_TO
+        MENUITEM "&Rename...\tF2", IDM_FILE_RENAME
+        MENUITEM "&Delete\tDel", IDM_FILE_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "&Email Selected Images...", IDM_FILE_EMAIL
+        MENUITEM "&Print (Page Layout)...\tCtrl+P", IDM_FILE_PRINT
+        MENUITEM "Acquire from &Scanner (WIA)...", IDM_FILE_SCAN
+        MENUITEM SEPARATOR
+        MENUITEM "Open Folder in &Explorer\tW", IDM_FILE_EXPLORER
+        MENUITEM "E&xit\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z", IDM_EDIT_UNDO
+        MENUITEM "&Redo\tCtrl+Y", IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Resize / Resample (11 Algorithms)...\tCtrl+R", IDM_EDIT_RESIZE
+        MENUITEM "&Crop Board...\tX", IDM_EDIT_CROP
+        MENUITEM "&Draw Board (Annotate)...\tCtrl+D", IDM_EDIT_DRAW
+        MENUITEM SEPARATOR
+        MENUITEM "Rotate &Left 90\tL", IDM_EDIT_ROT_LEFT
+        MENUITEM "Rotate &Right 90\tR", IDM_EDIT_ROT_RIGHT
+        MENUITEM "Rotate &180", IDM_EDIT_ROT_180
+        MENUITEM "Flip &Horizontal\tH", IDM_EDIT_FLIP_H
+        MENUITEM "Flip &Vertical\tV", IDM_EDIT_FLIP_V
+        MENUITEM SEPARATOR
+        MENUITEM "Clone &Stamp Tool (Alt+Click source)", IDM_EDIT_CLONE
+        MENUITEM "Healin&g Brush Tool (Alt+Click source)", IDM_EDIT_HEAL
+        MENUITEM "Red-&Eye Removal (Drag over eye)", IDM_EDIT_REDEYE
+        MENUITEM "Return to &View / Magnifier Pointer", IDM_EDIT_POINTER
+        MENUITEM SEPARATOR
+        MENUITEM "EXIF Metadata && &JPEG Comment...\tD", IDM_EDIT_EXIF
+        MENUITEM "Edit with E&xternal Program\tE", IDM_EDIT_EXT_EDITOR
+    END
+    POPUP "&Colors"
+    BEGIN
+        MENUITEM "Adjust &Lighting (Shadows/Highlights)...", IDM_COLOR_LIGHTING
+        MENUITEM "Adjust &Colors (RGB/HSL/Gamma)...", IDM_COLOR_ADJUST
+        MENUITEM "Adjust Le&vels...", IDM_COLOR_LEVELS
+        MENUITEM "Adjust Cur&ves...", IDM_COLOR_CURVES
+        MENUITEM SEPARATOR
+        MENUITEM "&Grayscale", IDM_COLOR_GRAYSCALE
+        MENUITEM "&Sepia", IDM_COLOR_SEPIA
+        MENUITEM "&Negative", IDM_COLOR_NEGATIVE
+        MENUITEM "&Auto Color Level", IDM_COLOR_AUTO_COLOR
+        MENUITEM "Auto C&ontrast", IDM_COLOR_AUTO_CONTRAST
+    END
+    POPUP "E&ffects"
+    BEGIN
+        MENUITEM "&Sharpen / Blur...", IDM_FX_SHARPEN_BLUR
+        MENUITEM SEPARATOR
+        MENUITEM "&Drop Shadow...", IDM_FX_DROPSHADOW
+        MENUITEM "&Framing / Mat Border...", IDM_FX_FRAMING
+        MENUITEM "&Bump Map (Relief)...", IDM_FX_BUMPMAP
+        MENUITEM "Pencil &Sketch...", IDM_FX_SKETCH
+        MENUITEM "&Oil Painting...", IDM_FX_OILPAINT
+        MENUITEM "&Lens / Spherize...", IDM_FX_LENS
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "&Full Screen Viewer (Fly-Out Panels)\tEnter", IDM_VIEW_FULLSCREEN
+        MENUITEM "Toggle &Best Fit / Actual Size (100%)", IDM_VIEW_FIT_ACTUAL
+        MENUITEM "Zoom &In\t+", IDM_VIEW_ZOOM_IN
+        MENUITEM "Zoom &Out\t-", IDM_VIEW_ZOOM_OUT
+        MENUITEM SEPARATOR
+        MENUITEM "Previous Frame / Page\tCtrl+PgUp", IDM_VIEW_PREV_FRAME
+        MENUITEM "Next Frame / Page\tCtrl+PgDn", IDM_VIEW_NEXT_FRAME
+        MENUITEM SEPARATOR
+        MENUITEM "Toggle &Tag on Selected\t\\", IDM_VIEW_TAG_TOGGLE
+        POPUP "Set &Rating"
+        BEGIN
+            MENUITEM "Clear (0)", IDM_VIEW_RATE_0
+            MENUITEM "1 Star", IDM_VIEW_RATE_1
+            MENUITEM "2 Stars", IDM_VIEW_RATE_2
+            MENUITEM "3 Stars", IDM_VIEW_RATE_3
+            MENUITEM "4 Stars", IDM_VIEW_RATE_4
+            MENUITEM "5 Stars", IDM_VIEW_RATE_5
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "Show &Subfolders in Browser", IDM_VIEW_SHOW_FOLDERS
+        MENUITEM "&Dual-Monitor Live Preview", IDM_VIEW_DUAL_MONITOR
+        MENUITEM SEPARATOR
+        POPUP "&Theme"
+        BEGIN
+            MENUITEM "Follow &System (Default)", IDM_VIEW_THEME_SYSTEM
+            MENUITEM "&Light Mode", IDM_VIEW_THEME_LIGHT
+            MENUITEM "&Dark Mode", IDM_VIEW_THEME_DARK
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Refresh Folder\tF5", IDM_VIEW_REFRESH
+    END
+    POPUP "&Tools"
+    BEGIN
+        MENUITEM "&Compare Selected Images (up to 4)...\tP", IDM_TOOLS_COMPARE
+        MENUITEM "&Slideshow (156 Transitions && Music)...\tS", IDM_TOOLS_SLIDESHOW
+        MENUITEM "&Batch Convert / Batch Rename...\tF3", IDM_TOOLS_BATCH
+        MENUITEM SEPARATOR
+        POPUP "Screen &Capture"
+        BEGIN
+            MENUITEM "Capture &Primary Screen", IDM_TOOLS_CAP_PRIMARY
+            MENUITEM "Capture &All Monitors", IDM_TOOLS_CAP_ALL
+            MENUITEM "Capture Active &Window (3s delay)", IDM_TOOLS_CAP_WINDOW
+            MENUITEM "Capture &Rectangular Region...", IDM_TOOLS_CAP_RECT
+            MENUITEM "Capture &Freehand Region...", IDM_TOOLS_CAP_FREEHAND
+        END
+    END
+    POPUP "C&reate"
+    BEGIN
+        MENUITEM "&Contact Sheet Builder...", IDM_CREATE_CONTACT
+        MENUITEM "Artistic Photo &Montage (Wallpaper Anywhere)...", IDM_CREATE_MONTAGE
+        MENUITEM SEPARATOR
+        MENUITEM "Set Wallpaper (&Fill)", IDM_CREATE_WALL_FILL
+        MENUITEM "Set Wallpaper (F&it)", IDM_CREATE_WALL_FIT
+        MENUITEM "Set Wallpaper (&Center)", IDM_CREATE_WALL_CENTER
+    END
+    POPUP "F&avorites"
+    BEGIN
+        MENUITEM "&Add Current Folder to Favorites", IDM_FAV_ADD
+        MENUITEM SEPARATOR
+    END
+    POPUP "&Settings"
+    BEGIN
+        MENUITEM "&Preferences && Options...\tF12", IDM_SET_PREFS
+        MENUITEM "Check for &Updates (GitHub)...", IDM_SET_CHECK_UPDATE
+        MENUITEM "&Clear Thumbnail Cache", IDM_SET_CLEAR_CACHE
+        MENUITEM SEPARATOR
+        MENUITEM "&About xImage", IDM_SET_ABOUT
+    END
+END

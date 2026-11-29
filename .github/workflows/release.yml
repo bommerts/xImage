@@ -1,4 +1,4 @@
-name: Build, Test & Publish Release
+name: Build, Test & Release (Pure C)
 
 on:
   push:
@@ -16,33 +16,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+      - name: Setup MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          dotnet-version: '8.0.x'
+          arch: x64
 
-      - name: Restore
-        run: dotnet restore xImage.slnx
+      - name: Configure CMake (Pure C17)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
-        run: dotnet build xImage.slnx -c Release --no-restore
+      - name: Build xImage.exe and Tests
+        run: cmake --build build --config Release
 
-      - name: Test
-        run: dotnet test xImage.slnx -c Release --no-build
+      - name: Run Pure C Test Suite
+        run: .\build\Release\ximage_tests.exe
 
       - name: Package Release ZIPs (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $ver = $tag.TrimStart('v')
-          dotnet publish src/xImage.App/xImage.App.csproj -c Release -r win-x64 --self-contained true -p:Version=$ver -o publish/win-x64
-          Compress-Archive -Path publish/win-x64/* -DestinationPath "xImage-win-x64.zip" -Force
+          New-Item -ItemType Directory -Force dist/standard, dist/portable | Out-Null
+          Copy-Item build/Release/xImage.exe dist/standard/xImage.exe
+          Copy-Item README.md dist/standard/README.md
+          Compress-Archive -Path dist/standard/* -DestinationPath "xImage-win-x64.zip" -Force
 
-          # Portable package with portable.txt pre-enabled for USB drives
-          Copy-Item -Recurse publish/win-x64 publish/portable
-          Set-Content -Path publish/portable/portable.txt -Value "xImage Portable Mode Enabled"
-          Compress-Archive -Path publish/portable/* -DestinationPath "xImage-portable-win-x64.zip" -Force
+          Copy-Item build/Release/xImage.exe dist/portable/xImage.exe
+          Copy-Item README.md dist/portable/README.md
+          Set-Content -Path dist/portable/portable.txt -Value "xImage Portable Mode Enabled"
+          Compress-Archive -Path dist/portable/* -DestinationPath "xImage-portable-win-x64.zip" -Force
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

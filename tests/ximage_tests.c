@@ -1,0 +1,203 @@
+#include "ximage.h"
+#include <objbase.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_tests_run = 0;
+static int g_tests_failed = 0;
+
+#define CHECK(cond, msg) do { \
+    g_tests_run++; \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg); \
+        g_tests_failed++; \
+    } \
+} while (0)
+
+static XImage *make_pattern(int w, int h) {
+    XImage *img = ximg_create(w, h);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint8_t *p = img->bgra + y * img->stride + x * 4;
+            p[0] = (uint8_t)((x * 2) % 256);
+            p[1] = (uint8_t)((y * 2) % 256);
+            p[2] = (uint8_t)((x + y) % 256);
+            p[3] = 255;
+        }
+    }
+    return img;
+}
+
+static void make_temp_dir(wchar_t *out, size_t cap) {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    _snwprintf_s(out, cap, _TRUNCATE, L"%sxImage_CTest_%u", tmp, GetTickCount());
+    CreateDirectoryW(out, NULL);
+}
+
+int main(void) {
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    wchar_t dir[MAX_PATH];
+    make_temp_dir(dir, MAX_PATH);
+
+    /* 1. Default Settings: Follow System + Auto-Update Enabled */
+    XSettings s;
+    xsettings_init_defaults(&s);
+    CHECK(s.theme_mode == THEME_SYSTEM, "Default theme must be Follow System");
+    CHECK(s.auto_update_enabled == true, "Auto-update should default to enabled");
+    CHECK(wcscmp(s.github_owner, L"bommerts") == 0, "GitHub owner is bommerts");
+    CHECK(wcscmp(s.github_repo, L"xImage") == 0, "GitHub repo is xImage");
+
+    /* 2. Theme Resolution (Light / Dark / System) */
+    CHECK(xtheme_resolve(THEME_LIGHT) == EFF_THEME_LIGHT, "Light theme resolves to Light");
+    CHECK(xtheme_resolve(THEME_DARK) == EFF_THEME_DARK, "Dark theme resolves to Dark");
+    xtheme_init(THEME_SYSTEM);
+    xtheme_set_mode(THEME_DARK);
+    CHECK(g_effective_theme == EFF_THEME_DARK, "Switch to Dark updates effective theme");
+    xtheme_set_mode(THEME_LIGHT);
+    CHECK(g_effective_theme == EFF_THEME_LIGHT, "Switch to Light updates effective theme");
+    xtheme_cleanup();
+
+    /* 3. Portable Mode & Settings Save/Load */
+    xsettings_set_portable(&s, true, dir);
+    CHECK(xsettings_detect_portable(dir), "Portable marker created");
+    wchar_t pdata[MAX_PATH];
+    xsettings_get_data_dir(pdata, MAX_PATH, dir);
+    s.theme_mode = THEME_DARK;
+    xsettings_save(&s, pdata);
+    XSettings reloaded;
+    xsettings_load(&reloaded, pdata);
+    CHECK(reloaded.theme_mode == THEME_DARK, "Persisted theme reloaded cleanly");
+
+    /* 4. Metadata Database (Tags, Ratings, Custom Order, Rename) */
+    xdb_init(pdata);
+    wchar_t f1[MAX_PATH], f2[MAX_PATH];
+    _snwprintf_s(f1, MAX_PATH, _TRUNCATE, L"%s\\a.jpg", dir);
+    _snwprintf_s(f2, MAX_PATH, _TRUNCATE, L"%s\\b.jpg", dir);
+    xdb_set_meta(f1, true, 4, 9);
+    bool tg = false; int rt = 0, ord = 0;
+    xdb_get_meta(f1, &tg, &rt, &ord);
+    CHECK(tg && rt == 4 && ord == 9, "DB persists tag, rating, custom order");
+    xdb_rename_entry(f1, f2);
+    xdb_get_meta(f2, &tg, &rt, &ord);
+    CHECK(tg && rt == 4 && ord == 9, "DB tracks renamed file entry");
+    xdb_shutdown();
+
+    /* 5. All 11 Resampling Algorithms */
+    XImage *pat = make_pattern(100, 80);
+    CHECK(RESAMPLE_COUNT == 11, "Must have 11 resampling algorithms");
+    for (int i = 0; i < RESAMPLE_COUNT; i++) {
+        XImage *rs = xedit_resize(pat, 48, 36, (XResampleAlg)i);
+        CHECK(rs != NULL && rs->width == 48 && rs->height == 36, "Resample algorithm succeeds");
+        ximg_free(rs);
+    }
+
+    /* 6. Multi-level Undo/Redo, Transform, Adjustments, Effects, Retouch & Annotations */
+    XEditSession sess;
+    xsession_init(&sess, pat, f1);
+    xsession_commit(&sess, xedit_rotate90(sess.current, 1));
+    CHECK(sess.current->width == 80 && sess.current->height == 100, "Rotate 90 swaps dimensions");
+    CHECK(xsession_undo(&sess) && sess.current->width == 100, "Undo restores previous snapshot");
+    CHECK(xsession_redo(&sess) && sess.current->width == 80, "Redo re-applies snapshot");
+    xsession_free(&sess);
+
+    XImage *cr = xedit_crop(pat, 10, 10, 50, 40);
+    CHECK(cr && cr->width == 50 && cr->height == 40, "Crop produces exact size");
+    ximg_free(cr);
+
+    XLightingOpts lo = { 25, -15, 10, 15 };
+    XImage *lit = xedit_lighting(pat, &lo); CHECK(lit != NULL, "Lighting adjustment works"); ximg_free(lit);
+    XColorOpts co = { 10, 10, 1.2, 15, 10, 5, 10, -5, 5 };
+    XImage *col = xedit_colors(pat, &co); CHECK(col != NULL, "Color adjustment works"); ximg_free(col);
+    XLevelsOpts lv = { 10, 1.1, 240, 0, 255, 0 };
+    XImage *lvl = xedit_levels(pat, &lv); CHECK(lvl != NULL, "Levels adjustment works"); ximg_free(lvl);
+    XCurvesOpts cv = { { 0, 58, 138, 200, 255 } };
+    XImage *crv = xedit_curves(pat, &cv); CHECK(crv != NULL, "Curves adjustment works"); ximg_free(crv);
+
+    for (int fx = 0; fx < SPECIAL_FX_COUNT; fx++) {
+        XSpecialFxOpts fo = { (XSpecialEffect)fx, 8, 30, RGB(255,255,255), RGB(0,0,0) };
+        XImage *fi = xedit_special_effect(pat, &fo);
+        CHECK(fi != NULL && fi->width >= pat->width, "Special effect succeeds");
+        ximg_free(fi);
+    }
+
+    /* Clone, Heal & Red-Eye */
+    XRetouchStroke st = { 20, 20, 60, 45, 10, 0.5, 1.0, true };
+    XImage *healed = xedit_clone_or_heal(pat, &st); CHECK(healed != NULL, "Healing brush succeeds"); ximg_free(healed);
+
+    XImage *red = ximg_create(40, 40);
+    for (int i = 0; i < 40 * 40; i++) { red->bgra[i*4+0]=25; red->bgra[i*4+1]=25; red->bgra[i*4+2]=220; red->bgra[i*4+3]=255; }
+    XImage *fixed_eye = xedit_redeye_removal(red, 5, 5, 30, 30);
+    CHECK(fixed_eye->bgra[(20*40 + 20)*4 + 2] < 140, "Red-eye removal suppresses red pupil");
+    ximg_free(red); ximg_free(fixed_eye);
+
+    /* Histogram & Exact Unique Color Counter */
+    XImage *solid = ximg_create(20, 20);
+    for (int i = 0; i < 400; i++) { solid->bgra[i*4+0]=200; solid->bgra[i*4+1]=100; solid->bgra[i*4+2]=50; solid->bgra[i*4+3]=255; }
+    XHistogram hist;
+    xedit_compute_histogram(solid, &hist);
+    CHECK(hist.unique_colors == 1 && hist.total_pixels == 400 && hist.red[50] == 400, "Histogram & exact unique colors");
+    ximg_free(solid);
+
+    /* 7. WIC Save/Load + Pure-C TGA + Pure-C PDF + Lossless JPEG Comment */
+    wchar_t jpg_p[MAX_PATH], tga_p[MAX_PATH], pdf_p[MAX_PATH];
+    _snwprintf_s(jpg_p, MAX_PATH, _TRUNCATE, L"%s\\test.jpg", dir);
+    _snwprintf_s(tga_p, MAX_PATH, _TRUNCATE, L"%s\\test.tga", dir);
+    _snwprintf_s(pdf_p, MAX_PATH, _TRUNCATE, L"%s\\test.pdf", dir);
+
+    CHECK(ximg_save(pat, jpg_p, 92), "Save JPEG via WIC");
+    CHECK(ximg_save(pat, tga_p, 100), "Save TGA native pure C");
+    CHECK(ximg_save(pat, pdf_p, 90), "Save PDF native pure C");
+
+    XImage *re_tga = ximg_load(tga_p, 0, false);
+    CHECK(re_tga && re_tga->width == 100 && re_tga->height == 80, "Reload TGA native pure C");
+    ximg_free(re_tga);
+
+    CHECK(xmeta_write_jpeg_comment_lossless(jpg_p, "Pure C lossless JPEG comment!"), "Write lossless JPEG comment");
+    char com[256] = {0};
+    CHECK(xmeta_read_jpeg_comment(jpg_p, com, sizeof(com)) && strcmp(com, "Pure C lossless JPEG comment!") == 0,
+          "Read lossless JPEG comment");
+
+    /* 8. Batch Convert, Batch Rename, Contact Sheet, Montage & 156 Slideshow Transitions */
+    CHECK(xslide_get_transition_count() >= 150, "At least 150 slideshow transitions");
+
+    const wchar_t *blist[1] = { jpg_p };
+    XBatchConvertOpts bco; memset(&bco, 0, sizeof(bco));
+    _snwprintf_s(bco.out_dir, MAX_PATH, _TRUNCATE, L"%s\\conv", dir);
+    wcscpy_s(bco.format, 16, L"png"); bco.quality = 90; bco.overwrite = true;
+    bco.enable_resize = true; bco.resize_w = 50; bco.resize_h = 40; bco.resample_alg = RESAMPLE_MITCHELL;
+    int bfail = 0;
+    CHECK(xbatch_convert(blist, 1, &bco, &bfail) == 1 && bfail == 0, "Batch convert succeeds");
+
+    wchar_t cs_pdf[MAX_PATH]; _snwprintf_s(cs_pdf, MAX_PATH, _TRUNCATE, L"%s\\sheet.pdf", dir);
+    XContactSheetOpts cso; memset(&cso, 0, sizeof(cso));
+    cso.cols = 2; cso.rows = 2; cso.page_w = 600; cso.page_h = 800; cso.margin = 30; cso.spacing = 16;
+    cso.bg_color = RGB(255,255,255); cso.text_color = RGB(20,20,20); cso.show_names = true;
+    CHECK(xcreate_save_contact_sheet(blist, 1, &cso, cs_pdf), "Contact sheet PDF export");
+
+    XMontageOpts mo = { 640, 480, RGB(20,24,30), RGB(255,255,255), 8, true, true, 42 };
+    XImage *mon = xcreate_montage(blist, 1, &mo);
+    CHECK(mon && mon->width == 640 && mon->height == 480, "Artistic montage builds cleanly");
+    ximg_free(mon);
+
+    /* 9. GitHub Auto-Update JSON Parser & SemVer Comparison */
+    const char *sample_json =
+        "{\"tag_name\":\"v2.3.4\",\"name\":\"xImage 2.3.4\",\"body\":\"Faster pure C\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.3.4\","
+        "\"assets\":[{\"name\":\"xImage-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-win-x64.zip\"}]}";
+    XUpdateRelease rel;
+    CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel), "Parse GitHub release JSON");
+    CHECK(rel.update_available && rel.major == 2 && rel.minor == 3 && rel.patch == 4, "Detect newer SemVer");
+    CHECK(strcmp(rel.asset_name, "xImage-win-x64.zip") == 0, "Extract release ZIP asset name");
+
+    wchar_t script[MAX_PATH];
+    CHECK(xupdate_create_apply_script(L"C:\\tmp\\xImage-win-x64.zip", dir, L"C:\\app\\xImage.exe", 99999, script, MAX_PATH),
+          "Generate self-update apply script");
+    DeleteFileW(script);
+
+    ximg_free(pat);
+    CoUninitialize();
+
+    printf("xImage Pure C Test Suite: %d checks run, %d failed.\n", g_tests_run, g_tests_failed);
+    return g_tests_failed == 0 ? 0 : 1;
+}
