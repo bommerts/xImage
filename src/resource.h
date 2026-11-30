@@ -105,5 +105,6 @@
 #define WM_APP_REDEYE_RECT      (WM_APP + 14)
 #define WM_APP_VIEW_SYNC        (WM_APP + 15)
 #define WM_APP_THUMB_LOADED     (WM_APP + 16)
+#define WM_APP_OPEN_PENDING     (WM_APP + 17)
 
 #endif

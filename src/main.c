@@ -71,6 +71,10 @@ typedef struct {
     HGDIOBJ thumb_buf_old;
     int thumb_buf_w, thumb_buf_h;
     int last_sb_max, last_sb_page, last_sb_pos;
+
+    /* Deferred open-to-fullscreen path (Explorer double-click & single-instance handoff) */
+    wchar_t pending_open_path[MAX_PATH];
+    int pending_show_cmd;
 } AppState;
 
 static AppState g_app;
@@ -1401,24 +1405,82 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 wcsncpy_s(incoming, MAX_PATH, (const wchar_t *)cds->lpData, max_chars);
                 wchar_t norm[MAX_PATH] = {0};
                 if (normalize_folder_path(incoming, norm, MAX_PATH)) {
-                    DWORD a = GetFileAttributesW(norm);
-                    if (a != INVALID_FILE_ATTRIBUTES) {
-                        if (a & FILE_ATTRIBUTE_DIRECTORY) {
-                            navigate_to_folder(norm, NULL);
-                        } else {
-                            wchar_t dir[MAX_PATH] = {0};
-                            wcscpy_s(dir, MAX_PATH, norm);
-                            PathRemoveFileSpecW(dir);
-                            normalize_folder_path(dir, dir, MAX_PATH);
-                            navigate_to_folder(dir, norm);
-                        }
-                    }
+                    wcscpy_s(g_app.pending_open_path, MAX_PATH, norm);
+                    xui_fullscreen_close_active();
+                    PostMessageW(hwnd, WM_APP_OPEN_PENDING, 0, 0);
                 }
-                if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
                 return TRUE;
             }
             break;
+        }
+
+        case WM_APP_OPEN_PENDING: {
+            while (g_app.pending_open_path[0]) {
+                wchar_t path[MAX_PATH] = {0};
+                wcscpy_s(path, MAX_PATH, g_app.pending_open_path);
+                g_app.pending_open_path[0] = 0;
+
+                DWORD a = GetFileAttributesW(path);
+                if (a == INVALID_FILE_ATTRIBUTES) {
+                    if (!IsWindowVisible(hwnd)) {
+                        ShowWindow(hwnd, g_app.pending_show_cmd ? g_app.pending_show_cmd : SW_SHOWNORMAL);
+                        UpdateWindow(hwnd);
+                    }
+                    break;
+                }
+                if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                    navigate_to_folder(path, NULL);
+                    if (!IsWindowVisible(hwnd)) {
+                        ShowWindow(hwnd, g_app.pending_show_cmd ? g_app.pending_show_cmd : SW_SHOWNORMAL);
+                        UpdateWindow(hwnd);
+                    } else if (IsIconic(hwnd)) {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    SetForegroundWindow(hwnd);
+                } else {
+                    wchar_t dir[MAX_PATH] = {0};
+                    wcscpy_s(dir, MAX_PATH, path);
+                    PathRemoveFileSpecW(dir);
+                    normalize_folder_path(dir, dir, MAX_PATH);
+                    navigate_to_folder(dir, path);
+
+                    const wchar_t **all = (const wchar_t **)calloc((size_t)(g_app.vis_count + 2), sizeof(wchar_t *));
+                    int n = 0, start = -1;
+                    for (int i = 0; i < g_app.vis_count; i++) {
+                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                        if (!it->is_folder) {
+                            if (_wcsicmp(it->file_path, path) == 0) start = n;
+                            all[n++] = it->file_path;
+                        }
+                    }
+                    if (start < 0) {
+                        all[0] = path;
+                        n = 1;
+                        start = 0;
+                    }
+                    xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder, NULL);
+                    free(all);
+
+                    MSG qm;
+                    if (PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE)) {
+                        g_app.pending_open_path[0] = 0;
+                        return 0;
+                    }
+                    if (!g_app.pending_open_path[0]) {
+                        wchar_t last_viewed[MAX_PATH] = {0};
+                        xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
+                        navigate_to_folder(g_app.current_folder, last_viewed[0] ? last_viewed : path);
+                        if (!IsWindowVisible(hwnd)) {
+                            ShowWindow(hwnd, g_app.pending_show_cmd ? g_app.pending_show_cmd : SW_SHOWNORMAL);
+                            UpdateWindow(hwnd);
+                        } else if (IsIconic(hwnd)) {
+                            ShowWindow(hwnd, SW_RESTORE);
+                        }
+                        SetForegroundWindow(hwnd);
+                    }
+                }
+            }
+            return 0;
         }
 
         case WM_COMMAND: {
@@ -1636,7 +1698,12 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         }
                         if (n > 0) xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder, NULL);
                         free(all);
-                        navigate_to_folder(g_app.current_folder, NULL);
+                        MSG qm;
+                        if (!PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) && !g_app.pending_open_path[0]) {
+                            wchar_t last_viewed[MAX_PATH] = {0};
+                            xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
+                            navigate_to_folder(g_app.current_folder, last_viewed[0] ? last_viewed : NULL);
+                        }
                     } else free(files);
                     break;
                 }
@@ -1938,14 +2005,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         if (GetLastError() == ERROR_ALREADY_EXISTS) {
             HWND existing = FindWindowW(MAIN_CLASS, NULL);
             if (existing) {
-                if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
-                SetForegroundWindow(existing);
+                DWORD pid = 0;
+                GetWindowThreadProcessId(existing, &pid);
+                if (pid) AllowSetForegroundWindow(pid);
                 if (cli_arg[0]) {
                     COPYDATASTRUCT cds;
                     cds.dwData = XIMAGE_COPYDATA_OPEN_PATH;
                     cds.cbData = (DWORD)((wcslen(cli_arg) + 1) * sizeof(wchar_t));
                     cds.lpData = cli_arg;
                     SendMessageW(existing, WM_COPYDATA, 0, (LPARAM)&cds);
+                } else {
+                    if (!IsWindowVisible(existing)) ShowWindow(existing, SW_SHOWNORMAL);
+                    else if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+                    SetForegroundWindow(existing);
                 }
             } else {
                 xui_msgbox(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
@@ -2008,8 +2080,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
 
     HWND hwnd = CreateWindowExW(0, MAIN_CLASS, L"xImage", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 wx, wy, ww, wh, NULL, NULL, hInst, NULL);
-    ShowWindow(hwnd, show_cmd);
-    UpdateWindow(hwnd);
+    g_app.pending_show_cmd = show_cmd;
 
     /* Open command-line folder/file or last folder (normalized cleanly) */
     wchar_t start_folder[MAX_PATH] = {0}, start_file[MAX_PATH] = {0};
@@ -2035,7 +2106,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
             }
         }
     }
-    navigate_to_folder(start_folder, start_file[0] ? start_file : NULL);
+    if (start_file[0]) {
+        /* Opened directly from Explorer/CLI: jump straight into the image viewer, then return to browser on Esc */
+        wcscpy_s(g_app.pending_open_path, MAX_PATH, start_file);
+        PostMessageW(hwnd, WM_APP_OPEN_PENDING, 0, 0);
+    } else {
+        ShowWindow(hwnd, show_cmd);
+        UpdateWindow(hwnd);
+        navigate_to_folder(start_folder, NULL);
+    }
 
     /* Background GitHub Auto-Update check if enabled */
     if (g_settings.auto_update_enabled) {

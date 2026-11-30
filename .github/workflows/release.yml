@@ -82,7 +82,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4"
+            VER="1.4.1"
           fi
           chmod +x packaging/debian/build_deb.sh
           bash packaging/debian/build_deb.sh "$VER" build/ximage amd64 dist

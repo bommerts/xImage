@@ -35,6 +35,20 @@ typedef struct {
     bool top_vis, left_vis, right_vis, bottom_vis;
 } FsState;
 
+static HWND g_active_fs = NULL;
+static wchar_t g_last_fs_path[MAX_PATH] = {0};
+
+void xui_fullscreen_close_active(void) {
+    if (g_active_fs && IsWindow(g_active_fs)) {
+        DestroyWindow(g_active_fs);
+    }
+}
+
+void xui_fullscreen_get_last_path(wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    wcscpy_s(out, cap, g_last_fs_path);
+}
+
 static void fs_refresh_view(HWND hwnd, FsState *st) {
     if (!st->session.current) return;
     xui_canvas_set_image(st->canvas, st->session.current, true);
@@ -60,6 +74,9 @@ static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
     st->idx = index;
 
     const wchar_t *path = st->paths[st->idx];
+    if (!st->is_mirror && path && path[0]) {
+        wcscpy_s(g_last_fs_path, MAX_PATH, path);
+    }
     st->frame_cnt = ximg_get_frame_count(path);
     if (frame < 0) frame = st->frame_cnt - 1;
     if (frame >= st->frame_cnt) frame = 0;
@@ -392,6 +409,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_DESTROY:
+            if (g_active_fs == hwnd) g_active_fs = NULL;
             if (st) {
                 KillTimer(hwnd, 99);
                 xsession_free(&st->session);
@@ -439,14 +457,21 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
     int x = 0, y = 0, w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
     if (monitor_rect) { x = monitor_rect->left; y = monitor_rect->top; w = monitor_rect->right - monitor_rect->left; h = monitor_rect->bottom - monitor_rect->top; }
 
-    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, FS_CLASS, L"xImage Full Screen", WS_POPUP | WS_VISIBLE,
+    g_last_fs_path[0] = 0;
+    if (count > 0 && start_idx >= 0 && start_idx < count && paths[start_idx]) {
+        wcscpy_s(g_last_fs_path, MAX_PATH, paths[start_idx]);
+    }
+    bool owner_vis = (owner && IsWindowVisible(owner));
+    DWORD ex_style = WS_EX_TOPMOST | (owner_vis ? 0 : WS_EX_APPWINDOW);
+    HWND hwnd = CreateWindowExW(ex_style, FS_CLASS, L"xImage Full Screen", WS_POPUP | WS_VISIBLE,
                                 x, y, w, h, owner, NULL, hInst, st);
+    g_active_fs = hwnd;
     xtheme_apply_window(hwnd);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
 
     /* Modal message loop for full-screen session */
-    EnableWindow(owner, FALSE);
+    if (owner) EnableWindow(owner, FALSE);
     MSG msg;
     while (IsWindow(hwnd) && GetMessageW(&msg, NULL, 0, 0)) {
         if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
@@ -460,8 +485,11 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    EnableWindow(owner, TRUE);
-    SetForegroundWindow(owner);
+    if (g_active_fs == hwnd) g_active_fs = NULL;
+    if (owner) {
+        EnableWindow(owner, TRUE);
+        if (IsWindowVisible(owner)) SetForegroundWindow(owner);
+    }
 }
 
 HWND xui_fullscreen_open_mirror(HWND owner, const RECT *monitor_rect) {

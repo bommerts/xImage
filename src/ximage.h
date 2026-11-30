@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 0
-#define XIMAGE_VERSION_STR   L"1.4"
+#define XIMAGE_VERSION_PATCH 1
+#define XIMAGE_VERSION_STR   L"1.4.1"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -539,6 +539,8 @@ HWND xui_hist_create(HWND parent, HINSTANCE hInst, int id);
 void xui_hist_set_data(HWND hwnd, const XHistogram *hist);
 
 void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start_idx, const wchar_t *folder, const RECT *monitor_rect);
+void xui_fullscreen_close_active(void);
+void xui_fullscreen_get_last_path(wchar_t *out, size_t cap);
 HWND xui_fullscreen_open_mirror(HWND owner, const RECT *monitor_rect);
 void xui_fullscreen_mirror_show(HWND fs_hwnd, const wchar_t *path);
 
