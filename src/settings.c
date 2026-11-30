@@ -404,3 +404,29 @@ void xdb_clear_thumb_cache(void) {
         FindClose(h);
     }
 }
+
+/* ==================== Windows File Associations (Open With / Default Apps) ==================== */
+
+#include "ximage_assoc.h"
+
+bool xsettings_register_file_assocs(const wchar_t *override_exe_path, const wchar_t *override_software_root) {
+    wchar_t exe[MAX_PATH] = {0};
+    if (override_exe_path && override_exe_path[0]) {
+        wcscpy_s(exe, MAX_PATH, override_exe_path);
+    } else {
+        GetModuleFileNameW(NULL, exe, MAX_PATH);
+    }
+    bool is_prod = (!override_software_root || !override_software_root[0]);
+    const wchar_t *root = is_prod ? L"Software" : override_software_root;
+    return xassoc_register_ex(exe, root, is_prod);
+}
+
+void xsettings_unregister_file_assocs(const wchar_t *override_software_root) {
+    bool is_prod = (!override_software_root || !override_software_root[0]);
+    const wchar_t *root = is_prod ? L"Software" : override_software_root;
+    xassoc_unregister_ex(root, is_prod);
+}
+
+bool xsettings_open_default_apps(void) {
+    return xassoc_open_default_apps_ui();
+}

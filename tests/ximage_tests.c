@@ -200,6 +200,44 @@ int main(void) {
           "Generate self-update apply script");
     DeleteFileW(script);
 
+    /* 10. Windows File Association Registration & Cleanup (isolated HKCU sandbox) */
+    wchar_t reg_sandbox[128];
+    _snwprintf_s(reg_sandbox, 128, _TRUNCATE, L"Software\\xImage_TestSandbox_%u", GetTickCount());
+    CHECK(xsettings_register_file_assocs(L"C:\\Program Files\\xImage\\xImage.exe", reg_sandbox),
+          "Register Windows file associations in sandbox");
+    {
+        wchar_t kbuf[256], vbuf[512] = {0};
+        DWORD vsz = sizeof(vbuf), vtype = 0;
+        HKEY hk = NULL;
+        _snwprintf_s(kbuf, 256, _TRUNCATE, L"%s\\Classes\\.jpg\\OpenWithProgids", reg_sandbox);
+        CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, kbuf, 0, KEY_READ, &hk) == ERROR_SUCCESS &&
+              RegQueryValueExW(hk, L"xImage.Image", NULL, &vtype, NULL, NULL) == ERROR_SUCCESS,
+              ".jpg OpenWithProgids contains xImage.Image");
+        if (hk) { RegCloseKey(hk); hk = NULL; }
+
+        _snwprintf_s(kbuf, 256, _TRUNCATE, L"%s\\RegisteredApplications", reg_sandbox);
+        CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, kbuf, 0, KEY_READ, &hk) == ERROR_SUCCESS &&
+              RegQueryValueExW(hk, L"xImage", NULL, &vtype, (LPBYTE)vbuf, &vsz) == ERROR_SUCCESS &&
+              wcsstr(vbuf, L"xImage\\Capabilities") != NULL,
+              "RegisteredApplications points to xImage Capabilities");
+        if (hk) { RegCloseKey(hk); hk = NULL; }
+
+        _snwprintf_s(kbuf, 256, _TRUNCATE, L"%s\\Classes\\xImage.Image\\shell\\open\\command", reg_sandbox);
+        vsz = sizeof(vbuf); vbuf[0] = 0;
+        CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, kbuf, 0, KEY_READ, &hk) == ERROR_SUCCESS &&
+              RegQueryValueExW(hk, NULL, NULL, &vtype, (LPBYTE)vbuf, &vsz) == ERROR_SUCCESS &&
+              wcsstr(vbuf, L"xImage.exe") != NULL && wcsstr(vbuf, L"%1") != NULL,
+              "ProgID open command includes exe path and %1");
+        if (hk) { RegCloseKey(hk); hk = NULL; }
+
+        xsettings_unregister_file_assocs(reg_sandbox);
+        _snwprintf_s(kbuf, 256, _TRUNCATE, L"%s\\Classes\\xImage.Image", reg_sandbox);
+        CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, kbuf, 0, KEY_READ, &hk) != ERROR_SUCCESS,
+              "Unregister removes xImage.Image ProgID");
+        if (hk) { RegCloseKey(hk); hk = NULL; }
+        RegDeleteTreeW(HKEY_CURRENT_USER, reg_sandbox);
+    }
+
     ximg_free(pat);
     CoUninitialize();
 

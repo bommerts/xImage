@@ -449,6 +449,14 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
     EnableWindow(owner, FALSE);
     MSG msg;
     while (IsWindow(hwnd) && GetMessageW(&msg, NULL, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
+            FsState *fst = (FsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            bool in_comment = (fst && fst->right_comment && msg.hwnd == fst->right_comment);
+            if (!in_comment || msg.wParam == VK_ESCAPE) {
+                SendMessageW(hwnd, WM_KEYDOWN, msg.wParam, msg.lParam);
+                continue;
+            }
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

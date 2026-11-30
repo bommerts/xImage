@@ -14,6 +14,7 @@
 #define MAIN_CLASS   L"xImageMainClass"
 #define THUMB_CLASS  L"xImageThumbGridClass"
 #define STATUS_CLASS L"xImageStatusBarClass"
+#define XIMAGE_COPYDATA_OPEN_PATH 0x58494D47u
 
 enum {
     IDC_BTN_UP = 2001, IDC_BTN_REFRESH, IDC_BTN_FS, IDC_BTN_COMPARE, IDC_BTN_SLIDE,
@@ -1391,6 +1392,35 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
 
+        case WM_COPYDATA: {
+            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lp;
+            if (cds && cds->dwData == XIMAGE_COPYDATA_OPEN_PATH && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
+                wchar_t incoming[MAX_PATH] = {0};
+                size_t max_chars = cds->cbData / sizeof(wchar_t);
+                if (max_chars >= MAX_PATH) max_chars = MAX_PATH - 1;
+                wcsncpy_s(incoming, MAX_PATH, (const wchar_t *)cds->lpData, max_chars);
+                wchar_t norm[MAX_PATH] = {0};
+                if (normalize_folder_path(incoming, norm, MAX_PATH)) {
+                    DWORD a = GetFileAttributesW(norm);
+                    if (a != INVALID_FILE_ATTRIBUTES) {
+                        if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                            navigate_to_folder(norm, NULL);
+                        } else {
+                            wchar_t dir[MAX_PATH] = {0};
+                            wcscpy_s(dir, MAX_PATH, norm);
+                            PathRemoveFileSpecW(dir);
+                            normalize_folder_path(dir, dir, MAX_PATH);
+                            navigate_to_folder(dir, norm);
+                        }
+                    }
+                }
+                if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+                return TRUE;
+            }
+            break;
+        }
+
         case WM_COMMAND: {
             int id = LOWORD(wp), code = HIWORD(wp);
             if (id == IDC_FILTER_EDIT && code == EN_CHANGE) { apply_filter_and_sort(); return 0; }
@@ -1887,11 +1917,40 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     xsettings_load(&g_settings, NULL);
     xtheme_init(g_settings.theme_mode);
 
+    /* Parse first command-line path argument cleanly (handles quotes & spaces) */
+    wchar_t cli_arg[MAX_PATH] = {0};
+    {
+        int argc = 0;
+        LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argv) {
+            if (argc > 1 && argv[1] && argv[1][0]) {
+                normalize_folder_path(argv[1], cli_arg, MAX_PATH);
+            }
+            LocalFree(argv);
+        } else if (lpCmdLine && lpCmdLine[0]) {
+            normalize_folder_path(lpCmdLine, cli_arg, MAX_PATH);
+        }
+    }
+
     HANDLE single_mutex = NULL;
     if (!g_settings.allow_dual_instances) {
         single_mutex = CreateMutexW(NULL, TRUE, L"xImage_SingleInstance");
         if (GetLastError() == ERROR_ALREADY_EXISTS) {
-            xui_msgbox(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
+            HWND existing = FindWindowW(MAIN_CLASS, NULL);
+            if (existing) {
+                if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+                if (cli_arg[0]) {
+                    COPYDATASTRUCT cds;
+                    cds.dwData = XIMAGE_COPYDATA_OPEN_PATH;
+                    cds.cbData = (DWORD)((wcslen(cli_arg) + 1) * sizeof(wchar_t));
+                    cds.lpData = cli_arg;
+                    SendMessageW(existing, WM_COPYDATA, 0, (LPARAM)&cds);
+                }
+            } else {
+                xui_msgbox(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
+            }
+            if (single_mutex) CloseHandle(single_mutex);
             xtheme_cleanup();
             CoUninitialize();
             return 0;
@@ -1955,19 +2014,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     /* Open command-line folder/file or last folder (normalized cleanly) */
     wchar_t start_folder[MAX_PATH] = {0}, start_file[MAX_PATH] = {0};
     normalize_folder_path(g_settings.last_folder, start_folder, MAX_PATH);
-    if (lpCmdLine && lpCmdLine[0]) {
-        wchar_t arg[MAX_PATH] = {0};
-        if (normalize_folder_path(lpCmdLine, arg, MAX_PATH)) {
-            DWORD a = GetFileAttributesW(arg);
-            if (a != INVALID_FILE_ATTRIBUTES) {
-                if (a & FILE_ATTRIBUTE_DIRECTORY) {
-                    wcscpy_s(start_folder, MAX_PATH, arg);
-                } else {
-                    wcscpy_s(start_file, MAX_PATH, arg);
-                    wcscpy_s(start_folder, MAX_PATH, arg);
-                    PathRemoveFileSpecW(start_folder);
-                    normalize_folder_path(start_folder, start_folder, MAX_PATH);
-                }
+    if (cli_arg[0]) {
+        DWORD a = GetFileAttributesW(cli_arg);
+        if (a != INVALID_FILE_ATTRIBUTES) {
+            if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                wcscpy_s(start_folder, MAX_PATH, cli_arg);
+            } else {
+                wcscpy_s(start_file, MAX_PATH, cli_arg);
+                wcscpy_s(start_folder, MAX_PATH, cli_arg);
+                PathRemoveFileSpecW(start_folder);
+                normalize_folder_path(start_folder, start_folder, MAX_PATH);
             }
         }
     }

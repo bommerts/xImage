@@ -29,6 +29,7 @@ typedef struct {
     bool dragging;
     bool panning;
     bool magnifying;
+    bool clicked_view;
     bool did_move;
     POINT down_pt;
     POINT cur_pt;
@@ -280,6 +281,12 @@ static LRESULT CALLBACK canvas_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             }
             return 0;
 
+        case WM_KEYDOWN: {
+            HWND parent = GetParent(hwnd);
+            if (parent) return SendMessageW(parent, msg, wp, lp);
+            break;
+        }
+
         case WM_MOUSEWHEEL: {
             if (!st || !st->img) return 0;
             int delta = GET_WHEEL_DELTA_WPARAM(wp);
@@ -340,6 +347,7 @@ static LRESULT CALLBACK canvas_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 return 0;
             }
 
+            st->clicked_view = true;
             RECT rc;
             GetClientRect(hwnd, &rc);
             bool overflow = (!st->fit_mode) &&
@@ -400,9 +408,10 @@ static LRESULT CALLBACK canvas_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
-            bool was_view = st->panning || st->magnifying;
+            bool was_view = st->panning || st->magnifying || st->clicked_view;
             st->panning = false;
             st->magnifying = false;
+            st->clicked_view = false;
             if (was_view && !st->did_move && st->tool == CANVAS_TOOL_VIEW && g_settings.single_click_actual_size) {
                 xui_canvas_toggle_fit_actual(hwnd);
             } else {

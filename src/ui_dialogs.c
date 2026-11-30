@@ -982,6 +982,10 @@ static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         st->syncing = false;
         return 0;
     }
+    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
     if (msg == WM_COMMAND && st) {
         int id = LOWORD(wp);
         if (id == 301) for (int i = 0; i < st->count; i++) xui_canvas_fit(st->canvases[i]);
@@ -1504,6 +1508,18 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             settings_retheme_dlg(hwnd, st);
             return 0;
         }
+        if (LOWORD(wp) == 116) {
+            bool reg_ok = xsettings_register_file_assocs(NULL, NULL);
+            if (!reg_ok) {
+                xui_msgbox(hwnd, L"Could not register Windows file associations for xImage.", L"Default App", MB_OK | MB_ICONERROR);
+            } else if (!xsettings_open_default_apps()) {
+                xui_msgbox(hwnd,
+                    L"xImage has been registered for image file types!\n\n"
+                    L"You can now choose xImage under Explorer 'Open with' or Windows Settings -> Apps -> Default apps.",
+                    L"Default App", MB_OK | MB_ICONINFORMATION);
+            }
+            return 0;
+        }
         if (LOWORD(wp) == IDOK) {
             g_settings.theme_mode = (XThemeMode)SendMessageW(st->cmb_theme, CB_GETCURSEL, 0, 0);
             g_settings.auto_update_enabled = dlg_chk_is_checked(st->chk_upd);
@@ -1543,8 +1559,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 bool xui_dlg_settings(HWND owner) {
     register_dlg_class(L"xImgSetDlg", settings_proc);
-    int x, y; center_rect(owner, 560, 490, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 490, owner, NULL, NULL, NULL);
+    int x, y; center_rect(owner, 560, 534, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 534, owner, NULL, NULL, NULL);
     SetDlgState st; memset(&st, 0, sizeof(st));
     st.prev_theme = g_settings.theme_mode;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
@@ -1588,8 +1604,11 @@ bool xui_dlg_settings(HWND owner) {
     add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 358, 250, 20);
     st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 380, 510, 24, 0);
 
-    add_btn(dlg, L"Save Settings", IDOK, 320, 418, 115, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, 444, 418, 82, 28);
+    add_lbl(dlg, L"Windows File Associations:", 16, 414, 190, 20);
+    add_btn(dlg, L"Register && Set as Default App...", 116, 16, 436, 235, 28);
+
+    add_btn(dlg, L"Save Settings", IDOK, 320, 464, 115, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 464, 82, 28);
     run_modal(owner, dlg);
     return st.saved;
 }

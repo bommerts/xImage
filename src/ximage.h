@@ -7,9 +7,9 @@
 #include <stddef.h>
 
 #define XIMAGE_VERSION_MAJOR 1
-#define XIMAGE_VERSION_MINOR 3
+#define XIMAGE_VERSION_MINOR 4
 #define XIMAGE_VERSION_PATCH 0
-#define XIMAGE_VERSION_STR   L"1.3"
+#define XIMAGE_VERSION_STR   L"1.4"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -417,6 +417,9 @@ void xsettings_get_data_dir(wchar_t *out_dir, size_t cap, const wchar_t *overrid
 void xsettings_load(XSettings *s, const wchar_t *override_data_dir);
 void xsettings_save(const XSettings *s, const wchar_t *override_data_dir);
 void xsettings_set_portable(XSettings *s, bool enabled, const wchar_t *override_app_dir);
+bool xsettings_register_file_assocs(const wchar_t *override_exe_path, const wchar_t *override_software_root);
+void xsettings_unregister_file_assocs(const wchar_t *override_software_root);
+bool xsettings_open_default_apps(void);
 
 void xdb_init(const wchar_t *data_dir);
 void xdb_shutdown(void);

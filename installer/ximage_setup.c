@@ -15,8 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../src/ximage_assoc.h"
 
-#define SETUP_VERSION_STR   L"1.3"
+#define SETUP_VERSION_STR   L"1.4"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
@@ -30,6 +31,7 @@ enum {
     IDC_BTN_BROWSE,
     IDC_CHK_DESKTOP,
     IDC_CHK_STARTMENU,
+    IDC_CHK_ASSOC,
     IDC_CHK_LAUNCH,
     IDC_BTN_INSTALL,
     IDC_BTN_CANCEL
@@ -41,8 +43,8 @@ typedef struct {
     HBRUSH br_bg, br_input;
     HFONT font_title, font_ui, font_bold;
 
-    HWND ed_dir, chk_desktop, chk_start, chk_launch, btn_install;
-    bool opt_desktop, opt_start, opt_launch;
+    HWND ed_dir, chk_desktop, chk_start, chk_assoc, chk_launch, btn_install;
+    bool opt_desktop, opt_start, opt_assoc, opt_launch;
 } SetupUI;
 
 static SetupUI g_ui;
@@ -152,7 +154,7 @@ static bool extract_payload_exe(const wchar_t *dest_exe) {
     return ok;
 }
 
-static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool launch_now, wchar_t *err_buf, size_t err_cap) {
+static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool reg_assoc, bool launch_now, wchar_t *err_buf, size_t err_cap) {
     ensure_dir_recursive(install_dir);
 
     wchar_t exe_dest[MAX_PATH], uninst_dest[MAX_PATH], self_path[MAX_PATH];
@@ -213,6 +215,11 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
         RegCloseKey(hKey);
     }
 
+    /* Register image file associations (Open With Suggested Apps + Default Apps) */
+    if (reg_assoc) {
+        xassoc_register(exe_dest);
+    }
+
     if (launch_now) {
         ShellExecuteW(NULL, L"open", exe_dest, NULL, install_dir, SW_SHOWNORMAL);
     }
@@ -260,6 +267,7 @@ static int perform_uninstall(bool silent) {
     }
 
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage");
+    xassoc_unregister();
 
     /* Schedule self-cleanup of xImage-Uninstall.exe and folder */
     wchar_t self_p[MAX_PATH], cmd[1024];
@@ -433,8 +441,10 @@ static void draw_owner_ctrl(const DRAWITEMSTRUCT *dis) {
     RECT rc = dis->rcItem;
     int id = (int)dis->CtlID;
 
-    if (id == IDC_CHK_DESKTOP || id == IDC_CHK_STARTMENU || id == IDC_CHK_LAUNCH) {
-        bool checked = (id == IDC_CHK_DESKTOP) ? g_ui.opt_desktop : (id == IDC_CHK_STARTMENU ? g_ui.opt_start : g_ui.opt_launch);
+    if (id == IDC_CHK_DESKTOP || id == IDC_CHK_STARTMENU || id == IDC_CHK_ASSOC || id == IDC_CHK_LAUNCH) {
+        bool checked = (id == IDC_CHK_DESKTOP) ? g_ui.opt_desktop
+                     : (id == IDC_CHK_STARTMENU ? g_ui.opt_start
+                     : (id == IDC_CHK_ASSOC ? g_ui.opt_assoc : g_ui.opt_launch));
         FillRect(dc, &rc, g_ui.br_bg);
         int by = rc.top + ((rc.bottom - rc.top) - 16) / 2;
         RECT box = { rc.left + 1, by, rc.left + 17, by + 16 };
@@ -498,8 +508,9 @@ static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         case WM_COMMAND: {
             int id = LOWORD(wp);
-            if (id == IDC_CHK_DESKTOP)   { g_ui.opt_desktop = !g_ui.opt_desktop; InvalidateRect(g_ui.chk_desktop, NULL, FALSE); }
+            if (id == IDC_CHK_DESKTOP)        { g_ui.opt_desktop = !g_ui.opt_desktop; InvalidateRect(g_ui.chk_desktop, NULL, FALSE); }
             else if (id == IDC_CHK_STARTMENU) { g_ui.opt_start = !g_ui.opt_start; InvalidateRect(g_ui.chk_start, NULL, FALSE); }
+            else if (id == IDC_CHK_ASSOC)     { g_ui.opt_assoc = !g_ui.opt_assoc; InvalidateRect(g_ui.chk_assoc, NULL, FALSE); }
             else if (id == IDC_CHK_LAUNCH)    { g_ui.opt_launch = !g_ui.opt_launch; InvalidateRect(g_ui.chk_launch, NULL, FALSE); }
             else if (id == IDC_BTN_BROWSE) {
                 BROWSEINFOW bi; memset(&bi, 0, sizeof(bi));
@@ -515,7 +526,7 @@ static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 wchar_t dir[MAX_PATH], err[512] = {0};
                 GetWindowTextW(g_ui.ed_dir, dir, MAX_PATH);
                 if (!dir[0]) get_default_install_dir(dir, MAX_PATH);
-                if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_launch, err, 512)) {
+                if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_assoc, g_ui.opt_launch, err, 512)) {
                     setup_msgbox(hwnd, L"xImage " SETUP_VERSION_STR L" has been installed successfully!", L"xImage " SETUP_VERSION_STR L" Setup", MB_OK | MB_ICONINFORMATION);
                     DestroyWindow(hwnd);
                 } else {
@@ -543,6 +554,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     memset(&g_ui, 0, sizeof(g_ui));
     g_ui.opt_desktop = true;
     g_ui.opt_start = true;
+    g_ui.opt_assoc = true;
     g_ui.opt_launch = true;
     init_ui_theme();
 
@@ -557,7 +569,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     if (is_silent) {
         wchar_t dir[MAX_PATH], err[512];
         get_default_install_dir(dir, MAX_PATH);
-        bool ok = perform_install(dir, true, true, false, err, 512);
+        bool ok = perform_install(dir, true, true, true, false, err, 512);
         DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
         DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
         CoUninitialize();
@@ -577,7 +589,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     wc.lpszClassName = SETUP_CLASS;
     RegisterClassExW(&wc);
 
-    int w = 540, h = 360;
+    int w = 540, h = 392;
     int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
@@ -610,16 +622,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     CreateWindowW(L"BUTTON", L"Browse...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 424, 119, 80, 28, hwnd, (HMENU)IDC_BTN_BROWSE, hInst, NULL);
 
     g_ui.chk_desktop = CreateWindowW(L"BUTTON", L"Create Desktop shortcut", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                     24, 166, 260, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, hInst, NULL);
+                                     24, 162, 260, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, hInst, NULL);
     g_ui.chk_start   = CreateWindowW(L"BUTTON", L"Create Start Menu shortcut", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                     24, 196, 260, 24, hwnd, (HMENU)IDC_CHK_STARTMENU, hInst, NULL);
+                                     24, 192, 260, 24, hwnd, (HMENU)IDC_CHK_STARTMENU, hInst, NULL);
+    g_ui.chk_assoc   = CreateWindowW(L"BUTTON", L"Register for image files (Open With && Default Apps)", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                     24, 222, 420, 24, hwnd, (HMENU)IDC_CHK_ASSOC, hInst, NULL);
     g_ui.chk_launch  = CreateWindowW(L"BUTTON", L"Launch xImage " SETUP_VERSION_STR L" after installation", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                     24, 226, 300, 24, hwnd, (HMENU)IDC_CHK_LAUNCH, hInst, NULL);
+                                     24, 252, 300, 24, hwnd, (HMENU)IDC_CHK_LAUNCH, hInst, NULL);
 
     g_ui.btn_install = CreateWindowW(L"BUTTON", L"Install xImage " SETUP_VERSION_STR, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                     256, 276, 152, 32, hwnd, (HMENU)IDC_BTN_INSTALL, hInst, NULL);
+                                     256, 304, 152, 32, hwnd, (HMENU)IDC_BTN_INSTALL, hInst, NULL);
     CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                  418, 276, 86, 32, hwnd, (HMENU)IDC_BTN_CANCEL, hInst, NULL);
+                  418, 304, 86, 32, hwnd, (HMENU)IDC_BTN_CANCEL, hInst, NULL);
 
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
