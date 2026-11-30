@@ -60,11 +60,12 @@ static void fs_refresh_view(HWND hwnd, FsState *st) {
     if (st->hud_label && g_settings.fs_show_filename) {
         wchar_t buf[512];
         const wchar_t *fn = PathFindFileNameW(st->session.source_path);
-        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Move mouse to any screen edge for Fly-Out Panels  |  Esc to Exit",
+        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Arrows: Prev/Next  |  Screen edges: Fly-Out Panels  |  Esc: Exit",
                      st->idx + 1, st->count > 0 ? st->count : 1, fn, st->session.is_dirty ? L"*" : L"",
                      st->session.current->width, st->session.current->height);
         SetWindowTextW(st->hud_label, buf);
     }
+    if (st->canvas) UpdateWindow(st->canvas);
 }
 
 static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
@@ -300,12 +301,12 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN:
             if (!st) break;
             if (wp == VK_ESCAPE || wp == VK_RETURN || wp == VK_F11) { DestroyWindow(hwnd); return 0; }
-            if (wp == VK_RIGHT || wp == VK_SPACE || wp == VK_NEXT) {
+            if (wp == VK_RIGHT || wp == VK_DOWN || wp == VK_SPACE || wp == VK_NEXT) {
                 if ((GetKeyState(VK_CONTROL) & 0x8000) && st->frame_cnt > 1) fs_load_index(hwnd, st, st->idx, st->frame_idx + 1);
                 else fs_load_index(hwnd, st, st->idx + 1, 0);
                 return 0;
             }
-            if (wp == VK_LEFT || wp == VK_BACK || wp == VK_PRIOR) {
+            if (wp == VK_LEFT || wp == VK_UP || wp == VK_BACK || wp == VK_PRIOR) {
                 if ((GetKeyState(VK_CONTROL) & 0x8000) && st->frame_cnt > 1) fs_load_index(hwnd, st, st->idx, st->frame_idx - 1);
                 else fs_load_index(hwnd, st, st->idx - 1, 0);
                 return 0;
@@ -467,6 +468,8 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
                                 x, y, w, h, owner, NULL, hInst, st);
     g_active_fs = hwnd;
     xtheme_apply_window(hwnd);
+    BringWindowToTop(hwnd);
+    SetActiveWindow(hwnd);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
 
