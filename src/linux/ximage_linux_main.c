@@ -63,9 +63,13 @@ static bool detect_linux_dark_theme(void) {
     return (gt && (strstr(gt, "dark") || strstr(gt, "Dark")));
 }
 
+static bool is_linux_dark_effective(void) {
+    return (g_ctx.settings.theme_mode == XTHEME_DARK) ? true
+         : (g_ctx.settings.theme_mode == XTHEME_LIGHT ? false : detect_linux_dark_theme());
+}
+
 static void apply_linux_theme(void) {
-    bool dark = (g_ctx.settings.theme_mode == XTHEME_DARK) ? true
-              : (g_ctx.settings.theme_mode == XTHEME_LIGHT ? false : detect_linux_dark_theme());
+    bool dark = is_linux_dark_effective();
     GtkSettings *gs = gtk_settings_get_default();
     if (gs) g_object_set(gs, "gtk-application-prefer-dark-theme", dark ? TRUE : FALSE, NULL);
     if (g_ctx.theme_btn) {
@@ -73,6 +77,8 @@ static void apply_linux_theme(void) {
                              g_ctx.settings.theme_mode == XTHEME_LIGHT ? "Light"
                              : (g_ctx.settings.theme_mode == XTHEME_DARK ? "Dark" : "System"));
     }
+    if (g_ctx.preview_area) gtk_widget_queue_draw(g_ctx.preview_area);
+    if (g_ctx.hist_area) gtk_widget_queue_draw(g_ctx.hist_area);
 }
 
 /* ==================== GdkPixbuf <-> XLImage ==================== */
@@ -177,7 +183,8 @@ static void select_file_index(int idx) {
 static gboolean on_draw_preview(GtkWidget *w, cairo_t *cr, gpointer data) {
     (void)data;
     int aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w);
-    cairo_set_source_rgb(cr, 0.08, 0.09, 0.11);
+    if (is_linux_dark_effective()) cairo_set_source_rgb(cr, 0.08, 0.09, 0.11);
+    else cairo_set_source_rgb(cr, 0.90, 0.91, 0.93);
     cairo_paint(cr);
     if (!g_ctx.current) return FALSE;
 
@@ -239,7 +246,8 @@ static gboolean on_preview_release(GtkWidget *w, GdkEventButton *ev, gpointer da
 static gboolean on_draw_hist(GtkWidget *w, cairo_t *cr, gpointer data) {
     (void)data;
     int aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w);
-    cairo_set_source_rgb(cr, 0.11, 0.13, 0.16);
+    if (is_linux_dark_effective()) cairo_set_source_rgb(cr, 0.11, 0.13, 0.16);
+    else cairo_set_source_rgb(cr, 0.94, 0.95, 0.96);
     cairo_paint(cr);
     if (g_ctx.hist.max_count <= 0) return FALSE;
     const int *series[4] = { g_ctx.hist.lum, g_ctx.hist.red, g_ctx.hist.green, g_ctx.hist.blue };

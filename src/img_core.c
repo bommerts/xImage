@@ -364,20 +364,134 @@ void ximg_free_animation(XAnimFrame *frames, int count) {
     free(frames);
 }
 
-XImage *ximg_generate_thumbnail(const wchar_t *path, int max_size, int *orig_w, int *orig_h) {
-    XImage *full = ximg_load(path, 0, g_settings.auto_rotate_exif);
-    if (!full) return NULL;
-    if (orig_w) *orig_w = full->width;
-    if (orig_h) *orig_h = full->height;
-    if (full->width <= max_size && full->height <= max_size) return full;
+static int read_jpeg_exif_orientation(const wchar_t *path) {
+    if (!xmeta_is_jpeg(path)) return 1;
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return 1;
+    uint8_t hdr[65536];
+    size_t rd = fread(hdr, 1, sizeof(hdr), f);
+    fclose(f);
+    if (rd <= 16 || hdr[0] != 0xFF || hdr[1] != 0xD8) return 1;
 
-    double scale = (double)max_size / (double)(full->width > full->height ? full->width : full->height);
-    int nw = (int)(full->width * scale);
-    int nh = (int)(full->height * scale);
-    if (nw < 1) nw = 1;
-    if (nh < 1) nh = 1;
-    XImage *thumb = xedit_resize(full, nw, nh, RESAMPLE_BILINEAR);
-    ximg_free(full);
+    for (size_t p = 2; p + 12 < rd; p++) {
+        if (hdr[p] == 'E' && hdr[p+1] == 'x' && hdr[p+2] == 'i' && hdr[p+3] == 'f' && hdr[p+4] == 0 && hdr[p+5] == 0) {
+            const uint8_t *t = hdr + p + 6;
+            size_t tl = rd - (p + 6);
+            if (tl >= 10) {
+                bool le = (t[0] == 'I' && t[1] == 'I');
+                uint32_t ifd = le ? (t[4] | (t[5]<<8) | (t[6]<<16) | (t[7]<<24)) : ((t[4]<<24) | (t[5]<<16) | (t[6]<<8) | t[7]);
+                if (ifd + 2 < tl) {
+                    uint16_t cnt = le ? (uint16_t)(t[ifd] | (t[ifd+1]<<8)) : (uint16_t)((t[ifd]<<8) | t[ifd+1]);
+                    for (uint16_t i = 0; i < cnt && ifd + 2 + (size_t)(i+1)*12 <= tl; i++) {
+                        const uint8_t *e = t + ifd + 2 + i * 12;
+                        uint16_t tag = le ? (uint16_t)(e[0] | (e[1]<<8)) : (uint16_t)((e[0]<<8) | e[1]);
+                        if (tag == 0x0112) {
+                            return le ? (e[8] | (e[9]<<8)) : ((e[8]<<8) | e[9]);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    return 1;
+}
+
+XImage *ximg_generate_thumbnail(const wchar_t *path, int max_size, int *orig_w, int *orig_h) {
+    if (!path || !path[0]) return NULL;
+    if (max_size < 16) max_size = 160;
+
+    const wchar_t *ext = PathFindExtensionW(path);
+    if (ext && (_wcsicmp(ext, L".tga") == 0 || _wcsicmp(ext, L".pcx") == 0)) {
+        XImage *full = ximg_load(path, 0, false);
+        if (!full) return NULL;
+        if (orig_w) *orig_w = full->width;
+        if (orig_h) *orig_h = full->height;
+        if (full->width <= max_size && full->height <= max_size) return full;
+        double scale = (double)max_size / (double)(full->width > full->height ? full->width : full->height);
+        int nw = (int)(full->width * scale); if (nw < 1) nw = 1;
+        int nh = (int)(full->height * scale); if (nh < 1) nh = 1;
+        XImage *thumb = xedit_resize(full, nw, nh, RESAMPLE_BILINEAR);
+        ximg_free(full);
+        return thumb;
+    }
+
+    IWICImagingFactory *factory = create_wic_factory();
+    if (!factory) return NULL;
+
+    IWICBitmapDecoder *decoder = NULL;
+    XImage *thumb = NULL;
+    if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(
+            factory, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) {
+        IWICBitmapFrameDecode *frame = NULL;
+        if (SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame))) {
+            UINT w = 0, h = 0;
+            if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0) {
+                int orient = g_settings.auto_rotate_exif ? read_jpeg_exif_orientation(path) : 1;
+                if (orig_w) *orig_w = (orient == 6 || orient == 8) ? (int)h : (int)w;
+                if (orig_h) *orig_h = (orient == 6 || orient == 8) ? (int)w : (int)h;
+
+                /* Fast path: scale directly via WIC without allocating full-res BGRA buffer */
+                IWICBitmapSource *src = (IWICBitmapSource *)frame;
+                IWICBitmapSource *embedded = NULL;
+                if (SUCCEEDED(IWICBitmapFrameDecode_GetThumbnail(frame, &embedded)) && embedded) {
+                    UINT tw = 0, th = 0;
+                    if (SUCCEEDED(IWICBitmapSource_GetSize(embedded, &tw, &th)) && tw >= 64 && th >= 64) {
+                        src = embedded;
+                        w = tw;
+                        h = th;
+                    } else {
+                        IWICBitmapSource_Release(embedded);
+                        embedded = NULL;
+                    }
+                }
+
+                UINT dst_w = w, dst_h = h;
+                if ((int)w > max_size || (int)h > max_size) {
+                    double scale = (double)max_size / (double)(w > h ? w : h);
+                    dst_w = (UINT)(w * scale); if (dst_w < 1) dst_w = 1;
+                    dst_h = (UINT)(h * scale); if (dst_h < 1) dst_h = 1;
+                }
+
+                IWICBitmapScaler *scaler = NULL;
+                IWICBitmapSource *scaled_src = src;
+                if ((dst_w != w || dst_h != h) &&
+                    SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(factory, &scaler))) {
+                    if (SUCCEEDED(IWICBitmapScaler_Initialize(scaler, src, dst_w, dst_h, WICBitmapInterpolationModeFant))) {
+                        scaled_src = (IWICBitmapSource *)scaler;
+                    } else {
+                        IWICBitmapScaler_Release(scaler);
+                        scaler = NULL;
+                    }
+                }
+
+                IWICFormatConverter *conv = NULL;
+                if (SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &conv))) {
+                    if (SUCCEEDED(IWICFormatConverter_Initialize(
+                            conv, scaled_src, &GUID_WICPixelFormat32bppBGRA,
+                            WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))) {
+                        thumb = ximg_create((int)dst_w, (int)dst_h);
+                        if (thumb) {
+                            if (FAILED(IWICFormatConverter_CopyPixels(
+                                    conv, NULL, (UINT)thumb->stride,
+                                    (UINT)(thumb->stride * thumb->height), thumb->bgra))) {
+                                ximg_free(thumb);
+                                thumb = NULL;
+                            }
+                        }
+                    }
+                    IWICFormatConverter_Release(conv);
+                }
+
+                if (scaler) IWICBitmapScaler_Release(scaler);
+                if (embedded) IWICBitmapSource_Release(embedded);
+                if (thumb && orient > 1) thumb = apply_exif_orientation(thumb, orient);
+            }
+            IWICBitmapFrameDecode_Release(frame);
+        }
+        IWICBitmapDecoder_Release(decoder);
+    }
+    IWICImagingFactory_Release(factory);
     return thumb;
 }
 

@@ -32,13 +32,64 @@ static void run_modal(HWND owner, HWND dlg) {
     }
 }
 
+static bool dlg_chk_is_checked(HWND h) {
+    return GetWindowLongPtrW(h, GWLP_USERDATA) == 2;
+}
+
 static bool handle_common_theme_msg(UINT msg, WPARAM wp, LPARAM lp, LRESULT *out) {
     if (msg == WM_DRAWITEM) {
         xtheme_draw_button((const DRAWITEMSTRUCT *)lp);
         *out = TRUE;
         return true;
     }
-    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+    if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED && lp != 0) {
+        HWND ctrl = (HWND)lp;
+        LONG_PTR tag = GetWindowLongPtrW(ctrl, GWLP_USERDATA);
+        if (tag == 1 || tag == 2) {
+            SetWindowLongPtrW(ctrl, GWLP_USERDATA, tag == 2 ? 1 : 2);
+            InvalidateRect(ctrl, NULL, FALSE);
+        }
+        return false; /* Let dialog proc handle any side-effects too */
+    }
+    if (msg == WM_NOTIFY && lp != 0) {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->code == NM_CUSTOMDRAW && nm->hwndFrom) {
+            wchar_t cls[32] = {0};
+            GetClassNameW(nm->hwndFrom, cls, 32);
+            if (_wcsicmp(cls, TRACKBAR_CLASSW) == 0) {
+                NMCUSTOMDRAW *cd = (NMCUSTOMDRAW *)lp;
+                if (cd->dwDrawStage == CDDS_PREPAINT) {
+                    RECT rc; GetClientRect(nm->hwndFrom, &rc);
+                    FillRect(cd->hdc, &rc, g_theme.br_win_bg);
+                    *out = CDRF_NOTIFYITEMDRAW;
+                    return true;
+                }
+                if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                    if (cd->dwItemSpec == TBCD_CHANNEL) {
+                        RECT tr = cd->rc;
+                        int cy = (tr.top + tr.bottom) / 2;
+                        RECT bar = { tr.left, cy - 2, tr.right, cy + 2 };
+                        HBRUSH fb = CreateSolidBrush(g_theme.border);
+                        FillRect(cd->hdc, &bar, fb);
+                        DeleteObject(fb);
+                        *out = CDRF_SKIPDEFAULT;
+                        return true;
+                    }
+                    if (cd->dwItemSpec == TBCD_THUMB) {
+                        HBRUSH fb = CreateSolidBrush(g_theme.accent);
+                        HPEN bp = CreatePen(PS_SOLID, 1, g_theme.accent);
+                        HGDIOBJ ob = SelectObject(cd->hdc, fb), op = SelectObject(cd->hdc, bp);
+                        RoundRect(cd->hdc, cd->rc.left + 1, cd->rc.top + 1, cd->rc.right - 1, cd->rc.bottom - 1, 5, 5);
+                        SelectObject(cd->hdc, op); SelectObject(cd->hdc, ob);
+                        DeleteObject(fb); DeleteObject(bp);
+                        *out = CDRF_SKIPDEFAULT;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN || msg == WM_CTLCOLORDLG) {
         SetTextColor((HDC)wp, g_theme.text_primary);
         SetBkColor((HDC)wp, g_theme.win_bg);
         *out = (LRESULT)g_theme.br_win_bg;
@@ -61,6 +112,7 @@ static HWND add_lbl(HWND p, const wchar_t *t, int x, int y, int w, int h) {
 static HWND add_edit(HWND p, const wchar_t *t, int id, int x, int y, int w, int h, DWORD extra) {
     HWND c = CreateWindowExW(0, L"EDIT", t, WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | extra, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    xtheme_style_control(c, 0);
     return c;
 }
 static HWND add_btn(HWND p, const wchar_t *t, int id, int x, int y, int w, int h) {
@@ -69,10 +121,9 @@ static HWND add_btn(HWND p, const wchar_t *t, int id, int x, int y, int w, int h
     return c;
 }
 static HWND add_chk(HWND p, const wchar_t *t, int id, int x, int y, int w, int h, bool chk) {
-    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
+    HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, x, y, w, h, p, (HMENU)(INT_PTR)id, NULL, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
-    SendMessageW(c, BM_SETCHECK, chk ? BST_CHECKED : BST_UNCHECKED, 0);
-    xtheme_style_control(c, 2);
+    SetWindowLongPtrW(c, GWLP_USERDATA, chk ? 2 : 1);
     return c;
 }
 static HWND add_cmb(HWND p, int id, int x, int y, int w, int h) {
@@ -144,6 +195,173 @@ bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt,
     return st.ok;
 }
 
+/* ==================== 1b. Theme-Aware Message Box ==================== */
+
+typedef struct {
+    const wchar_t *text;
+    UINT flags;
+    int result;
+    int cancel_result;
+    int default_result;
+    RECT text_rc;
+    int footer_y;
+} MsgBoxState;
+
+static LRESULT CALLBACK msgbox_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    MsgBoxState *st = (MsgBoxState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
+
+    if (msg == WM_ERASEBKGND) {
+        return 1;
+    }
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+
+        FillRect(dc, &rc, g_theme.br_win_bg);
+
+        /* Subtle themed footer strip */
+        RECT foot = { 0, st->footer_y, rc.right, rc.bottom };
+        FillRect(dc, &foot, g_theme.br_toolbar_bg);
+        HPEN sep = CreatePen(PS_SOLID, 1, g_theme.border);
+        HGDIOBJ osep = SelectObject(dc, sep);
+        MoveToEx(dc, 0, st->footer_y, NULL);
+        LineTo(dc, rc.right, st->footer_y);
+        SelectObject(dc, osep);
+        DeleteObject(sep);
+
+        /* Crisp themed icon badge on left */
+        UINT ic_flag = st->flags & 0xF0u;
+        COLORREF badge_col = g_theme.accent;
+        const wchar_t *glyph = L"i";
+        if (ic_flag == MB_ICONERROR) { badge_col = g_theme.danger; glyph = L"!"; }
+        else if (ic_flag == MB_ICONWARNING) { badge_col = g_theme.tag_badge; glyph = L"!"; }
+        else if (ic_flag == MB_ICONQUESTION) { badge_col = g_theme.accent; glyph = L"?"; }
+
+        HBRUSH bbr = CreateSolidBrush(badge_col);
+        HPEN bpn = CreatePen(PS_SOLID, 1, badge_col);
+        HGDIOBJ ob = SelectObject(dc, bbr), op = SelectObject(dc, bpn);
+        Ellipse(dc, 20, 22, 54, 56);
+        SelectObject(dc, op); SelectObject(dc, ob);
+        DeleteObject(bbr); DeleteObject(bpn);
+
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        HFONT f_glyph = CreateFontW(-20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        HGDIOBJ ofg = SelectObject(dc, f_glyph);
+        RECT grc = { 20, 22, 54, 56 };
+        DrawTextW(dc, glyph, -1, &grc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, ofg);
+        DeleteObject(f_glyph);
+
+        /* Body text */
+        SetTextColor(dc, g_theme.text_primary);
+        HGDIOBJ of = SelectObject(dc, g_theme.font_ui);
+        RECT tr = st->text_rc;
+        DrawTextW(dc, st->text ? st->text : L"", -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, of);
+
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && st) {
+        if (wp == VK_RETURN || wp == VK_SPACE) { st->result = st->default_result; DestroyWindow(hwnd); return 0; }
+        if (wp == VK_ESCAPE) { st->result = st->cancel_result; DestroyWindow(hwnd); return 0; }
+        if ((st->flags & 0x0Fu) == MB_YESNO) {
+            if (wp == 'Y') { st->result = IDYES; DestroyWindow(hwnd); return 0; }
+            if (wp == 'N') { st->result = IDNO; DestroyWindow(hwnd); return 0; }
+        }
+    }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == IDOK || id == IDCANCEL || id == IDYES || id == IDNO) {
+            st->result = id;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    if (msg == WM_CLOSE && st) {
+        st->result = st->cancel_result;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags) {
+    register_dlg_class(L"xImgMsgBoxDlg", msgbox_proc);
+
+    UINT btn_type = flags & 0x0Fu;
+    int text_w = 360;
+
+    HDC sdc = GetDC(NULL);
+    HGDIOBJ of = SelectObject(sdc, g_theme.font_ui);
+    RECT calc = { 0, 0, text_w, 0 };
+    DrawTextW(sdc, text ? text : L"", -1, &calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(sdc, of);
+    ReleaseDC(NULL, sdc);
+
+    int body_h = (calc.bottom - calc.top);
+    if (body_h < 40) body_h = 40;
+    if (body_h > 360) body_h = 360;
+
+    int client_w = 20 + 34 + 16 + text_w + 24;
+    if (client_w < 380) client_w = 380;
+    int footer_y = 22 + body_h + 22;
+    int client_h = footer_y + 52;
+
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    DWORD ex_style = WS_EX_DLGMODALFRAME;
+    RECT wr = { 0, 0, client_w, client_h };
+    AdjustWindowRectEx(&wr, style, FALSE, ex_style);
+    int win_w = wr.right - wr.left;
+    int win_h = wr.bottom - wr.top;
+    int x, y;
+    center_rect(owner, win_w, win_h, &x, &y);
+
+    HWND dlg = CreateWindowExW(ex_style, L"xImgMsgBoxDlg", title ? title : L"xImage",
+                               style, x, y, win_w, win_h, owner, NULL, NULL, NULL);
+    MsgBoxState st;
+    memset(&st, 0, sizeof(st));
+    st.text = text;
+    st.flags = flags;
+    st.footer_y = footer_y;
+    st.text_rc.left = 70;
+    st.text_rc.top = 22;
+    st.text_rc.right = client_w - 22;
+    st.text_rc.bottom = footer_y - 12;
+
+    if (btn_type == MB_YESNO) {
+        st.default_result = IDYES;
+        st.cancel_result = IDNO;
+        st.result = IDNO;
+        HWND b_yes = add_btn(dlg, L"Yes", IDYES, client_w - 188, footer_y + 11, 82, 30);
+        add_btn(dlg, L"No", IDNO, client_w - 98, footer_y + 11, 82, 30);
+        SetFocus(b_yes);
+    } else if (btn_type == MB_OKCANCEL) {
+        st.default_result = IDOK;
+        st.cancel_result = IDCANCEL;
+        st.result = IDCANCEL;
+        HWND b_ok = add_btn(dlg, L"OK", IDOK, client_w - 188, footer_y + 11, 82, 30);
+        add_btn(dlg, L"Cancel", IDCANCEL, client_w - 98, footer_y + 11, 82, 30);
+        SetFocus(b_ok);
+    } else {
+        st.default_result = IDOK;
+        st.cancel_result = IDOK;
+        st.result = IDOK;
+        HWND b_ok = add_btn(dlg, L"OK", IDOK, client_w - 98, footer_y + 11, 82, 30);
+        SetFocus(b_ok);
+    }
+
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+    run_modal(owner, dlg);
+    return st.result;
+}
+
 /* ==================== 2. Resize / Resample (11 Algorithms) ==================== */
 
 typedef struct { const XImage *src; XImage *result; HWND edW, edH, chkAsp, cmbAlg; bool updating; } ResizeState;
@@ -156,7 +374,7 @@ static LRESULT CALLBACK resize_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COMMAND && st) {
         int id = LOWORD(wp), code = HIWORD(wp);
         if (!st->updating && code == EN_CHANGE && (id == 101 || id == 102) &&
-            SendMessageW(st->chkAsp, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+            dlg_chk_is_checked(st->chkAsp)) {
             wchar_t b[32]; GetWindowTextW(id == 101 ? st->edW : st->edH, b, 32);
             int val = _wtoi(b);
             if (val > 0) {
@@ -389,7 +607,7 @@ static LRESULT CALLBACK draw_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->draft.tool = (XAnnotTool)SendMessageW(st->cmb_tool, CB_GETCURSEL, 0, 0);
         st->draft.color = draw_pick_color((int)SendMessageW(st->cmb_col, CB_GETCURSEL, 0, 0));
         st->draft.stroke_width = st->src->width / 250 + 3;
-        st->draft.shadow = SendMessageW(st->chk_shadow, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        st->draft.shadow = dlg_chk_is_checked(st->chk_shadow);
         GetWindowTextW(st->ed_text, st->draft.text, 128);
         st->draft.x1 = st->draft.x2 = ip.x;
         st->draft.y1 = st->draft.y2 = ip.y;
@@ -754,7 +972,7 @@ static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     LRESULT cc = 0;
     if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
-    if (msg == WM_APP_VIEW_SYNC && st && !st->syncing && SendMessageW(st->chk_sync, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+    if (msg == WM_APP_VIEW_SYNC && st && !st->syncing && dlg_chk_is_checked(st->chk_sync)) {
         st->syncing = true;
         double z, ox, oy;
         xui_canvas_get_view((HWND)wp, &z, &ox, &oy);
@@ -772,7 +990,7 @@ static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         else if (id == 304) for (int i = 0; i < st->count; i++) xui_canvas_zoom_step(st->canvases[i], 0.8);
         else if (id >= 500 && id < 504) {
             int k = id - 500;
-            if (k < st->count && MessageBoxW(hwnd, L"Delete this image?", L"Cull Image", MB_YESNO) == IDYES) {
+            if (k < st->count && xui_msgbox(hwnd, L"Delete this image?", L"Cull Image", MB_YESNO | MB_ICONWARNING) == IDYES) {
                 DeleteFileW(st->paths[k]);
                 xui_canvas_set_image(st->canvases[k], NULL, true);
             }
@@ -955,7 +1173,7 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (GetOpenFileNameW(&ofn)) { wcscpy_s(st->music_path, MAX_PATH, mf); SetWindowTextW(st->ed_music, mf); }
         } else if (id == IDOK) {
             st->trans_id = (int)SendMessageW(st->cmb_trans, CB_GETCURSEL, 0, 0);
-            st->random_trans = SendMessageW(st->chk_rand, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            st->random_trans = dlg_chk_is_checked(st->chk_rand);
             wchar_t sb[32]; GetWindowTextW(st->ed_sec, sb, 32);
             int sec = _wtoi(sb); if (sec < 1) sec = 4;
 
@@ -1036,12 +1254,12 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             wchar_t b[32];
             GetWindowTextW(st->ed_q, b, 32); o.quality = _wtoi(b); if (o.quality < 10) o.quality = 90;
             o.overwrite = true;
-            o.enable_resize = SendMessageW(st->chk_res, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            o.enable_resize = dlg_chk_is_checked(st->chk_res);
             GetWindowTextW(st->ed_w, b, 32); o.resize_w = _wtoi(b);
             GetWindowTextW(st->ed_h, b, 32); o.resize_h = _wtoi(b);
             o.keep_aspect = true;
             o.resample_alg = (XResampleAlg)SendMessageW(st->cmb_alg, CB_GETCURSEL, 0, 0);
-            o.grayscale = SendMessageW(st->chk_gray, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            o.grayscale = dlg_chk_is_checked(st->chk_gray);
             GetWindowTextW(st->ed_wm, o.watermark_text, 128);
             o.enable_watermark = o.watermark_text[0] != 0;
 
@@ -1049,7 +1267,7 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int ok = xbatch_convert(st->files, st->count, &o, &failed);
             wchar_t msgb[128];
             _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Convert complete!\nSucceeded: %d\nFailed: %d", ok, failed);
-            MessageBoxW(hwnd, msgb, L"Batch Convert", MB_OK | MB_ICONINFORMATION);
+            xui_msgbox(hwnd, msgb, L"Batch Convert", MB_OK | MB_ICONINFORMATION);
         } else if (id == 302) { /* Rename */
             XBatchRenameOpts o; memset(&o, 0, sizeof(o));
             GetWindowTextW(st->ed_tmpl, o.tmpl, 128);
@@ -1063,7 +1281,7 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int ok = xbatch_rename(st->files, st->count, &o, &failed);
             wchar_t msgb[128];
             _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Rename complete!\nRenamed: %d\nFailed: %d", ok, failed);
-            MessageBoxW(hwnd, msgb, L"Batch Rename", MB_OK | MB_ICONINFORMATION);
+            xui_msgbox(hwnd, msgb, L"Batch Rename", MB_OK | MB_ICONINFORMATION);
             DestroyWindow(hwnd);
         } else if (id == IDCANCEL) DestroyWindow(hwnd);
     }
@@ -1134,7 +1352,7 @@ void xui_dlg_contact_sheet(HWND owner, const wchar_t **paths, int count, const w
     o.show_names = true; o.show_dims = true; o.drop_shadow = true;
 
     if (xcreate_save_contact_sheet(paths, count, &o, out)) {
-        MessageBoxW(owner, L"Contact sheet created successfully!", L"Contact Sheet", MB_OK | MB_ICONINFORMATION);
+        xui_msgbox(owner, L"Contact sheet created successfully!", L"Contact Sheet", MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -1153,8 +1371,8 @@ void xui_dlg_montage(HWND owner, const wchar_t **paths, int count, const wchar_t
     ximg_save(montage, out, 95);
     ximg_free(montage);
 
-    if (MessageBoxW(owner, L"Artistic photo montage saved to xImage_Montage.png!\n\nSet it as your Desktop Wallpaper now?",
-                    L"Wallpaper Anywhere", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+    if (xui_msgbox(owner, L"Artistic photo montage saved to xImage_Montage.png!\n\nSet it as your Desktop Wallpaper now?",
+                   L"Wallpaper Anywhere", MB_YESNO | MB_ICONQUESTION) == IDYES) {
         xcreate_set_wallpaper(out, 0);
     }
 }
@@ -1170,11 +1388,11 @@ void xui_dlg_scanner(HWND owner, const wchar_t *default_dir) {
     while (cnt < 32) {
         XImage *pg = xscanner_acquire_page(owner);
         if (!pg) {
-            if (cnt == 0) MessageBoxW(owner, L"No scanner acquired or scan cancelled.", L"Scanner (WIA)", MB_OK);
+            if (cnt == 0) xui_msgbox(owner, L"No scanner acquired or scan cancelled.", L"Scanner (WIA)", MB_OK | MB_ICONINFORMATION);
             break;
         }
         pages[cnt++] = pg;
-        if (MessageBoxW(owner, L"Page scanned! Scan another page into this batch?", L"Batch Scan", MB_YESNO) != IDYES) break;
+        if (xui_msgbox(owner, L"Page scanned! Scan another page into this batch?", L"Batch Scan", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
     }
     if (cnt > 0) {
         wchar_t out[MAX_PATH];
@@ -1218,7 +1436,7 @@ static LRESULT CALLBACK exif_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             GetWindowTextW(st->ed_com, wcom, 1024);
             WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, 1024, NULL, NULL);
             if (xmeta_write_jpeg_comment_lossless(st->path, u8))
-                MessageBoxW(hwnd, L"JPEG comment saved losslessly (zero recompression).", L"EXIF & Comment", MB_OK);
+                xui_msgbox(hwnd, L"JPEG comment saved losslessly (zero recompression).", L"EXIF & Comment", MB_OK | MB_ICONINFORMATION);
             DestroyWindow(hwnd);
         } else if (LOWORD(wp) == IDCANCEL) DestroyWindow(hwnd);
     }
@@ -1255,10 +1473,24 @@ void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
 
 typedef struct {
     bool saved;
+    XThemeMode prev_theme;
     HWND cmb_theme, chk_upd, ed_owner, ed_repo, chk_port, chk_dual;
     HWND cmb_wheel, chk_click, chk_rot, chk_smooth, chk_mag, ed_msz, ed_mzm, cmb_mshp;
     HWND ed_ext_exe;
 } SetDlgState;
+
+static void settings_retheme_dlg(HWND hwnd, SetDlgState *st) {
+    xtheme_apply_window(hwnd);
+    xtheme_style_control(st->cmb_theme, 1);
+    xtheme_style_control(st->cmb_wheel, 1);
+    xtheme_style_control(st->cmb_mshp, 1);
+    xtheme_style_control(st->ed_owner, 0);
+    xtheme_style_control(st->ed_repo, 0);
+    xtheme_style_control(st->ed_msz, 0);
+    xtheme_style_control(st->ed_mzm, 0);
+    xtheme_style_control(st->ed_ext_exe, 0);
+    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_UPDATENOW);
+}
 
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SetDlgState *st = (SetDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -1266,17 +1498,23 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
     if (msg == WM_COMMAND && st) {
+        if (LOWORD(wp) == 101 && HIWORD(wp) == CBN_SELCHANGE) {
+            XThemeMode preview_mode = (XThemeMode)SendMessageW(st->cmb_theme, CB_GETCURSEL, 0, 0);
+            xtheme_set_mode(preview_mode);
+            settings_retheme_dlg(hwnd, st);
+            return 0;
+        }
         if (LOWORD(wp) == IDOK) {
             g_settings.theme_mode = (XThemeMode)SendMessageW(st->cmb_theme, CB_GETCURSEL, 0, 0);
-            g_settings.auto_update_enabled = SendMessageW(st->chk_upd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.auto_update_enabled = dlg_chk_is_checked(st->chk_upd);
             GetWindowTextW(st->ed_owner, g_settings.github_owner, 64);
             GetWindowTextW(st->ed_repo, g_settings.github_repo, 64);
-            g_settings.allow_dual_instances = SendMessageW(st->chk_dual, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.allow_dual_instances = dlg_chk_is_checked(st->chk_dual);
             g_settings.wheel_action = (XWheelAction)SendMessageW(st->cmb_wheel, CB_GETCURSEL, 0, 0);
-            g_settings.single_click_actual_size = SendMessageW(st->chk_click, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            g_settings.auto_rotate_exif = SendMessageW(st->chk_rot, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            g_settings.smooth_scaling = SendMessageW(st->chk_smooth, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            g_settings.magnifier_enabled = SendMessageW(st->chk_mag, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            g_settings.single_click_actual_size = dlg_chk_is_checked(st->chk_click);
+            g_settings.auto_rotate_exif = dlg_chk_is_checked(st->chk_rot);
+            g_settings.smooth_scaling = dlg_chk_is_checked(st->chk_smooth);
+            g_settings.magnifier_enabled = dlg_chk_is_checked(st->chk_mag);
             wchar_t b[32];
             GetWindowTextW(st->ed_msz, b, 32); g_settings.magnifier_size = _wtoi(b);
             GetWindowTextW(st->ed_mzm, b, 32); g_settings.magnifier_zoom = wcstod(b, NULL);
@@ -1285,14 +1523,20 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             GetWindowTextW(st->ed_ext_exe, g_settings.editors[0].exe_path, MAX_PATH);
             if (g_settings.editor_count == 0) g_settings.editor_count = 1;
 
-            bool want_port = SendMessageW(st->chk_port, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            bool want_port = dlg_chk_is_checked(st->chk_port);
             if (want_port != g_settings.portable_mode) xsettings_set_portable(&g_settings, want_port, NULL);
             else xsettings_save(&g_settings, NULL);
 
             xtheme_set_mode(g_settings.theme_mode);
             st->saved = true;
             DestroyWindow(hwnd);
-        } else if (LOWORD(wp) == IDCANCEL) DestroyWindow(hwnd);
+        } else if (LOWORD(wp) == IDCANCEL) {
+            xtheme_set_mode(st->prev_theme);
+            DestroyWindow(hwnd);
+        }
+    }
+    if (msg == WM_CLOSE && st && !st->saved) {
+        xtheme_set_mode(st->prev_theme);
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -1302,6 +1546,7 @@ bool xui_dlg_settings(HWND owner) {
     int x, y; center_rect(owner, 560, 490, &x, &y);
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 490, owner, NULL, NULL, NULL);
     SetDlgState st; memset(&st, 0, sizeof(st));
+    st.prev_theme = g_settings.theme_mode;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
     add_lbl(dlg, L"Theme Mode:", 16, 16, 120, 20);

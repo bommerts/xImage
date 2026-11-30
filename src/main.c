@@ -50,9 +50,152 @@ typedef struct {
     XUpdateRelease pending_update;
     bool has_pending_update;
     wchar_t status_parts[4][256];
+
+    /* Async thumbnail worker state (prevents UI lockups during folder browsing) */
+    CRITICAL_SECTION thumb_cs;
+    bool thumb_cs_ready;
+    HANDLE thumb_evt;
+    HANDLE thumb_thread;
+    volatile LONG thumb_gen;
+    volatile LONG thumb_stop;
+    volatile LONG thumb_repaint_pending;
+    volatile LONG vis_first_hint;
+    volatile LONG vis_last_hint;
+    bool last_was_maximized;
 } AppState;
 
 static AppState g_app;
+
+static void join_path(wchar_t *out, size_t cap, const wchar_t *dir, const wchar_t *child) {
+    if (!out || cap == 0) return;
+    if (!dir || !dir[0]) { wcscpy_s(out, cap, child ? child : L""); return; }
+    size_t len = wcslen(dir);
+    if (len > 0 && (dir[len - 1] == L'\\' || dir[len - 1] == L'/')) {
+        _snwprintf_s(out, cap, _TRUNCATE, L"%s%s", dir, child ? child : L"");
+    } else {
+        _snwprintf_s(out, cap, _TRUNCATE, L"%s\\%s", dir, child ? child : L"");
+    }
+}
+
+static bool normalize_folder_path(const wchar_t *in, wchar_t *out, size_t cap) {
+    if (!in || !out || cap == 0) return false;
+    out[0] = 0;
+
+    /* Skip leading whitespace and quotes */
+    const wchar_t *s = in;
+    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n' || *s == L'"') s++;
+    wchar_t tmp[MAX_PATH] = {0};
+    wcscpy_s(tmp, MAX_PATH, s);
+
+    /* Trim trailing whitespace and quotes */
+    size_t len = wcslen(tmp);
+    while (len > 0 && (tmp[len - 1] == L' ' || tmp[len - 1] == L'\t' ||
+                       tmp[len - 1] == L'\r' || tmp[len - 1] == L'\n' || tmp[len - 1] == L'"')) {
+        tmp[--len] = 0;
+    }
+    if (len == 0) return false;
+
+    for (size_t i = 0; i < len; i++) {
+        if (tmp[i] == L'/') tmp[i] = L'\\';
+    }
+
+    wchar_t full[MAX_PATH] = {0};
+    DWORD n = GetFullPathNameW(tmp, MAX_PATH, full, NULL);
+    if (n > 0 && n < MAX_PATH) {
+        wcscpy_s(tmp, MAX_PATH, full);
+        len = wcslen(tmp);
+    }
+
+    /* Strip trailing backslash except for drive root like C:\ */
+    while (len > 3 && tmp[len - 1] == L'\\') {
+        tmp[--len] = 0;
+    }
+    if (len == 2 && tmp[1] == L':') {
+        tmp[2] = L'\\';
+        tmp[3] = 0;
+    }
+
+    wcscpy_s(out, cap, tmp);
+    return out[0] != 0;
+}
+
+static DWORD WINAPI thumb_worker_thread(LPVOID param) {
+    (void)param;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    for (;;) {
+        WaitForSingleObject(g_app.thumb_evt, 250);
+        if (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0) break;
+
+        for (;;) {
+            if (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0) break;
+
+            wchar_t path[MAX_PATH] = {0};
+            int item_idx = -1;
+            int thumb_sz = 160;
+            LONG gen = 0;
+
+            EnterCriticalSection(&g_app.thumb_cs);
+            gen = g_app.thumb_gen;
+            thumb_sz = g_settings.thumb_size;
+            int first = (int)g_app.vis_first_hint;
+            int last  = (int)g_app.vis_last_hint;
+            if (first < 0) first = 0;
+            if (last >= g_app.vis_count) last = g_app.vis_count - 1;
+
+            /* 1. Prioritize visible items first */
+            for (int vi = first; vi <= last && vi < g_app.vis_count; vi++) {
+                int ai = g_app.vis_indices[vi];
+                if (ai >= 0 && ai < g_app.all_count && !g_app.all_items[ai].is_folder && !g_app.all_items[ai].thumb_loaded) {
+                    item_idx = ai;
+                    wcscpy_s(path, MAX_PATH, g_app.all_items[ai].file_path);
+                    break;
+                }
+            }
+            /* 2. Then load remaining items in folder */
+            if (item_idx < 0) {
+                for (int vi = 0; vi < g_app.vis_count; vi++) {
+                    int ai = g_app.vis_indices[vi];
+                    if (ai >= 0 && ai < g_app.all_count && !g_app.all_items[ai].is_folder && !g_app.all_items[ai].thumb_loaded) {
+                        item_idx = ai;
+                        wcscpy_s(path, MAX_PATH, g_app.all_items[ai].file_path);
+                        break;
+                    }
+                }
+            }
+            LeaveCriticalSection(&g_app.thumb_cs);
+
+            if (item_idx < 0) break; /* Everything loaded; go back to sleep */
+
+            int ow = 0, oh = 0;
+            XImage *th = ximg_generate_thumbnail(path, thumb_sz, &ow, &oh);
+
+            bool stored = false;
+            EnterCriticalSection(&g_app.thumb_cs);
+            if (gen == g_app.thumb_gen && item_idx < g_app.all_count &&
+                _wcsicmp(g_app.all_items[item_idx].file_path, path) == 0) {
+                ximg_free(g_app.all_items[item_idx].thumb);
+                g_app.all_items[item_idx].thumb = th;
+                g_app.all_items[item_idx].width = ow;
+                g_app.all_items[item_idx].height = oh;
+                g_app.all_items[item_idx].thumb_loaded = true;
+                stored = true;
+            }
+            LeaveCriticalSection(&g_app.thumb_cs);
+
+            if (!stored) {
+                ximg_free(th);
+            } else if (g_app.thumb_grid && IsWindow(g_app.thumb_grid)) {
+                if (InterlockedExchange(&g_app.thumb_repaint_pending, 1) == 0) {
+                    PostMessageW(g_app.thumb_grid, WM_APP_THUMB_LOADED, 0, 0);
+                }
+            }
+        }
+    }
+
+    CoUninitialize();
+    return 0;
+}
 
 static LRESULT CALLBACK status_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) return 1;
@@ -175,6 +318,10 @@ static void sync_theme_ui(void) {
 
     DrawMenuBar(g_app.hwnd);
     RedrawWindow(g_app.hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (g_app.mirror_fs && IsWindow(g_app.mirror_fs)) {
+        xtheme_apply_window(g_app.mirror_fs);
+        RedrawWindow(g_app.mirror_fs, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
     update_status_bar();
 }
 
@@ -202,12 +349,20 @@ static void refresh_preview_session(void) {
     update_status_bar();
 }
 
+static bool is_multiframe_ext(const wchar_t *path) {
+    const wchar_t *ext = PathFindExtensionW(path);
+    if (!ext || !ext[0]) return false;
+    return _wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".tif") == 0 || _wcsicmp(ext, L".tiff") == 0 ||
+           _wcsicmp(ext, L".webp") == 0 || _wcsicmp(ext, L".heic") == 0 || _wcsicmp(ext, L".heif") == 0 ||
+           _wcsicmp(ext, L".ico") == 0 || _wcsicmp(ext, L".cur") == 0;
+}
+
 static void load_preview_for_vis_index(int vis_idx, int frame) {
     if (vis_idx < 0 || vis_idx >= g_app.vis_count) return;
     XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vis_idx]];
     if (it->is_folder) return;
 
-    g_app.frame_cnt = ximg_get_frame_count(it->file_path);
+    g_app.frame_cnt = is_multiframe_ext(it->file_path) ? ximg_get_frame_count(it->file_path) : 1;
     if (frame < 0) frame = g_app.frame_cnt - 1;
     if (frame >= g_app.frame_cnt) frame = 0;
     g_app.frame_idx = frame;
@@ -256,6 +411,7 @@ static void apply_filter_and_sort(void) {
     int min_rate = g_app.cmb_rating ? (int)SendMessageW(g_app.cmb_rating, CB_GETCURSEL, 0, 0) : 0;
     if (min_rate < 0) min_rate = 0;
 
+    if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
     free(g_app.vis_indices);
     free(g_app.selected_flags);
     g_app.vis_indices = (int *)calloc((size_t)(g_app.all_count + 1), sizeof(int));
@@ -275,28 +431,48 @@ static void apply_filter_and_sort(void) {
     if (g_app.vis_count > 1) qsort(g_app.vis_indices, (size_t)g_app.vis_count, sizeof(int), cmp_browser_idx);
     g_app.selected_vis = -1;
     g_app.scroll_y = 0;
+    g_app.vis_first_hint = 0;
+    g_app.vis_last_hint = 32;
+    if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
+
+    if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
     update_status_bar();
 }
 
 static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file) {
-    if (!folder || GetFileAttributesW(folder) == INVALID_FILE_ATTRIBUTES) return;
+    wchar_t norm_folder[MAX_PATH] = {0};
+    wchar_t sel_copy[MAX_PATH] = {0};
+    if (select_file && select_file[0]) wcscpy_s(sel_copy, MAX_PATH, select_file);
+    if (!normalize_folder_path(folder, norm_folder, MAX_PATH)) return;
 
-    wcscpy_s(g_app.current_folder, MAX_PATH, folder);
-    wcscpy_s(g_settings.last_folder, MAX_PATH, folder);
+    DWORD attr = GetFileAttributesW(norm_folder);
+    if (attr == INVALID_FILE_ATTRIBUTES) return;
+    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        /* If user passed/typed a file path, open its containing folder and select it */
+        wcscpy_s(sel_copy, MAX_PATH, norm_folder);
+        PathRemoveFileSpecW(norm_folder);
+        if (!normalize_folder_path(norm_folder, norm_folder, MAX_PATH)) return;
+    }
+
+    bool folder_changed = (_wcsicmp(g_app.current_folder, norm_folder) != 0);
+    if (folder_changed && g_app.filter_edit) {
+        /* Clear stale search filter when switching to a different folder */
+        SetWindowTextW(g_app.filter_edit, L"");
+    }
+
+    wcscpy_s(g_app.current_folder, MAX_PATH, norm_folder);
+    wcscpy_s(g_settings.last_folder, MAX_PATH, norm_folder);
     xsettings_save(&g_settings, NULL);
-    SetWindowTextW(g_app.addr_edit, folder);
+    SetWindowTextW(g_app.addr_edit, norm_folder);
 
-    for (int i = 0; i < g_app.all_count; i++) ximg_free(g_app.all_items[i].thumb);
-    free(g_app.all_items);
-    g_app.all_items = NULL;
-    g_app.all_count = 0;
-
+    /* Enumerate folder items into a fresh array before swapping under lock */
     int cap = 64;
-    g_app.all_items = (XBrowserItem *)calloc((size_t)cap, sizeof(XBrowserItem));
+    int new_count = 0;
+    XBrowserItem *new_items = (XBrowserItem *)calloc((size_t)cap, sizeof(XBrowserItem));
 
     wchar_t pattern[MAX_PATH];
-    _snwprintf_s(pattern, MAX_PATH, _TRUNCATE, L"%s\\*", folder);
+    join_path(pattern, MAX_PATH, norm_folder, L"*");
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -307,13 +483,13 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
             if (is_dir && !g_settings.show_folders) continue;
             if (!is_dir && !ximg_is_supported_file(fd.cFileName)) continue;
 
-            if (g_app.all_count >= cap) {
+            if (new_count >= cap) {
                 cap *= 2;
-                g_app.all_items = (XBrowserItem *)realloc(g_app.all_items, sizeof(XBrowserItem) * (size_t)cap);
+                new_items = (XBrowserItem *)realloc(new_items, sizeof(XBrowserItem) * (size_t)cap);
             }
-            XBrowserItem *it = &g_app.all_items[g_app.all_count++];
+            XBrowserItem *it = &new_items[new_count++];
             memset(it, 0, sizeof(*it));
-            _snwprintf_s(it->file_path, MAX_PATH, _TRUNCATE, L"%s\\%s", folder, fd.cFileName);
+            join_path(it->file_path, MAX_PATH, norm_folder, fd.cFileName);
             wcscpy_s(it->file_name, MAX_PATH, fd.cFileName);
             it->is_folder = is_dir;
             it->modified = fd.ftLastWriteTime;
@@ -324,13 +500,21 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
         FindClose(h);
     }
 
+    if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
+    g_app.thumb_gen++;
+    for (int i = 0; i < g_app.all_count; i++) ximg_free(g_app.all_items[i].thumb);
+    free(g_app.all_items);
+    g_app.all_items = new_items;
+    g_app.all_count = new_count;
+    if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
+
     apply_filter_and_sort();
 
     int target_vis = -1;
     for (int i = 0; i < g_app.vis_count; i++) {
         XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
-        if (select_file && _wcsicmp(it->file_path, select_file) == 0) { target_vis = i; break; }
-        if (!select_file && !it->is_folder && target_vis < 0) target_vis = i;
+        if (sel_copy[0] && _wcsicmp(it->file_path, sel_copy) == 0) { target_vis = i; break; }
+        if (!sel_copy[0] && !it->is_folder && target_vis < 0) target_vis = i;
     }
     if (target_vis >= 0) {
         g_app.selected_vis = target_vis;
@@ -340,6 +524,7 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
         xsession_free(&g_app.session);
         refresh_preview_session();
     }
+    if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
 }
 
@@ -599,9 +784,21 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
             int first_row = g_app.scroll_y / ch;
             int last_row = (g_app.scroll_y + h) / ch + 1;
-            int loaded_this_paint = 0;
+            bool need_worker = false;
+
+            if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
+            g_app.vis_first_hint = first_row * cols;
+            g_app.vis_last_hint = (last_row + 1) * cols;
 
             SetBkMode(mem, TRANSPARENT);
+            if (g_app.vis_count == 0) {
+                const wchar_t *empty_msg = (g_app.all_count > 0)
+                    ? L"No images match the current filter."
+                    : L"No supported images in this folder.";
+                SelectObject(mem, g_theme.font_ui);
+                SetTextColor(mem, g_theme.text_secondary);
+                DrawTextW(mem, empty_msg, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
             for (int r = first_row; r <= last_row; r++) {
                 for (int c = 0; c < cols; c++) {
                     int vi = r * cols + c;
@@ -641,11 +838,6 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                         FillRect(mem, &hi_r, hi_b);
                         DeleteObject(tab_b); DeleteObject(body_b); DeleteObject(hi_b);
                     } else {
-                        if (!it->thumb_loaded && loaded_this_paint < 6) {
-                            it->thumb = ximg_generate_thumbnail(it->file_path, g_settings.thumb_size, &it->width, &it->height);
-                            it->thumb_loaded = true;
-                            loaded_this_paint++;
-                        }
                         if (it->thumb) {
                             int bw = ibox.right - ibox.left - 4, bh = ibox.bottom - ibox.top - 4;
                             double sc = (double)bw / it->thumb->width;
@@ -654,8 +846,16 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                             if (dw < 1) dw = 1; if (dh < 1) dh = 1;
                             ximg_draw_to_hdc(mem, it->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, true);
                         } else if (!it->thumb_loaded) {
-                            /* Trigger another incremental paint pass for remaining visible thumbs */
-                            PostMessageW(hwnd, WM_APP_THUMB_LOADED, 0, 0);
+                            need_worker = true;
+                            SelectObject(mem, g_theme.font_small);
+                            SetTextColor(mem, g_theme.text_secondary);
+                            DrawTextW(mem, L"...", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        } else {
+                            /* Decoded as NULL (e.g. unsupported codec / SVG) -> show extension badge */
+                            const wchar_t *ext = PathFindExtensionW(it->file_name);
+                            SelectObject(mem, g_theme.font_bold);
+                            SetTextColor(mem, g_theme.text_secondary);
+                            DrawTextW(mem, (ext && ext[0]) ? ext + 1 : L"IMG", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                         }
 
                         /* Tag checkbox badge */
@@ -698,6 +898,8 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     }
                 }
             }
+            if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
+            if (need_worker && g_app.thumb_evt) SetEvent(g_app.thumb_evt);
 
             BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
             SelectObject(mem, ob);
@@ -708,6 +910,7 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
 
         case WM_APP_THUMB_LOADED:
+            InterlockedExchange(&g_app.thumb_repaint_pending, 0);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
     }
@@ -762,13 +965,13 @@ static void handle_update_prompt(const XUpdateRelease *rel, bool show_uptodate_m
         _snwprintf_s(msg, 1024, _TRUNCATE,
             L"A new version of xImage (%s) is available on GitHub!\n\nCurrent: v%s\nLatest: %s\n\nDownload and auto-update now?",
             wtag, XIMAGE_VERSION_STR, wtag);
-        if (MessageBoxW(g_app.hwnd, msg, L"xImage Auto-Update", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+        if (xui_msgbox(g_app.hwnd, msg, L"xImage Auto-Update", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
             if (rel->asset_url[0]) {
                 wchar_t local_asset[MAX_PATH] = {0};
                 if (xupdate_download_asset(rel, local_asset, MAX_PATH) && xupdate_launch_installer(local_asset)) {
                     PostQuitMessage(0);
                 } else {
-                    MessageBoxW(g_app.hwnd, L"Download failed. Opening GitHub release page instead.", L"Auto-Update", MB_OK);
+                    xui_msgbox(g_app.hwnd, L"Download failed. Opening GitHub release page instead.", L"Auto-Update", MB_OK | MB_ICONWARNING);
                     wchar_t wurl[256];
                     MultiByteToWideChar(CP_UTF8, 0, rel->html_url, -1, wurl, 256);
                     ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
@@ -782,7 +985,7 @@ static void handle_update_prompt(const XUpdateRelease *rel, bool show_uptodate_m
     } else if (show_uptodate_msg) {
         wchar_t msg[256];
         _snwprintf_s(msg, 256, _TRUNCATE, L"xImage v%s is up to date!", XIMAGE_VERSION_STR);
-        MessageBoxW(g_app.hwnd, msg, L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+        xui_msgbox(g_app.hwnd, msg, L"Check for Updates", MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -945,6 +1148,10 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                                               0, 0, 100, 24, hwnd, (HMENU)IDC_STATUSBAR, hi, NULL);
 
             DragAcceptFiles(hwnd, TRUE);
+            InitializeCriticalSection(&g_app.thumb_cs);
+            g_app.thumb_cs_ready = true;
+            g_app.thumb_evt = CreateEventW(NULL, FALSE, FALSE, NULL);
+            g_app.thumb_thread = CreateThread(NULL, 0, thumb_worker_thread, NULL, 0, NULL);
             rebuild_folder_tree(NULL);
             refresh_favorites_menu();
             sync_theme_ui();
@@ -954,8 +1161,11 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
         case WM_SIZE:
             layout_main_window();
-            if (IsWindowVisible(hwnd) && (wp == SIZE_MAXIMIZED || wp == SIZE_RESTORED)) {
+            if (IsWindowVisible(hwnd) && (wp == SIZE_MAXIMIZED || (wp == SIZE_RESTORED && g_app.last_was_maximized))) {
+                g_app.last_was_maximized = (wp == SIZE_MAXIMIZED);
                 save_window_placement(hwnd);
+            } else if (wp == SIZE_MAXIMIZED) {
+                g_app.last_was_maximized = true;
             }
             return 0;
 
@@ -1000,8 +1210,10 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 int sz = (int)SendMessageW(g_app.thumb_slider, TBM_GETPOS, 0, 0);
                 if (sz != g_settings.thumb_size) {
                     g_settings.thumb_size = sz;
-                    xsettings_save(&g_settings, NULL);
                     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+                }
+                if (LOWORD(wp) == TB_ENDTRACK || LOWORD(wp) == SB_ENDSCROLL) {
+                    xsettings_save(&g_settings, NULL);
                 }
             }
             return 0;
@@ -1103,7 +1315,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
                         if (p) {
                             wchar_t pat[MAX_PATH];
-                            _snwprintf_s(pat, MAX_PATH, _TRUNCATE, L"%s\\*", p);
+                            join_path(pat, MAX_PATH, p, L"*");
                             WIN32_FIND_DATAW fd;
                             HANDLE fh = FindFirstFileW(pat, &fd);
                             if (fh != INVALID_HANDLE_VALUE) {
@@ -1112,7 +1324,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                                         wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0 &&
                                         !(fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) {
                                         wchar_t sub[MAX_PATH];
-                                        _snwprintf_s(sub, MAX_PATH, _TRUNCATE, L"%s\\%s", p, fd.cFileName);
+                                        join_path(sub, MAX_PATH, p, fd.cFileName);
                                         tree_add_dir(g_app.tree, tv->itemNew.hItem, fd.cFileName, sub);
                                     }
                                 } while (FindNextFileW(fh, &fd));
@@ -1176,8 +1388,11 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     break;
                 }
                 case IDC_ADDR_GO: {
-                    wchar_t p[MAX_PATH]; GetWindowTextW(g_app.addr_edit, p, MAX_PATH);
-                    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) navigate_to_folder(p, NULL);
+                    wchar_t p[MAX_PATH], norm[MAX_PATH];
+                    GetWindowTextW(g_app.addr_edit, p, MAX_PATH);
+                    if (normalize_folder_path(p, norm, MAX_PATH) && GetFileAttributesW(norm) != INVALID_FILE_ATTRIBUTES) {
+                        navigate_to_folder(norm, NULL);
+                    }
                     break;
                 }
                 case IDC_BTN_REFRESH:
@@ -1258,7 +1473,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 case IDM_FILE_DELETE: {
                     const wchar_t **files = NULL;
                     int cnt = collect_selected_files(&files, false);
-                    if (cnt > 0 && MessageBoxW(hwnd, L"Delete selected image(s)?", L"Confirm Delete", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    if (cnt > 0 && xui_msgbox(hwnd, L"Delete selected image(s)?", L"Confirm Delete", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         for (int i = 0; i < cnt; i++) DeleteFileW(files[i]);
                         navigate_to_folder(g_app.current_folder, NULL);
                     }
@@ -1377,7 +1592,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                             g_app.mirror_fs = xui_fullscreen_open_mirror(hwnd, &sec);
                             if (g_app.session.source_path[0]) xui_fullscreen_mirror_show(g_app.mirror_fs, g_app.session.source_path);
                         } else {
-                            MessageBoxW(hwnd, L"Only one monitor detected.", L"Dual Monitor", MB_OK);
+                            xui_msgbox(hwnd, L"Only one monitor detected.", L"Dual Monitor", MB_OK | MB_ICONINFORMATION);
                             g_settings.dual_monitor_preview = false;
                         }
                     } else if (g_app.mirror_fs) {
@@ -1431,7 +1646,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     int cnt = collect_selected_files(&files, false);
                     if (cnt < 2) { free(files); cnt = collect_selected_files(&files, true); }
                     if (cnt >= 2) xui_dlg_compare(hwnd, files, cnt > 4 ? 4 : cnt);
-                    else MessageBoxW(hwnd, L"Select 2 to 4 images to compare.", L"Compare", MB_OK);
+                    else xui_msgbox(hwnd, L"Select 2 to 4 images to compare.", L"Compare", MB_OK | MB_ICONINFORMATION);
                     free(files);
                     navigate_to_folder(g_app.current_folder, NULL);
                     break;
@@ -1520,17 +1735,17 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     if (xupdate_check_github(g_settings.github_owner, g_settings.github_repo, &rel)) {
                         handle_update_prompt(&rel, true);
                     } else {
-                        MessageBoxW(hwnd, L"No published GitHub releases found yet (or repository is private without XIMAGE_GITHUB_TOKEN).",
-                                    L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+                        xui_msgbox(hwnd, L"No published GitHub releases found yet (or repository is private without XIMAGE_GITHUB_TOKEN).",
+                                   L"Check for Updates", MB_OK | MB_ICONINFORMATION);
                     }
                     break;
                 }
                 case IDM_SET_CLEAR_CACHE:
                     xdb_clear_thumb_cache();
-                    MessageBoxW(hwnd, L"Thumbnail cache cleared.", L"xImage", MB_OK);
+                    xui_msgbox(hwnd, L"Thumbnail cache cleared.", L"xImage", MB_OK | MB_ICONINFORMATION);
                     break;
                 case IDM_SET_ABOUT:
-                    MessageBoxW(hwnd,
+                    xui_msgbox(hwnd,
                         L"xImage v" XIMAGE_VERSION_STR L"\n\n"
                         L"Lightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio written in C and inspired by FastStone Image Viewer.\n\n"
                         L"- Light, Dark, and Follow System themes (default: Follow System)\n"
@@ -1543,6 +1758,21 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         }
 
         case WM_DESTROY:
+            InterlockedExchange(&g_app.thumb_stop, 1);
+            if (g_app.thumb_cs_ready) {
+                EnterCriticalSection(&g_app.thumb_cs);
+                g_app.thumb_gen++;
+                LeaveCriticalSection(&g_app.thumb_cs);
+            }
+            if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+            if (g_app.thumb_thread) {
+                WaitForSingleObject(g_app.thumb_thread, 2500);
+                CloseHandle(g_app.thumb_thread);
+                g_app.thumb_thread = NULL;
+            }
+            if (g_app.thumb_evt) { CloseHandle(g_app.thumb_evt); g_app.thumb_evt = NULL; }
+            if (g_app.thumb_cs_ready) { DeleteCriticalSection(&g_app.thumb_cs); g_app.thumb_cs_ready = false; }
+
             if (g_app.mirror_fs) DestroyWindow(g_app.mirror_fs);
             tree_free_params(g_app.tree, TreeView_GetRoot(g_app.tree));
             xsession_free(&g_app.session);
@@ -1611,12 +1841,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     g_app.hInst = hInst;
 
     xsettings_load(&g_settings, NULL);
+    xtheme_init(g_settings.theme_mode);
 
     HANDLE single_mutex = NULL;
     if (!g_settings.allow_dual_instances) {
-        single_mutex = CreateMutexW(NULL, TRUE, L"xImage_PureC_SingleInstance");
+        single_mutex = CreateMutexW(NULL, TRUE, L"xImage_SingleInstance");
         if (GetLastError() == ERROR_ALREADY_EXISTS) {
-            MessageBoxW(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
+            xui_msgbox(NULL, L"xImage is already running.", L"xImage", MB_OK | MB_ICONINFORMATION);
+            xtheme_cleanup();
             CoUninitialize();
             return 0;
         }
@@ -1625,7 +1857,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     wchar_t data_dir[MAX_PATH];
     xsettings_get_data_dir(data_dir, MAX_PATH, NULL);
     xdb_init(data_dir);
-    xtheme_init(g_settings.theme_mode);
 
     xui_canvas_register(hInst);
     xui_hist_register(hInst);
@@ -1677,20 +1908,30 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     ShowWindow(hwnd, show_cmd);
     UpdateWindow(hwnd);
 
-    /* Open command-line folder/file or last folder */
-    wchar_t start_folder[MAX_PATH], start_file[MAX_PATH] = {0};
-    wcscpy_s(start_folder, MAX_PATH, g_settings.last_folder);
+    /* Open command-line folder/file or last folder (normalized cleanly) */
+    wchar_t start_folder[MAX_PATH] = {0}, start_file[MAX_PATH] = {0};
+    normalize_folder_path(g_settings.last_folder, start_folder, MAX_PATH);
     if (lpCmdLine && lpCmdLine[0]) {
-        wchar_t arg[MAX_PATH];
-        wcscpy_s(arg, MAX_PATH, lpCmdLine);
-        PathUnquoteSpacesW(arg);
-        DWORD a = GetFileAttributesW(arg);
-        if (a != INVALID_FILE_ATTRIBUTES) {
-            if (a & FILE_ATTRIBUTE_DIRECTORY) wcscpy_s(start_folder, MAX_PATH, arg);
-            else {
-                wcscpy_s(start_file, MAX_PATH, arg);
-                wcscpy_s(start_folder, MAX_PATH, arg);
-                PathRemoveFileSpecW(start_folder);
+        wchar_t arg[MAX_PATH] = {0};
+        if (normalize_folder_path(lpCmdLine, arg, MAX_PATH)) {
+            DWORD a = GetFileAttributesW(arg);
+            if (a != INVALID_FILE_ATTRIBUTES) {
+                if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                    wcscpy_s(start_folder, MAX_PATH, arg);
+                } else {
+                    wcscpy_s(start_file, MAX_PATH, arg);
+                    wcscpy_s(start_folder, MAX_PATH, arg);
+                    PathRemoveFileSpecW(start_folder);
+                    normalize_folder_path(start_folder, start_folder, MAX_PATH);
+                }
+            }
+        }
+    }
+    if (!start_folder[0] || GetFileAttributesW(start_folder) == INVALID_FILE_ATTRIBUTES) {
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_MYPICTURES, NULL, 0, start_folder)) ||
+            GetFileAttributesW(start_folder) == INVALID_FILE_ATTRIBUTES) {
+            if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, 0, start_folder))) {
+                wcscpy_s(start_folder, MAX_PATH, L"C:\\");
             }
         }
     }

@@ -7,9 +7,9 @@
 #include <stddef.h>
 
 #define XIMAGE_VERSION_MAJOR 1
-#define XIMAGE_VERSION_MINOR 1
+#define XIMAGE_VERSION_MINOR 2
 #define XIMAGE_VERSION_PATCH 0
-#define XIMAGE_VERSION_STR   L"1.1"
+#define XIMAGE_VERSION_STR   L"1.2"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -556,5 +556,6 @@ void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path);
 bool xui_dlg_settings(HWND owner);
 XImage *xui_dlg_capture_overlay(HWND owner, const XImage *full_screen, bool freehand);
 bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt, wchar_t *buf, size_t cap);
+int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags);
 
 #endif /* XIMAGE_H */

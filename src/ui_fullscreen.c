@@ -129,21 +129,22 @@ static HWND mk_btn(HWND parent, const wchar_t *txt, int id, int x, int y, int w,
 static LRESULT CALLBACK fs_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DRAWITEM) { xtheme_draw_button((const DRAWITEMSTRUCT *)lp); return TRUE; }
     if (msg == WM_COMMAND) return SendMessageW(GetParent(hwnd), msg, wp, lp);
+    if (msg == WM_ERASEBKGND) {
+        RECT rc; GetClientRect(hwnd, &rc);
+        FillRect((HDC)wp, &rc, g_theme.br_panel_bg);
+        return 1;
+    }
     if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
         HDC dc = (HDC)wp;
-        SetTextColor(dc, RGB(230, 237, 243));
-        SetBkColor(dc, RGB(24, 28, 36));
-        static HBRUSH dark_p = NULL;
-        if (!dark_p) dark_p = CreateSolidBrush(RGB(24, 28, 36));
-        return (LRESULT)dark_p;
+        SetTextColor(dc, g_theme.text_primary);
+        SetBkColor(dc, g_theme.panel_bg);
+        return (LRESULT)g_theme.br_panel_bg;
     }
     if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
         HDC dc = (HDC)wp;
-        SetTextColor(dc, RGB(230, 237, 243));
-        SetBkColor(dc, RGB(20, 23, 29));
-        static HBRUSH dark_e = NULL;
-        if (!dark_e) dark_e = CreateSolidBrush(RGB(20, 23, 29));
-        return (LRESULT)dark_e;
+        SetTextColor(dc, g_theme.text_primary);
+        SetBkColor(dc, g_theme.input_bg);
+        return (LRESULT)g_theme.br_input_bg;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -168,10 +169,10 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                               12, 8, w - 24, 22, hwnd, NULL, cs->hInstance, NULL);
                 SendMessageW(st->hud_label, WM_SETFONT, (WPARAM)g_theme.font_bold, TRUE);
 
-                /* Register dark flyout panel helper class */
+                /* Register theme-aware flyout panel helper class */
                 WNDCLASSEXW pwc; memset(&pwc, 0, sizeof(pwc));
                 pwc.cbSize = sizeof(pwc); pwc.lpfnWndProc = fs_panel_proc;
-                pwc.hInstance = cs->hInstance; pwc.hbrBackground = CreateSolidBrush(RGB(24, 28, 36));
+                pwc.hInstance = cs->hInstance; pwc.hbrBackground = NULL;
                 pwc.lpszClassName = L"xImageFsFlyout";
                 RegisterClassExW(&pwc);
 
@@ -181,6 +182,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 st->top_list = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | LBS_MULTICOLUMN | LBS_NOTIFY | WS_HSCROLL,
                                              8, 8, w - 16, 92, st->top_panel, (HMENU)4201, cs->hInstance, NULL);
                 SendMessageW(st->top_list, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                xtheme_style_control(st->top_list, 0);
                 SendMessageW(st->top_list, LB_SETCOLUMNWIDTH, 160, 0);
                 for (int i = 0; i < st->count; i++) {
                     SendMessageW(st->top_list, LB_ADDSTRING, 0, (LPARAM)PathFindFileNameW(st->paths[i]));
@@ -214,6 +216,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 st->right_comment = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL,
                                                     10, 326, 265, 96, st->right_panel, NULL, cs->hInstance, NULL);
                 SendMessageW(st->right_comment, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
+                xtheme_style_control(st->right_comment, 0);
                 mk_btn(st->right_panel, L"Save JPEG Comment (Lossless)", FS_BTN_SAVECOM, 10, 428, 265, 28);
 
                 /* BOTTOM FLY-OUT: Navigation & Controls */
@@ -249,11 +252,9 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_CTLCOLORSTATIC: {
             HDC dc = (HDC)wp;
-            SetTextColor(dc, RGB(255, 255, 255));
-            SetBkColor(dc, RGB(12, 14, 18));
-            static HBRUSH hb = NULL;
-            if (!hb) hb = CreateSolidBrush(RGB(12, 14, 18));
-            return (LRESULT)hb;
+            SetTextColor(dc, g_theme.text_primary);
+            SetBkColor(dc, g_theme.win_bg);
+            return (LRESULT)g_theme.br_win_bg;
         }
 
         case WM_APP_NAV_NEXT: if (st) fs_load_index(hwnd, st, st->idx + 1, 0); return 0;
@@ -367,7 +368,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     xui_dlg_slideshow(hwnd, (const wchar_t **)st->paths, st->count);
                     break;
                 case FS_BTN_DEL:
-                    if (st->count > 0 && MessageBoxW(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    if (st->count > 0 && xui_msgbox(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         DeleteFileW(st->paths[st->idx]);
                         free(st->paths[st->idx]);
                         memmove(&st->paths[st->idx], &st->paths[st->idx + 1], sizeof(wchar_t *) * (st->count - st->idx - 1));
@@ -382,7 +383,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         GetWindowTextW(st->right_comment, wcom, 1024);
                         WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, 1024, NULL, NULL);
                         xmeta_write_jpeg_comment_lossless(st->session.source_path, u8);
-                        MessageBoxW(hwnd, L"JPEG comment saved losslessly.", L"xImage", MB_OK);
+                        xui_msgbox(hwnd, L"JPEG comment saved losslessly.", L"xImage", MB_OK | MB_ICONINFORMATION);
                     }
                     break;
             }
@@ -440,6 +441,7 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
 
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, FS_CLASS, L"xImage Full Screen", WS_POPUP | WS_VISIBLE,
                                 x, y, w, h, owner, NULL, hInst, st);
+    xtheme_apply_window(hwnd);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
 
@@ -461,8 +463,10 @@ HWND xui_fullscreen_open_mirror(HWND owner, const RECT *monitor_rect) {
     st->is_mirror = true;
     int x = monitor_rect->left, y = monitor_rect->top;
     int w = monitor_rect->right - monitor_rect->left, h = monitor_rect->bottom - monitor_rect->top;
-    return CreateWindowExW(0, FS_CLASS, L"xImage Secondary Monitor", WS_POPUP | WS_VISIBLE,
-                           x, y, w, h, owner, NULL, hInst, st);
+    HWND hwnd = CreateWindowExW(0, FS_CLASS, L"xImage Secondary Monitor", WS_POPUP | WS_VISIBLE,
+                                x, y, w, h, owner, NULL, hInst, st);
+    xtheme_apply_window(hwnd);
+    return hwnd;
 }
 
 void xui_fullscreen_mirror_show(HWND fs_hwnd, const wchar_t *path) {

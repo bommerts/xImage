@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SETUP_VERSION_STR   L"1.1"
+#define SETUP_VERSION_STR   L"1.2"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
@@ -219,9 +219,11 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
     return true;
 }
 
+static int setup_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags);
+
 static int perform_uninstall(bool silent) {
-    if (!silent && MessageBoxW(NULL, L"Uninstall xImage from your computer?", L"Uninstall xImage",
-                               MB_YESNO | MB_ICONQUESTION) != IDYES) {
+    if (!silent && setup_msgbox(NULL, L"Uninstall xImage from your computer?", L"Uninstall xImage",
+                                MB_YESNO | MB_ICONQUESTION) != IDYES) {
         return 0;
     }
 
@@ -272,9 +274,158 @@ static int perform_uninstall(bool silent) {
     }
 
     if (!silent) {
-        MessageBoxW(NULL, L"xImage has been uninstalled.", L"Uninstall xImage", MB_OK | MB_ICONINFORMATION);
+        setup_msgbox(NULL, L"xImage has been uninstalled.", L"Uninstall xImage", MB_OK | MB_ICONINFORMATION);
     }
     return 0;
+}
+
+typedef struct {
+    const wchar_t *text;
+    UINT flags;
+    int result;
+    int def_res;
+    int cancel_res;
+    RECT text_rc;
+    int footer_y;
+} SetupMsgState;
+
+static LRESULT CALLBACK setup_msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    SetupMsgState *st = (SetupMsgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    switch (msg) {
+        case WM_ERASEBKGND: return 1;
+        case WM_PAINT:
+            if (st) {
+                PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
+                RECT rc; GetClientRect(hwnd, &rc);
+                FillRect(dc, &rc, g_ui.br_bg);
+                RECT foot = { 0, st->footer_y, rc.right, rc.bottom };
+                HBRUSH fbr = CreateSolidBrush(g_ui.dark ? RGB(27, 31, 39) : RGB(236, 239, 244));
+                FillRect(dc, &foot, fbr); DeleteObject(fbr);
+                HPEN sep = CreatePen(PS_SOLID, 1, g_ui.border);
+                HGDIOBJ os = SelectObject(dc, sep);
+                MoveToEx(dc, 0, st->footer_y, NULL); LineTo(dc, rc.right, st->footer_y);
+                SelectObject(dc, os); DeleteObject(sep);
+
+                COLORREF bcol = ((st->flags & 0xF0u) == MB_ICONERROR) ? RGB(220, 53, 69) : g_ui.accent;
+                const wchar_t *gl = ((st->flags & 0xF0u) == MB_ICONQUESTION) ? L"?" : (((st->flags & 0xF0u) == MB_ICONERROR) ? L"!" : L"i");
+                HBRUSH bb = CreateSolidBrush(bcol); HPEN bp = CreatePen(PS_SOLID, 1, bcol);
+                HGDIOBJ ob = SelectObject(dc, bb), op = SelectObject(dc, bp);
+                Ellipse(dc, 20, 20, 52, 52);
+                SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(bb); DeleteObject(bp);
+
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(255, 255, 255));
+                HGDIOBJ of = SelectObject(dc, g_ui.font_title);
+                RECT gr = { 20, 20, 52, 52 };
+                DrawTextW(dc, gl, -1, &gr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                SetTextColor(dc, g_ui.text);
+                SelectObject(dc, g_ui.font_ui);
+                RECT tr = st->text_rc;
+                DrawTextW(dc, st->text ? st->text : L"", -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                SelectObject(dc, of);
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            break;
+        case WM_DRAWITEM: {
+            const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lp;
+            HDC dc = dis->hDC; RECT rc = dis->rcItem;
+            bool primary = (dis->CtlID == IDOK || dis->CtlID == IDYES);
+            bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+            FillRect(dc, &rc, g_ui.br_bg);
+            COLORREF fill = primary ? g_ui.accent : (pressed ? g_ui.hover : g_ui.panel);
+            COLORREF bord = primary ? g_ui.accent : g_ui.border;
+            HBRUSH fb = CreateSolidBrush(fill); HPEN bp = CreatePen(PS_SOLID, 1, bord);
+            HGDIOBJ ob = SelectObject(dc, fb), op = SelectObject(dc, bp);
+            RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
+            SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(fb); DeleteObject(bp);
+            wchar_t txt[64] = {0}; GetWindowTextW(dis->hwndItem, txt, 64);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, primary ? RGB(255, 255, 255) : g_ui.text);
+            HGDIOBJ of = SelectObject(dc, primary ? g_ui.font_bold : g_ui.font_ui);
+            DrawTextW(dc, txt, -1, (LPRECT)&rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dc, of);
+            return TRUE;
+        }
+        case WM_KEYDOWN:
+            if (st) {
+                if (wp == VK_RETURN || wp == VK_SPACE) { st->result = st->def_res; DestroyWindow(hwnd); return 0; }
+                if (wp == VK_ESCAPE) { st->result = st->cancel_res; DestroyWindow(hwnd); return 0; }
+            }
+            break;
+        case WM_COMMAND:
+            if (st) {
+                int id = LOWORD(wp);
+                if (id == IDOK || id == IDCANCEL || id == IDYES || id == IDNO) {
+                    st->result = id; DestroyWindow(hwnd); return 0;
+                }
+            }
+            break;
+        case WM_CLOSE:
+            if (st) { st->result = st->cancel_res; DestroyWindow(hwnd); return 0; }
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int setup_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags) {
+    HINSTANCE hi = GetModuleHandleW(NULL);
+    WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc); wc.lpfnWndProc = setup_msg_proc;
+    wc.hInstance = hi; wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hIcon = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    wc.hIconSm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    wc.lpszClassName = L"xImageSetupMsgBox";
+    RegisterClassExW(&wc);
+
+    HDC sdc = GetDC(NULL);
+    HGDIOBJ of = SelectObject(sdc, g_ui.font_ui);
+    RECT calc = { 0, 0, 320, 0 };
+    DrawTextW(sdc, text ? text : L"", -1, &calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(sdc, of); ReleaseDC(NULL, sdc);
+
+    int bh = calc.bottom - calc.top; if (bh < 36) bh = 36;
+    int cw = 410, fy = 20 + bh + 22, ch = fy + 50;
+    RECT wr = { 0, 0, cw, ch };
+    AdjustWindowRectEx(&wr, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int x = (GetSystemMetrics(SM_CXSCREEN) - ww) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - wh) / 2;
+    if (owner) {
+        RECT orc; if (GetWindowRect(owner, &orc)) {
+            x = orc.left + (orc.right - orc.left - ww) / 2;
+            y = orc.top + (orc.bottom - orc.top - wh) / 2;
+        }
+    }
+
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImageSetupMsgBox", title ? title : L"xImage Setup",
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, ww, wh, owner, NULL, hi, NULL);
+    BOOL dark = g_ui.dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(dlg, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+
+    SetupMsgState st; memset(&st, 0, sizeof(st));
+    st.text = text; st.flags = flags; st.footer_y = fy;
+    st.text_rc.left = 68; st.text_rc.top = 20; st.text_rc.right = cw - 20; st.text_rc.bottom = fy - 10;
+    if ((flags & 0x0Fu) == MB_YESNO) {
+        st.def_res = IDYES; st.cancel_res = IDNO; st.result = IDNO;
+        HWND by = CreateWindowW(L"BUTTON", L"Yes", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, cw - 182, fy + 10, 78, 30, dlg, (HMENU)IDYES, hi, NULL);
+        CreateWindowW(L"BUTTON", L"No", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, cw - 96, fy + 10, 78, 30, dlg, (HMENU)IDNO, hi, NULL);
+        SetFocus(by);
+    } else {
+        st.def_res = IDOK; st.cancel_res = IDOK; st.result = IDOK;
+        HWND bo = CreateWindowW(L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, cw - 96, fy + 10, 78, 30, dlg, (HMENU)IDOK, hi, NULL);
+        SetFocus(bo);
+    }
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+
+    if (owner) EnableWindow(owner, FALSE);
+    ShowWindow(dlg, SW_SHOW); UpdateWindow(dlg);
+    MSG m;
+    while (IsWindow(dlg) && GetMessageW(&m, NULL, 0, 0)) {
+        TranslateMessage(&m); DispatchMessageW(&m);
+    }
+    if (owner) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
+    return st.result;
 }
 
 static void draw_owner_ctrl(const DRAWITEMSTRUCT *dis) {
@@ -365,10 +516,10 @@ static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 GetWindowTextW(g_ui.ed_dir, dir, MAX_PATH);
                 if (!dir[0]) get_default_install_dir(dir, MAX_PATH);
                 if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_launch, err, 512)) {
-                    MessageBoxW(hwnd, L"xImage " SETUP_VERSION_STR L" has been installed successfully!", L"xImage " SETUP_VERSION_STR L" Setup", MB_OK | MB_ICONINFORMATION);
+                    setup_msgbox(hwnd, L"xImage " SETUP_VERSION_STR L" has been installed successfully!", L"xImage " SETUP_VERSION_STR L" Setup", MB_OK | MB_ICONINFORMATION);
                     DestroyWindow(hwnd);
                 } else {
-                    MessageBoxW(hwnd, err, L"Installation Error", MB_OK | MB_ICONERROR);
+                    setup_msgbox(hwnd, err, L"Installation Error", MB_OK | MB_ICONERROR);
                 }
             } else if (id == IDC_BTN_CANCEL) {
                 DestroyWindow(hwnd);
@@ -389,8 +540,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     bool is_uninstall = (lpCmdLine && (wcsstr(lpCmdLine, L"--uninstall") || wcsstr(lpCmdLine, L"/uninstall")));
     bool is_silent = (lpCmdLine && (wcsstr(lpCmdLine, L"/S") || wcsstr(lpCmdLine, L"--silent")));
 
+    memset(&g_ui, 0, sizeof(g_ui));
+    g_ui.opt_desktop = true;
+    g_ui.opt_start = true;
+    g_ui.opt_launch = true;
+    init_ui_theme();
+
     if (is_uninstall) {
         int r = perform_uninstall(is_silent);
+        DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
+        DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
         CoUninitialize();
         return r;
     }
@@ -399,15 +558,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         wchar_t dir[MAX_PATH], err[512];
         get_default_install_dir(dir, MAX_PATH);
         bool ok = perform_install(dir, true, true, false, err, 512);
+        DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
+        DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
         CoUninitialize();
         return ok ? 0 : 1;
     }
-
-    memset(&g_ui, 0, sizeof(g_ui));
-    g_ui.opt_desktop = true;
-    g_ui.opt_start = true;
-    g_ui.opt_launch = true;
-    init_ui_theme();
 
     HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
                                        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
