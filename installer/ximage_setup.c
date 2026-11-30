@@ -1,0 +1,470 @@
+#define COBJMACROS
+#define CINTERFACE
+#define UNICODE
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+#define _CRT_SECURE_NO_WARNINGS
+
+#include <windows.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shellapi.h>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SETUP_VERSION_STR   L"1.0"
+#define IDR_XIMAGE_PAYLOAD  500
+#define SETUP_CLASS         L"xImageSetupWindowClass"
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+enum {
+    IDC_ED_DIR = 101,
+    IDC_BTN_BROWSE,
+    IDC_CHK_DESKTOP,
+    IDC_CHK_STARTMENU,
+    IDC_CHK_LAUNCH,
+    IDC_BTN_INSTALL,
+    IDC_BTN_CANCEL
+};
+
+typedef struct {
+    bool dark;
+    COLORREF bg, panel, input_bg, border, text, text_dim, accent, hover;
+    HBRUSH br_bg, br_input;
+    HFONT font_title, font_ui, font_bold;
+
+    HWND ed_dir, chk_desktop, chk_start, chk_launch, btn_install;
+    bool opt_desktop, opt_start, opt_launch;
+} SetupUI;
+
+static SetupUI g_ui;
+
+static bool detect_system_dark(void) {
+    HKEY hKey = NULL;
+    DWORD val = 1, sz = sizeof(val);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        RegQueryValueExW(hKey, L"AppsUseLightTheme", NULL, NULL, (LPBYTE)&val, &sz);
+        RegCloseKey(hKey);
+    }
+    return val == 0;
+}
+
+static void init_ui_theme(void) {
+    g_ui.dark = detect_system_dark();
+    if (g_ui.dark) {
+        g_ui.bg = RGB(22, 25, 31);
+        g_ui.panel = RGB(35, 40, 51);
+        g_ui.input_bg = RGB(20, 23, 29);
+        g_ui.border = RGB(56, 64, 78);
+        g_ui.text = RGB(230, 237, 243);
+        g_ui.text_dim = RGB(154, 164, 178);
+        g_ui.accent = RGB(68, 147, 248);
+        g_ui.hover = RGB(48, 56, 70);
+    } else {
+        g_ui.bg = RGB(245, 246, 248);
+        g_ui.panel = RGB(234, 238, 244);
+        g_ui.input_bg = RGB(255, 255, 255);
+        g_ui.border = RGB(204, 211, 219);
+        g_ui.text = RGB(26, 31, 44);
+        g_ui.text_dim = RGB(87, 96, 106);
+        g_ui.accent = RGB(9, 105, 218);
+        g_ui.hover = RGB(222, 229, 238);
+    }
+    g_ui.br_bg = CreateSolidBrush(g_ui.bg);
+    g_ui.br_input = CreateSolidBrush(g_ui.input_bg);
+    g_ui.font_title = CreateFontW(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_ui.font_ui = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_ui.font_bold = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+}
+
+static void get_default_install_dir(wchar_t *out, size_t cap) {
+    wchar_t local_app[MAX_PATH];
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local_app))) {
+        _snwprintf_s(out, cap, _TRUNCATE, L"%s\\Programs\\xImage", local_app);
+    } else {
+        wcscpy_s(out, cap, L"C:\\Program Files\\xImage");
+    }
+}
+
+static void ensure_dir_recursive(const wchar_t *path) {
+    wchar_t tmp[MAX_PATH];
+    wcscpy_s(tmp, MAX_PATH, path);
+    for (wchar_t *p = tmp + 3; *p; p++) {
+        if (*p == L'\\' || *p == L'/') {
+            wchar_t ch = *p;
+            *p = 0;
+            CreateDirectoryW(tmp, NULL);
+            *p = ch;
+        }
+    }
+    CreateDirectoryW(tmp, NULL);
+}
+
+static bool create_shortcut_lnk(const wchar_t *lnk_path, const wchar_t *target_exe, const wchar_t *work_dir, const wchar_t *desc) {
+    IShellLinkW *psl = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&psl)) || !psl) {
+        return false;
+    }
+    IShellLinkW_SetPath(psl, target_exe);
+    IShellLinkW_SetWorkingDirectory(psl, work_dir);
+    IShellLinkW_SetDescription(psl, desc);
+
+    IPersistFile *ppf = NULL;
+    bool ok = false;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(psl, &IID_IPersistFile, (void **)&ppf)) && ppf) {
+        ok = SUCCEEDED(IPersistFile_Save(ppf, lnk_path, TRUE));
+        IPersistFile_Release(ppf);
+    }
+    IShellLinkW_Release(psl);
+    return ok;
+}
+
+static void write_reg_sz(HKEY key, const wchar_t *name, const wchar_t *val) {
+    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)val, (DWORD)((wcslen(val) + 1) * sizeof(wchar_t)));
+}
+
+static bool extract_payload_exe(const wchar_t *dest_exe) {
+    HRSRC hRes = FindResourceW(NULL, MAKEINTRESOURCEW(IDR_XIMAGE_PAYLOAD), RT_RCDATA);
+    if (!hRes) return false;
+    HGLOBAL hMem = LoadResource(NULL, hRes);
+    if (!hMem) return false;
+    DWORD sz = SizeofResource(NULL, hRes);
+    const void *data = LockResource(hMem);
+    if (!data || sz == 0) return false;
+
+    FILE *f = _wfopen(dest_exe, L"wb");
+    if (!f) return false;
+    bool ok = (fwrite(data, 1, sz, f) == sz);
+    fclose(f);
+    return ok;
+}
+
+static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool launch_now, wchar_t *err_buf, size_t err_cap) {
+    ensure_dir_recursive(install_dir);
+
+    wchar_t exe_dest[MAX_PATH], uninst_dest[MAX_PATH], self_path[MAX_PATH];
+    _snwprintf_s(exe_dest, MAX_PATH, _TRUNCATE, L"%s\\xImage.exe", install_dir);
+    _snwprintf_s(uninst_dest, MAX_PATH, _TRUNCATE, L"%s\\xImage-Uninstall.exe", install_dir);
+    GetModuleFileNameW(NULL, self_path, MAX_PATH);
+
+    if (!extract_payload_exe(exe_dest)) {
+        _snwprintf_s(err_buf, err_cap, _TRUNCATE,
+            L"Could not write %s.\nMake sure xImage is closed and you have write permission to the selected folder.", exe_dest);
+        return false;
+    }
+
+    if (_wcsicmp(self_path, uninst_dest) != 0) {
+        CopyFileW(self_path, uninst_dest, FALSE);
+    }
+
+    /* Desktop shortcut */
+    if (mk_desktop) {
+        wchar_t desk[MAX_PATH], lnk[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desk))) {
+            _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", desk);
+            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor");
+        }
+    }
+
+    /* Start Menu shortcuts */
+    if (mk_start) {
+        wchar_t progs[MAX_PATH], sm_dir[MAX_PATH], lnk[MAX_PATH], ulnk[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, progs))) {
+            _snwprintf_s(sm_dir, MAX_PATH, _TRUNCATE, L"%s\\xImage", progs);
+            ensure_dir_recursive(sm_dir);
+            _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", sm_dir);
+            _snwprintf_s(ulnk, MAX_PATH, _TRUNCATE, L"%s\\Uninstall xImage.lnk", sm_dir);
+            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor");
+            create_shortcut_lnk(ulnk, uninst_dest, install_dir, L"Uninstall xImage");
+        }
+    }
+
+    /* Register Add/Remove Programs (Apps & Features) entry */
+    HKEY hKey = NULL;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,
+                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage",
+                        0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS) {
+        wchar_t uninst_cmd[MAX_PATH + 32];
+        _snwprintf_s(uninst_cmd, MAX_PATH + 32, _TRUNCATE, L"\"%s\" --uninstall", uninst_dest);
+        write_reg_sz(hKey, L"DisplayName", L"xImage");
+        write_reg_sz(hKey, L"DisplayVersion", SETUP_VERSION_STR);
+        write_reg_sz(hKey, L"Publisher", L"bommerts");
+        write_reg_sz(hKey, L"InstallLocation", install_dir);
+        write_reg_sz(hKey, L"DisplayIcon", exe_dest);
+        write_reg_sz(hKey, L"UninstallString", uninst_cmd);
+        write_reg_sz(hKey, L"URLInfoAbout", L"https://github.com/bommerts/xImage");
+        DWORD no_mod = 1, est_kb = 500;
+        RegSetValueExW(hKey, L"NoModify", 0, REG_DWORD, (const BYTE *)&no_mod, sizeof(no_mod));
+        RegSetValueExW(hKey, L"NoRepair", 0, REG_DWORD, (const BYTE *)&no_mod, sizeof(no_mod));
+        RegSetValueExW(hKey, L"EstimatedSize", 0, REG_DWORD, (const BYTE *)&est_kb, sizeof(est_kb));
+        RegCloseKey(hKey);
+    }
+
+    if (launch_now) {
+        ShellExecuteW(NULL, L"open", exe_dest, NULL, install_dir, SW_SHOWNORMAL);
+    }
+    return true;
+}
+
+static int perform_uninstall(bool silent) {
+    if (!silent && MessageBoxW(NULL, L"Uninstall xImage from your computer?", L"Uninstall xImage",
+                               MB_YESNO | MB_ICONQUESTION) != IDYES) {
+        return 0;
+    }
+
+    wchar_t install_dir[MAX_PATH] = {0};
+    HKEY hKey = NULL;
+    DWORD sz = sizeof(install_dir);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        RegQueryValueExW(hKey, L"InstallLocation", NULL, NULL, (LPBYTE)install_dir, &sz);
+        RegCloseKey(hKey);
+    }
+    if (!install_dir[0]) {
+        GetModuleFileNameW(NULL, install_dir, MAX_PATH);
+        PathRemoveFileSpecW(install_dir);
+    }
+
+    /* Remove executable */
+    wchar_t exe_p[MAX_PATH];
+    _snwprintf_s(exe_p, MAX_PATH, _TRUNCATE, L"%s\\xImage.exe", install_dir);
+    DeleteFileW(exe_p);
+
+    /* Remove shortcuts */
+    wchar_t desk[MAX_PATH], progs[MAX_PATH], lnk[MAX_PATH];
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desk))) {
+        _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", desk);
+        DeleteFileW(lnk);
+    }
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, progs))) {
+        wchar_t sm[MAX_PATH];
+        _snwprintf_s(sm, MAX_PATH, _TRUNCATE, L"%s\\xImage", progs);
+        _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", sm); DeleteFileW(lnk);
+        _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\Uninstall xImage.lnk", sm); DeleteFileW(lnk);
+        RemoveDirectoryW(sm);
+    }
+
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage");
+
+    /* Schedule self-cleanup of xImage-Uninstall.exe and folder */
+    wchar_t self_p[MAX_PATH], cmd[1024];
+    GetModuleFileNameW(NULL, self_p, MAX_PATH);
+    _snwprintf_s(cmd, 1024, _TRUNCATE,
+                 L"cmd.exe /C ping 127.0.0.1 -n 2 >nul & del /F /Q \"%s\" & rmdir \"%s\"",
+                 self_p, install_dir);
+    STARTUPINFOW si; PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si)); memset(&pi, 0, sizeof(pi)); si.cb = sizeof(si);
+    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+
+    if (!silent) {
+        MessageBoxW(NULL, L"xImage has been uninstalled.", L"Uninstall xImage", MB_OK | MB_ICONINFORMATION);
+    }
+    return 0;
+}
+
+static void draw_owner_ctrl(const DRAWITEMSTRUCT *dis) {
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    int id = (int)dis->CtlID;
+
+    if (id == IDC_CHK_DESKTOP || id == IDC_CHK_STARTMENU || id == IDC_CHK_LAUNCH) {
+        bool checked = (id == IDC_CHK_DESKTOP) ? g_ui.opt_desktop : (id == IDC_CHK_STARTMENU ? g_ui.opt_start : g_ui.opt_launch);
+        FillRect(dc, &rc, g_ui.br_bg);
+        int by = rc.top + ((rc.bottom - rc.top) - 16) / 2;
+        RECT box = { rc.left + 1, by, rc.left + 17, by + 16 };
+        HBRUSH fb = CreateSolidBrush(checked ? g_ui.accent : g_ui.input_bg);
+        HPEN bp = CreatePen(PS_SOLID, 1, checked ? g_ui.accent : g_ui.border);
+        HGDIOBJ ob = SelectObject(dc, fb), op = SelectObject(dc, bp);
+        RoundRect(dc, box.left, box.top, box.right, box.bottom, 4, 4);
+        SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(fb); DeleteObject(bp);
+
+        if (checked) {
+            HPEN cp = CreatePen(PS_SOLID, 2, RGB(255,255,255));
+            HGDIOBJ ocp = SelectObject(dc, cp);
+            MoveToEx(dc, box.left + 3, box.top + 8, NULL);
+            LineTo(dc, box.left + 7, box.top + 12);
+            LineTo(dc, box.left + 13, box.top + 4);
+            SelectObject(dc, ocp); DeleteObject(cp);
+        }
+        wchar_t text[128] = {0}; GetWindowTextW(dis->hwndItem, text, 128);
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, g_ui.text);
+        SelectObject(dc, g_ui.font_ui);
+        RECT tr = { box.right + 8, rc.top, rc.right, rc.bottom };
+        DrawTextW(dc, text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
+
+    bool primary = (id == IDC_BTN_INSTALL);
+    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    COLORREF fill = primary ? g_ui.accent : (pressed ? g_ui.hover : g_ui.panel);
+    COLORREF bdr = primary ? g_ui.accent : g_ui.border;
+    COLORREF tc = primary ? RGB(255,255,255) : g_ui.text;
+
+    FillRect(dc, &rc, g_ui.br_bg);
+    HBRUSH fb = CreateSolidBrush(fill);
+    HPEN bp = CreatePen(PS_SOLID, 1, bdr);
+    HGDIOBJ ob = SelectObject(dc, fb), op = SelectObject(dc, bp);
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
+    SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(fb); DeleteObject(bp);
+
+    wchar_t text[64] = {0}; GetWindowTextW(dis->hwndItem, text, 64);
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, tc);
+    SelectObject(dc, primary ? g_ui.font_bold : g_ui.font_ui);
+    DrawTextW(dc, text, -1, (LPRECT)&rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_ERASEBKGND: {
+            RECT rc; GetClientRect(hwnd, &rc);
+            FillRect((HDC)wp, &rc, g_ui.br_bg);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+            SetTextColor((HDC)wp, g_ui.text); SetBkColor((HDC)wp, g_ui.bg);
+            return (LRESULT)g_ui.br_bg;
+        case WM_CTLCOLOREDIT:
+            SetTextColor((HDC)wp, g_ui.text); SetBkColor((HDC)wp, g_ui.input_bg);
+            return (LRESULT)g_ui.br_input;
+        case WM_DRAWITEM:
+            draw_owner_ctrl((const DRAWITEMSTRUCT *)lp);
+            return TRUE;
+
+        case WM_COMMAND: {
+            int id = LOWORD(wp);
+            if (id == IDC_CHK_DESKTOP)   { g_ui.opt_desktop = !g_ui.opt_desktop; InvalidateRect(g_ui.chk_desktop, NULL, FALSE); }
+            else if (id == IDC_CHK_STARTMENU) { g_ui.opt_start = !g_ui.opt_start; InvalidateRect(g_ui.chk_start, NULL, FALSE); }
+            else if (id == IDC_CHK_LAUNCH)    { g_ui.opt_launch = !g_ui.opt_launch; InvalidateRect(g_ui.chk_launch, NULL, FALSE); }
+            else if (id == IDC_BTN_BROWSE) {
+                BROWSEINFOW bi; memset(&bi, 0, sizeof(bi));
+                bi.hwndOwner = hwnd; bi.lpszTitle = L"Choose xImage Installation Folder";
+                bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+                PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+                if (pidl) {
+                    wchar_t picked[MAX_PATH];
+                    if (SHGetPathFromIDListW(pidl, picked)) SetWindowTextW(g_ui.ed_dir, picked);
+                    CoTaskMemFree(pidl);
+                }
+            } else if (id == IDC_BTN_INSTALL) {
+                wchar_t dir[MAX_PATH], err[512] = {0};
+                GetWindowTextW(g_ui.ed_dir, dir, MAX_PATH);
+                if (!dir[0]) get_default_install_dir(dir, MAX_PATH);
+                if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_launch, err, 512)) {
+                    MessageBoxW(hwnd, L"xImage 1.0 has been installed successfully!", L"xImage 1.0 Setup", MB_OK | MB_ICONINFORMATION);
+                    DestroyWindow(hwnd);
+                } else {
+                    MessageBoxW(hwnd, err, L"Installation Error", MB_OK | MB_ICONERROR);
+                }
+            } else if (id == IDC_BTN_CANCEL) {
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmdShow) {
+    (void)hPrev; (void)nCmdShow;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    bool is_uninstall = (lpCmdLine && (wcsstr(lpCmdLine, L"--uninstall") || wcsstr(lpCmdLine, L"/uninstall")));
+    bool is_silent = (lpCmdLine && (wcsstr(lpCmdLine, L"/S") || wcsstr(lpCmdLine, L"--silent")));
+
+    if (is_uninstall) {
+        int r = perform_uninstall(is_silent);
+        CoUninitialize();
+        return r;
+    }
+
+    if (is_silent) {
+        wchar_t dir[MAX_PATH], err[512];
+        get_default_install_dir(dir, MAX_PATH);
+        bool ok = perform_install(dir, true, true, false, err, 512);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+
+    memset(&g_ui, 0, sizeof(g_ui));
+    g_ui.opt_desktop = true;
+    g_ui.opt_start = true;
+    g_ui.opt_launch = true;
+    init_ui_theme();
+
+    WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc); wc.lpfnWndProc = setup_wndproc;
+    wc.hInstance = hInst; wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszClassName = SETUP_CLASS;
+    RegisterClassExW(&wc);
+
+    int w = 540, h = 360;
+    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+    int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+
+    HWND hwnd = CreateWindowExW(0, SETUP_CLASS, L"xImage 1.0 Setup",
+                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                x, y, w, h, NULL, NULL, hInst, NULL);
+    BOOL dark = g_ui.dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+
+    HWND hdr = CreateWindowW(L"STATIC", L"Install xImage 1.0", WS_CHILD | WS_VISIBLE, 24, 20, 480, 32, hwnd, NULL, hInst, NULL);
+    SendMessageW(hdr, WM_SETFONT, (WPARAM)g_ui.font_title, TRUE);
+
+    HWND sub = CreateWindowW(L"STATIC", L"Pure C17 Native Windows Image Viewer, Editor && Batch Converter",
+                             WS_CHILD | WS_VISIBLE, 24, 54, 480, 22, hwnd, NULL, hInst, NULL);
+    SendMessageW(sub, WM_SETFONT, (WPARAM)g_ui.font_ui, TRUE);
+
+    HWND dlbl = CreateWindowW(L"STATIC", L"Installation Folder:", WS_CHILD | WS_VISIBLE, 24, 96, 200, 20, hwnd, NULL, hInst, NULL);
+    SendMessageW(dlbl, WM_SETFONT, (WPARAM)g_ui.font_bold, TRUE);
+
+    wchar_t def_dir[MAX_PATH];
+    get_default_install_dir(def_dir, MAX_PATH);
+    g_ui.ed_dir = CreateWindowExW(0, L"EDIT", def_dir, WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                                  24, 120, 392, 26, hwnd, (HMENU)IDC_ED_DIR, hInst, NULL);
+    SendMessageW(g_ui.ed_dir, WM_SETFONT, (WPARAM)g_ui.font_ui, TRUE);
+
+    CreateWindowW(L"BUTTON", L"Browse...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 424, 119, 80, 28, hwnd, (HMENU)IDC_BTN_BROWSE, hInst, NULL);
+
+    g_ui.chk_desktop = CreateWindowW(L"BUTTON", L"Create Desktop shortcut", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                     24, 166, 260, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, hInst, NULL);
+    g_ui.chk_start   = CreateWindowW(L"BUTTON", L"Create Start Menu shortcut", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                     24, 196, 260, 24, hwnd, (HMENU)IDC_CHK_STARTMENU, hInst, NULL);
+    g_ui.chk_launch  = CreateWindowW(L"BUTTON", L"Launch xImage 1.0 after installation", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                     24, 226, 300, 24, hwnd, (HMENU)IDC_CHK_LAUNCH, hInst, NULL);
+
+    g_ui.btn_install = CreateWindowW(L"BUTTON", L"Install xImage 1.0", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                     256, 276, 152, 32, hwnd, (HMENU)IDC_BTN_INSTALL, hInst, NULL);
+    CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                  418, 276, 86, 32, hwnd, (HMENU)IDC_BTN_CANCEL, hInst, NULL);
+
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
+    DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
+    CoUninitialize();
+    return 0;
+}

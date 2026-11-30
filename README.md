@@ -15,6 +15,14 @@ A blazing-fast, zero-dependency, **100% pure C17** Windows image browser, full-s
 - **Complete Pure C Image Editor**: Multi-level Undo/Redo, **all 11 resampling algorithms** (Lanczos3, Lanczos2, Mitchell, Catmull-Rom, Bicubic, B-Spline, Bilinear, Hermite, Bell, Box, Nearest Neighbor), Crop Board with aspect/paper ratios, Rotate/Flip, Lighting, Colors (RGB/HSL/Brightness/Contrast/Gamma), Levels, 5-point Curves, Sharpen/Blur, Grayscale/Sepia/Negative/Auto Color/Auto Contrast, 6 Special Effects (Drop Shadow, Framing, Bump Map, Pencil Sketch, Oil Painting, Lens/Spherize), Clone Stamp, Healing Brush, Red-Eye Removal, Draw Board (Arrow, Line, Rect, Oval, Highlight, Text, Callout, Freehand), and side-by-side Save As quality & file-size comparison.
 - **Compare, Slideshow, Batch & Hardware Tools**: Side-by-side comparison of up to 4 images with synchronized zoom/pan, Musical Slideshow with **156 transition effects** and MP3/WMA/WAV music playback (MCI), Batch Convert & Batch Rename, Contact Sheet Builder (PNG/JPG/PDF), Artistic Photo Montage ("Wallpaper Anywhere" + Desktop Wallpaper setter), Email exporter, Page-Layout Print, WIA Scanner batch acquisition, Versatile Screen Capture (Full Screen, All Monitors, Active Window, Rectangular, Freehand Polygon), and External Editors (`E`).
 
+## Download & Install (v1.0)
+
+Grab the latest release from [GitHub Releases](https://github.com/bommerts/xImage/releases):
+
+- **`xImage-Setup-1.0.exe`** — Native Pure C Windows Installer (creates Start Menu & Desktop shortcuts, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
+- **`xImage-1.0-win-x64.zip`** — Standalone executable archive.
+- **`xImage-1.0-portable-win-x64.zip`** — Portable USB edition (pre-configured with `portable.txt`).
+
 ## Building from Source (Pure C17)
 
 ```bat

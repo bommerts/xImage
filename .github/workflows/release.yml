@@ -22,7 +22,7 @@ jobs:
           arch: x64
 
       - name: Configure CMake (Pure C17)
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build
 
       - name: Build xImage.exe and Tests
         run: cmake --build build --config Release
@@ -30,25 +30,33 @@ jobs:
       - name: Run Pure C Test Suite
         run: .\build\Release\ximage_tests.exe
 
-      - name: Package Release ZIPs (on tag push)
+      - name: Build Pure C Installer & Release Packages (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist/standard, dist/portable | Out-Null
-          Copy-Item build/Release/xImage.exe dist/standard/xImage.exe
-          Copy-Item README.md dist/standard/README.md
-          Compress-Archive -Path dist/standard/* -DestinationPath "xImage-win-x64.zip" -Force
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          Copy-Item build/Release/xImage.exe build/xImage.exe -Force
 
-          Copy-Item build/Release/xImage.exe dist/portable/xImage.exe
+          rc /nologo /fo build/setup.res installer/setup.rc
+          cl /nologo /TC /std:c17 /W3 /O2 /utf-8 installer/ximage_setup.c /Fo:build/ "/Fe:xImage-Setup-$ver.exe" /link build/setup.res /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib uuid.lib shlwapi.lib advapi32.lib dwmapi.lib
+
+          New-Item -ItemType Directory -Force dist/standard, dist/portable | Out-Null
+          Copy-Item build/xImage.exe dist/standard/xImage.exe
+          Copy-Item README.md dist/standard/README.md
+          Compress-Archive -Path dist/standard/* -DestinationPath "xImage-$ver-win-x64.zip" -Force
+
+          Copy-Item build/xImage.exe dist/portable/xImage.exe
           Copy-Item README.md dist/portable/README.md
           Set-Content -Path dist/portable/portable.txt -Value "xImage Portable Mode Enabled"
-          Compress-Archive -Path dist/portable/* -DestinationPath "xImage-portable-win-x64.zip" -Force
+          Compress-Archive -Path dist/portable/* -DestinationPath "xImage-$ver-portable-win-x64.zip" -Force
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            xImage-win-x64.zip
-            xImage-portable-win-x64.zip
+            xImage-Setup-*.exe
+            xImage-*-win-x64.zip
+            xImage-*-portable-win-x64.zip
           generate_release_notes: true

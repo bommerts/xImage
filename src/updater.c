@@ -236,6 +236,9 @@ bool xupdate_create_apply_script(const wchar_t *asset_path, const wchar_t *insta
     if (is_zip) {
         fprintf(f, "Expand-Archive -Path '%s' -DestinationPath '%s' -Force\r\n", a_utf8, d_utf8);
         fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
+    } else if (strstr(a_utf8, "Setup") != NULL || strstr(a_utf8, "setup") != NULL) {
+        fprintf(f, "Start-Process -FilePath '%s' -ArgumentList '/S' -Wait\r\n", a_utf8);
+        fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
     } else {
         fprintf(f, "Copy-Item -Path '%s' -Destination '%s' -Force\r\n", a_utf8, e_utf8);
         fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
