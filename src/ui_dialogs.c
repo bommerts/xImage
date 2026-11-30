@@ -90,9 +90,14 @@ static HWND add_slider(HWND p, int id, int x, int y, int w, int h, int mn, int m
 }
 
 static void register_dlg_class(const wchar_t *cls, WNDPROC proc) {
+    HINSTANCE hInst = GetModuleHandleW(NULL);
     WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
     wc.cbSize = sizeof(wc); wc.style = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpfnWndProc = proc; wc.hInstance = hInst;
+    wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                 GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+    wc.hIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW); wc.lpszClassName = cls;
     RegisterClassExW(&wc);
 }

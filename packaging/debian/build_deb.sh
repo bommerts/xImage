@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.0}"
+VERSION="${1:-1.1}"
 BINARY_PATH="${2:-build/ximage}"
 ARCH="${3:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}"
 OUT_DIR="${4:-.}"
@@ -20,6 +20,7 @@ install -d -m 0755 \
     "$STAGE/usr/bin" \
     "$STAGE/usr/share/applications" \
     "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+    "$STAGE/usr/share/icons/hicolor/256x256/apps" \
     "$STAGE/usr/share/doc/$PKG_NAME"
 
 install -m 0755 "$BINARY_PATH" "$STAGE/usr/bin/ximage"
@@ -27,6 +28,9 @@ strip --strip-unneeded "$STAGE/usr/bin/ximage" 2>/dev/null || true
 
 install -m 0644 packaging/debian/ximage.desktop "$STAGE/usr/share/applications/ximage.desktop"
 install -m 0644 packaging/debian/ximage.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/ximage.svg"
+if [ -f assets/ximage-icon-256.png ]; then
+    install -m 0644 assets/ximage-icon-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/ximage.png"
+fi
 install -m 0644 packaging/debian/copyright "$STAGE/usr/share/doc/$PKG_NAME/copyright"
 if [ -f README.md ]; then
     install -m 0644 README.md "$STAGE/usr/share/doc/$PKG_NAME/README.md"

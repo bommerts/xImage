@@ -1642,9 +1642,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     swc.hCursor = LoadCursorW(NULL, IDC_ARROW); swc.lpszClassName = STATUS_CLASS;
     RegisterClassExW(&swc);
 
+    HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+    HICON hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+
     WNDCLASSEXW mwc; memset(&mwc, 0, sizeof(mwc));
     mwc.cbSize = sizeof(mwc); mwc.style = CS_HREDRAW | CS_VREDRAW;
     mwc.lpfnWndProc = main_wndproc; mwc.hInstance = hInst;
+    mwc.hIcon = hIconBig;
+    mwc.hIconSm = hIconSm;
     mwc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     mwc.lpszMenuName = MAKEINTRESOURCEW(100);
     mwc.lpszClassName = MAIN_CLASS;

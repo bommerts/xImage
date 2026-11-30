@@ -415,7 +415,11 @@ int main(int argc, char **argv) {
     apply_linux_theme();
 
     g_ctx.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(g_ctx.win), "xImage 1.0");
+    gtk_window_set_title(GTK_WINDOW(g_ctx.win), "xImage " XIMAGE_VERSION_STR);
+    gtk_window_set_default_icon_name("ximage");
+    if (!gtk_window_set_icon_from_file(GTK_WINDOW(g_ctx.win), "/usr/share/icons/hicolor/256x256/apps/ximage.png", NULL)) {
+        gtk_window_set_icon_from_file(GTK_WINDOW(g_ctx.win), "assets/ximage-icon-256.png", NULL);
+    }
     gtk_window_set_default_size(GTK_WINDOW(g_ctx.win), g_ctx.settings.win_w, g_ctx.settings.win_h);
     if (g_ctx.settings.has_win_placement) gtk_window_move(GTK_WINDOW(g_ctx.win), g_ctx.settings.win_x, g_ctx.settings.win_y);
     if (g_ctx.settings.win_maximized) gtk_window_maximize(GTK_WINDOW(g_ctx.win));

@@ -84,7 +84,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.0"
+            VER="1.1"
           fi
           chmod +x packaging/debian/build_deb.sh
           bash packaging/debian/build_deb.sh "$VER" build/ximage amd64 dist
@@ -96,6 +96,7 @@ jobs:
           test -x /usr/bin/ximage
           test -f /usr/share/applications/ximage.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/ximage.svg
+          test -f /usr/share/icons/hicolor/256x256/apps/ximage.png
           dpkg -s ximage
 
       - name: Upload Debian Package Artifact

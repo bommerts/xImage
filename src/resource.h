@@ -1,6 +1,8 @@
 #ifndef XIMAGE_RESOURCE_H
 #define XIMAGE_RESOURCE_H
 
+#define IDI_APP_ICON            101
+
 #define IDM_FILE_OPEN           1001
 #define IDM_FILE_NEW_INSTANCE   1002
 #define IDM_FILE_SAVE           1003

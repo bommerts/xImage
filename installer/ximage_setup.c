@@ -16,7 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SETUP_VERSION_STR   L"1.0"
+#define SETUP_VERSION_STR   L"1.1"
+#define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
 
@@ -364,7 +365,7 @@ static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 GetWindowTextW(g_ui.ed_dir, dir, MAX_PATH);
                 if (!dir[0]) get_default_install_dir(dir, MAX_PATH);
                 if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_launch, err, 512)) {
-                    MessageBoxW(hwnd, L"xImage 1.0 has been installed successfully!", L"xImage 1.0 Setup", MB_OK | MB_ICONINFORMATION);
+                    MessageBoxW(hwnd, L"xImage " SETUP_VERSION_STR L" has been installed successfully!", L"xImage " SETUP_VERSION_STR L" Setup", MB_OK | MB_ICONINFORMATION);
                     DestroyWindow(hwnd);
                 } else {
                     MessageBoxW(hwnd, err, L"Installation Error", MB_OK | MB_ICONERROR);
@@ -408,9 +409,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     g_ui.opt_launch = true;
     init_ui_theme();
 
+    HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+    HICON hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+    HICON hIconHdr = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+
     WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
     wc.cbSize = sizeof(wc); wc.lpfnWndProc = setup_wndproc;
     wc.hInstance = hInst; wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hIcon = hIconBig; wc.hIconSm = hIconSm;
     wc.lpszClassName = SETUP_CLASS;
     RegisterClassExW(&wc);
 
@@ -418,17 +426,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, SETUP_CLASS, L"xImage 1.0 Setup",
+    HWND hwnd = CreateWindowExW(0, SETUP_CLASS, L"xImage " SETUP_VERSION_STR L" Setup",
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                 x, y, w, h, NULL, NULL, hInst, NULL);
     BOOL dark = g_ui.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 
-    HWND hdr = CreateWindowW(L"STATIC", L"Install xImage 1.0", WS_CHILD | WS_VISIBLE, 24, 20, 480, 32, hwnd, NULL, hInst, NULL);
+    HWND logo = CreateWindowW(L"STATIC", NULL, WS_CHILD | WS_VISIBLE | SS_ICON | SS_REALSIZEIMAGE,
+                              24, 20, 48, 48, hwnd, NULL, hInst, NULL);
+    SendMessageW(logo, STM_SETICON, (WPARAM)hIconHdr, 0);
+
+    HWND hdr = CreateWindowW(L"STATIC", L"Install xImage " SETUP_VERSION_STR, WS_CHILD | WS_VISIBLE, 84, 20, 420, 32, hwnd, NULL, hInst, NULL);
     SendMessageW(hdr, WM_SETFONT, (WPARAM)g_ui.font_title, TRUE);
 
     HWND sub = CreateWindowW(L"STATIC", L"Lightning-Fast Native Windows Image Viewer, Editor && Batch Converter",
-                             WS_CHILD | WS_VISIBLE, 24, 54, 480, 22, hwnd, NULL, hInst, NULL);
+                             WS_CHILD | WS_VISIBLE, 84, 54, 420, 22, hwnd, NULL, hInst, NULL);
     SendMessageW(sub, WM_SETFONT, (WPARAM)g_ui.font_ui, TRUE);
 
     HWND dlbl = CreateWindowW(L"STATIC", L"Installation Folder:", WS_CHILD | WS_VISIBLE, 24, 96, 200, 20, hwnd, NULL, hInst, NULL);
@@ -446,10 +458,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
                                      24, 166, 260, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, hInst, NULL);
     g_ui.chk_start   = CreateWindowW(L"BUTTON", L"Create Start Menu shortcut", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                      24, 196, 260, 24, hwnd, (HMENU)IDC_CHK_STARTMENU, hInst, NULL);
-    g_ui.chk_launch  = CreateWindowW(L"BUTTON", L"Launch xImage 1.0 after installation", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+    g_ui.chk_launch  = CreateWindowW(L"BUTTON", L"Launch xImage " SETUP_VERSION_STR L" after installation", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                      24, 226, 300, 24, hwnd, (HMENU)IDC_CHK_LAUNCH, hInst, NULL);
 
-    g_ui.btn_install = CreateWindowW(L"BUTTON", L"Install xImage 1.0", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+    g_ui.btn_install = CreateWindowW(L"BUTTON", L"Install xImage " SETUP_VERSION_STR, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                      256, 276, 152, 32, hwnd, (HMENU)IDC_BTN_INSTALL, hInst, NULL);
     CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                   418, 276, 86, 32, hwnd, (HMENU)IDC_BTN_CANCEL, hInst, NULL);
