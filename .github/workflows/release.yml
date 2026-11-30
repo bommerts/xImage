@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,25 +41,23 @@ jobs:
           rc /nologo /fo build/setup.res installer/setup.rc
           cl /nologo /TC /std:c17 /W3 /O2 /utf-8 installer/ximage_setup.c /Fo:build/ "/Fe:xImage-Setup-$ver.exe" /link build/setup.res /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib uuid.lib shlwapi.lib advapi32.lib dwmapi.lib
 
-          New-Item -ItemType Directory -Force dist/standard, dist/portable | Out-Null
+          New-Item -ItemType Directory -Force dist/standard, dist/portable, release-win | Out-Null
+          Copy-Item "xImage-Setup-$ver.exe" "release-win/xImage-Setup-$ver.exe"
           Copy-Item build/xImage.exe dist/standard/xImage.exe
           Copy-Item README.md dist/standard/README.md
-          Compress-Archive -Path dist/standard/* -DestinationPath "xImage-$ver-win-x64.zip" -Force
+          Compress-Archive -Path dist/standard/* -DestinationPath "release-win/xImage-$ver-win-x64.zip" -Force
 
           Copy-Item build/xImage.exe dist/portable/xImage.exe
           Copy-Item README.md dist/portable/README.md
           Set-Content -Path dist/portable/portable.txt -Value "xImage Portable Mode Enabled"
-          Compress-Archive -Path dist/portable/* -DestinationPath "xImage-$ver-portable-win-x64.zip" -Force
+          Compress-Archive -Path dist/portable/* -DestinationPath "release-win/xImage-$ver-portable-win-x64.zip" -Force
 
-      - name: Create GitHub Release (Windows)
+      - name: Upload Windows Release Artifacts
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            xImage-Setup-*.exe
-            xImage-*-win-x64.zip
-            xImage-*-portable-win-x64.zip
-          generate_release_notes: true
+          name: ximage-win
+          path: release-win/*
 
   build-linux-deb:
     runs-on: ubuntu-latest
@@ -105,9 +103,19 @@ jobs:
           name: ximage-deb
           path: dist/ximage_*_amd64.deb
 
-      - name: Attach Debian Package to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-windows, build-linux-deb ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ximage_*_amd64.deb
+          files: release-assets/*
           generate_release_notes: true
