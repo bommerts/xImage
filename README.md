@@ -20,20 +20,20 @@ A lightning-fast desktop image browser, full-screen viewer, editor, batch conver
 - **Complete Image Editor**: Multi-level Undo/Redo, **all 11 resampling algorithms** (Lanczos3, Lanczos2, Mitchell, Catmull-Rom, Bicubic, B-Spline, Bilinear, Hermite, Bell, Box, Nearest Neighbor), Crop Board with aspect/paper ratios, Rotate/Flip, Lighting, Colors (RGB/HSL/Brightness/Contrast/Gamma), Levels, 5-point Curves, Sharpen/Blur, Grayscale/Sepia/Negative/Auto Color/Auto Contrast, 6 Special Effects (Drop Shadow, Framing, Bump Map, Pencil Sketch, Oil Painting, Lens/Spherize), Clone Stamp, Healing Brush, Red-Eye Removal, Draw Board (Arrow, Line, Rect, Oval, Highlight, Text, Callout, Freehand), and side-by-side Save As quality & file-size comparison.
 - **Compare, Slideshow, Batch & Hardware Tools**: Side-by-side comparison of up to 4 images with synchronized zoom/pan, Musical Slideshow with **156 transition effects** and MP3/WMA/WAV music playback, Batch Convert & Batch Rename, Contact Sheet Builder (PNG/JPG/PDF), Artistic Photo Montage ("Wallpaper Anywhere" + Desktop Wallpaper setter), Email exporter, Page-Layout Print, WIA Scanner batch acquisition, Versatile Screen Capture (Full Screen, All Monitors, Active Window, Rectangular, Freehand Polygon), and External Editors (`E`).
 
-## Download & Install (v1.2)
+## Download & Install (v1.3)
 
 Grab the latest release from [GitHub Releases](https://github.com/bommerts/xImage/releases):
 
 ### Windows
-- **`xImage-Setup-1.2.exe`** — Native Windows Installer (creates Start Menu & Desktop shortcuts, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
-- **`xImage-1.2-win-x64.zip`** — Standalone executable archive.
-- **`xImage-1.2-portable-win-x64.zip`** — Portable USB edition (pre-configured with `portable.txt`).
+- **`xImage-Setup-1.3.exe`** — Native Windows Installer (creates Start Menu & Desktop shortcuts, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
+- **`xImage-1.3-win-x64.zip`** — Standalone executable archive.
+- **`xImage-1.3-portable-win-x64.zip`** — Portable USB edition (pre-configured with `portable.txt`).
 
 ### Debian / Ubuntu Linux
-- **`ximage_1.2_amd64.deb`** — Native Debian installer package (installs `/usr/bin/ximage`, desktop launcher, MIME image associations, and sunshine icon):
+- **`ximage_1.3_amd64.deb`** — Native Debian installer package (installs `/usr/bin/ximage`, desktop launcher, MIME image associations, and sunshine icon):
 
 ```bash
-sudo apt install ./ximage_1.2_amd64.deb
+sudo apt install ./ximage_1.3_amd64.deb
 ```
 
 ## Building from Source
@@ -57,5 +57,5 @@ sudo apt-get install -y build-essential cmake pkg-config libgtk-3-dev libcurl4-o
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/ximage_linux_tests
-bash packaging/debian/build_deb.sh 1.2 build/ximage amd64 dist
+bash packaging/debian/build_deb.sh 1.3 build/ximage amd64 dist
 ```

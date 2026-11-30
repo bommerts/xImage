@@ -690,6 +690,12 @@ void ximg_draw_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
+    if (dw == img->width && dh == img->height) {
+        SetDIBitsToDevice(hdc, dx, dy, (DWORD)dw, (DWORD)dh, 0, 0, 0, (UINT)img->height,
+                          img->bgra, &bmi, DIB_RGB_COLORS);
+        return;
+    }
+
     SetStretchBltMode(hdc, smooth ? HALFTONE : COLORONCOLOR);
     if (smooth) SetBrushOrgEx(hdc, 0, 0, NULL);
     StretchDIBits(hdc, dx, dy, dw, dh, 0, 0, img->width, img->height,

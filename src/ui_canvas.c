@@ -11,9 +11,15 @@
 
 typedef struct {
     XImage *img;
+    XImage *fast_mip; /* pre-downscaled preview copy for ultra-fast resizing */
     XAnimFrame *anim_frames;
     int anim_count;
     int anim_idx;
+
+    HDC buf_dc;
+    HBITMAP buf_bm;
+    HGDIOBJ buf_old;
+    int buf_w, buf_h;
 
     double zoom;
     double offset_x;
@@ -75,6 +81,43 @@ static POINT view_to_img(HWND hwnd, CanvasState *st, POINT vp) {
     return out;
 }
 
+static void canvas_ensure_backbuf(CanvasState *st, HDC hdc, int w, int h) {
+    if (st->buf_dc && st->buf_bm && st->buf_w >= w && st->buf_h >= h) return;
+    if (st->buf_dc && st->buf_old) SelectObject(st->buf_dc, st->buf_old);
+    if (st->buf_bm) { DeleteObject(st->buf_bm); st->buf_bm = NULL; }
+    if (!st->buf_dc) st->buf_dc = CreateCompatibleDC(hdc);
+    int nw = w + 128, nh = h + 128;
+    st->buf_bm = CreateCompatibleBitmap(hdc, nw, nh);
+    st->buf_old = SelectObject(st->buf_dc, st->buf_bm);
+    st->buf_w = nw;
+    st->buf_h = nh;
+}
+
+static void canvas_rebuild_mip(CanvasState *st) {
+    ximg_free(st->fast_mip);
+    st->fast_mip = NULL;
+    if (!st->img || !st->img->bgra) return;
+    if (st->img->width <= 960 && st->img->height <= 960) return;
+    double sc = 768.0 / (double)(st->img->width > st->img->height ? st->img->width : st->img->height);
+    int mw = (int)(st->img->width * sc); if (mw < 1) mw = 1;
+    int mh = (int)(st->img->height * sc); if (mh < 1) mh = 1;
+    /* Fast nearest/box downsample once when image is selected */
+    XImage *mip = ximg_create(mw, mh);
+    if (!mip) return;
+    for (int y = 0; y < mh; y++) {
+        int sy = (int)((int64_t)y * st->img->height / mh);
+        const uint8_t *srow = st->img->bgra + sy * st->img->stride;
+        uint8_t *drow = mip->bgra + y * mip->stride;
+        for (int x = 0; x < mw; x++) {
+            int sx = (int)((int64_t)x * st->img->width / mw);
+            const uint8_t *sp = srow + sx * 4;
+            uint8_t *dp = drow + x * 4;
+            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
+        }
+    }
+    st->fast_mip = mip;
+}
+
 static void paint_canvas(HWND hwnd, CanvasState *st) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(hwnd, &ps);
@@ -83,9 +126,8 @@ static void paint_canvas(HWND hwnd, CanvasState *st) {
     int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
     if (cw <= 0 || ch <= 0) { EndPaint(hwnd, &ps); return; }
 
-    HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP hbm = CreateCompatibleBitmap(hdc, cw, ch);
-    HGDIOBJ oldbm = SelectObject(mem, hbm);
+    canvas_ensure_backbuf(st, hdc, cw, ch);
+    HDC mem = st->buf_dc;
 
     HBRUSH bg = CreateSolidBrush(g_theme.canvas_bg);
     FillRect(mem, &rc, bg);
@@ -98,7 +140,9 @@ static void paint_canvas(HWND hwnd, CanvasState *st) {
         if (dw < 1) dw = 1; if (dh < 1) dh = 1;
         int dx = (int)((cw - dw) * 0.5 + st->offset_x);
         int dy = (int)((ch - dh) * 0.5 + st->offset_y);
-        ximg_draw_to_hdc(mem, st->img, dx, dy, dw, dh, g_settings.smooth_scaling);
+        const XImage *draw_src = (st->fast_mip && dw <= st->fast_mip->width && dh <= st->fast_mip->height)
+            ? st->fast_mip : st->img;
+        ximg_draw_to_hdc(mem, draw_src, dx, dy, dw, dh, g_settings.smooth_scaling);
 
         /* Magnifier loupe on hold */
         if (st->magnifying && g_settings.magnifier_enabled) {
@@ -186,9 +230,6 @@ static void paint_canvas(HWND hwnd, CanvasState *st) {
     }
 
     BitBlt(hdc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, oldbm);
-    DeleteObject(hbm);
-    DeleteDC(mem);
     EndPaint(hwnd, &ps);
 }
 
@@ -206,6 +247,10 @@ static LRESULT CALLBACK canvas_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         case WM_DESTROY:
             if (st) {
                 KillTimer(hwnd, ANIM_TIMER_ID);
+                if (st->buf_dc && st->buf_old) SelectObject(st->buf_dc, st->buf_old);
+                if (st->buf_bm) DeleteObject(st->buf_bm);
+                if (st->buf_dc) DeleteDC(st->buf_dc);
+                ximg_free(st->fast_mip);
                 ximg_free(st->img);
                 ximg_free_animation(st->anim_frames, st->anim_count);
                 free(st);
@@ -431,6 +476,7 @@ void xui_canvas_set_image(HWND hwnd, const XImage *img, bool fit) {
 
     ximg_free(st->img);
     st->img = img ? ximg_clone(img) : NULL;
+    canvas_rebuild_mip(st);
     if (fit) canvas_recalc_fit(hwnd, st);
     InvalidateRect(hwnd, NULL, FALSE);
 }

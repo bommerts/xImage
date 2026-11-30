@@ -7,9 +7,9 @@
 #include <stddef.h>
 
 #define XIMAGE_VERSION_MAJOR 1
-#define XIMAGE_VERSION_MINOR 2
+#define XIMAGE_VERSION_MINOR 3
 #define XIMAGE_VERSION_PATCH 0
-#define XIMAGE_VERSION_STR   L"1.2"
+#define XIMAGE_VERSION_STR   L"1.3"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16

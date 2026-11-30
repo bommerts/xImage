@@ -61,7 +61,15 @@ typedef struct {
     volatile LONG thumb_repaint_pending;
     volatile LONG vis_first_hint;
     volatile LONG vis_last_hint;
+    volatile LONG in_live_resize;
     bool last_was_maximized;
+
+    /* Reusable backbuffer & scroll cache for zero-stutter resizing */
+    HDC thumb_buf_dc;
+    HBITMAP thumb_buf_bm;
+    HGDIOBJ thumb_buf_old;
+    int thumb_buf_w, thumb_buf_h;
+    int last_sb_max, last_sb_page, last_sb_pos;
 } AppState;
 
 static AppState g_app;
@@ -129,6 +137,10 @@ static DWORD WINAPI thumb_worker_thread(LPVOID param) {
 
         for (;;) {
             if (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0) break;
+            if (InterlockedCompareExchange(&g_app.in_live_resize, 0, 0) != 0) {
+                Sleep(30);
+                continue;
+            }
 
             wchar_t path[MAX_PATH] = {0};
             int item_idx = -1;
@@ -762,9 +774,19 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc; GetClientRect(hwnd, &rc);
             int w = rc.right, h = rc.bottom;
-            HDC mem = CreateCompatibleDC(hdc);
-            HBITMAP bm = CreateCompatibleBitmap(hdc, w > 0 ? w : 1, h > 0 ? h : 1);
-            HGDIOBJ ob = SelectObject(mem, bm);
+            if (w <= 0 || h <= 0) { EndPaint(hwnd, &ps); return 0; }
+
+            if (!g_app.thumb_buf_dc || !g_app.thumb_buf_bm || g_app.thumb_buf_w < w || g_app.thumb_buf_h < h) {
+                if (g_app.thumb_buf_dc && g_app.thumb_buf_old) SelectObject(g_app.thumb_buf_dc, g_app.thumb_buf_old);
+                if (g_app.thumb_buf_bm) { DeleteObject(g_app.thumb_buf_bm); g_app.thumb_buf_bm = NULL; }
+                if (!g_app.thumb_buf_dc) g_app.thumb_buf_dc = CreateCompatibleDC(hdc);
+                int nw = w + 160, nh = h + 160;
+                g_app.thumb_buf_bm = CreateCompatibleBitmap(hdc, nw, nh);
+                g_app.thumb_buf_old = SelectObject(g_app.thumb_buf_dc, g_app.thumb_buf_bm);
+                g_app.thumb_buf_w = nw;
+                g_app.thumb_buf_h = nh;
+            }
+            HDC mem = g_app.thumb_buf_dc;
 
             FillRect(mem, &rc, g_theme.br_surface_bg);
 
@@ -773,18 +795,35 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             int total_rows = (g_app.vis_count + cols - 1) / cols;
             int content_h = total_rows * ch + 16;
 
-            SCROLLINFO si; memset(&si, 0, sizeof(si)); si.cbSize = sizeof(si);
-            si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
-            si.nMin = 0; si.nMax = content_h > h ? content_h : h;
-            si.nPage = (UINT)h;
-            if (g_app.scroll_y > si.nMax - (int)si.nPage) g_app.scroll_y = si.nMax - (int)si.nPage;
+            int sb_max = content_h > h ? content_h : h;
+            if (g_app.scroll_y > sb_max - h) g_app.scroll_y = sb_max - h;
             if (g_app.scroll_y < 0) g_app.scroll_y = 0;
-            si.nPos = g_app.scroll_y;
-            SetScrollInfo(hwnd, SB_VERT, &si, TRUE);
+            if (sb_max != g_app.last_sb_max || h != g_app.last_sb_page || g_app.scroll_y != g_app.last_sb_pos) {
+                SCROLLINFO si; memset(&si, 0, sizeof(si)); si.cbSize = sizeof(si);
+                si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+                si.nMin = 0; si.nMax = sb_max; si.nPage = (UINT)h; si.nPos = g_app.scroll_y;
+                SetScrollInfo(hwnd, SB_VERT, &si, TRUE);
+                g_app.last_sb_max = sb_max;
+                g_app.last_sb_page = h;
+                g_app.last_sb_pos = g_app.scroll_y;
+            }
 
             int first_row = g_app.scroll_y / ch;
             int last_row = (g_app.scroll_y + h) / ch + 1;
             bool need_worker = false;
+            bool live_resizing = (InterlockedCompareExchange(&g_app.in_live_resize, 0, 0) != 0);
+
+            /* Allocate shared GDI objects once per paint instead of per card */
+            HPEN pen_sel   = CreatePen(PS_SOLID, 2, g_theme.accent);
+            HPEN pen_norm  = CreatePen(PS_SOLID, 1, g_theme.border);
+            HBRUSH br_cbg  = CreateSolidBrush(g_theme.canvas_bg);
+            HBRUSH br_tag1 = CreateSolidBrush(g_theme.tag_badge);
+            HBRUSH br_tag0 = CreateSolidBrush(RGB(50, 55, 65));
+            HBRUSH br_star = CreateSolidBrush(RGB(20, 20, 25));
+            HBRUSH br_ftab = CreateSolidBrush(RGB(202, 138, 4));
+            HBRUSH br_fbod = CreateSolidBrush(RGB(234, 179, 8));
+            HBRUSH br_fhi  = CreateSolidBrush(RGB(250, 204, 21));
+            HGDIOBJ hollow = GetStockObject(HOLLOW_BRUSH);
 
             if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
             g_app.vis_first_hint = first_row * cols;
@@ -810,33 +849,26 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     bool sel = g_app.selected_flags[vi];
 
                     FillRect(mem, &card, sel ? g_theme.br_selection_bg : g_theme.br_panel_bg);
-                    HPEN bp = CreatePen(PS_SOLID, sel ? 2 : 1, sel ? g_theme.accent : g_theme.border);
-                    HGDIOBJ op = SelectObject(mem, bp);
-                    HGDIOBJ ob2 = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
+                    HGDIOBJ op = SelectObject(mem, sel ? pen_sel : pen_norm);
+                    HGDIOBJ ob2 = SelectObject(mem, hollow);
                     Rectangle(mem, card.left, card.top, card.right, card.bottom);
-                    SelectObject(mem, ob2); SelectObject(mem, op); DeleteObject(bp);
+                    SelectObject(mem, ob2); SelectObject(mem, op);
 
                     int img_box = g_settings.thumb_size;
                     RECT ibox = { card.left + 6, card.top + 6, card.right - 6, card.top + 6 + img_box - 10 };
-                    HBRUSH cbg = CreateSolidBrush(g_theme.canvas_bg);
-                    FillRect(mem, &ibox, cbg);
-                    DeleteObject(cbg);
+                    FillRect(mem, &ibox, br_cbg);
 
                     if (it->is_folder) {
                         int fw = (ibox.right - ibox.left) * 64 / 100;
                         int fh = (ibox.bottom - ibox.top) * 52 / 100;
                         int fx = ibox.left + ((ibox.right - ibox.left) - fw) / 2;
                         int fy = ibox.top + ((ibox.bottom - ibox.top) - fh) / 2 + 4;
-                        HBRUSH tab_b = CreateSolidBrush(RGB(202, 138, 4));
-                        HBRUSH body_b = CreateSolidBrush(RGB(234, 179, 8));
-                        HBRUSH hi_b = CreateSolidBrush(RGB(250, 204, 21));
                         RECT tab_r = { fx, fy - 11, fx + fw * 42 / 100, fy + 2 };
                         RECT body_r = { fx, fy, fx + fw, fy + fh };
                         RECT hi_r = { fx + 2, fy + 3, fx + fw - 2, fy + 7 };
-                        FillRect(mem, &tab_r, tab_b);
-                        FillRect(mem, &body_r, body_b);
-                        FillRect(mem, &hi_r, hi_b);
-                        DeleteObject(tab_b); DeleteObject(body_b); DeleteObject(hi_b);
+                        FillRect(mem, &tab_r, br_ftab);
+                        FillRect(mem, &body_r, br_fbod);
+                        FillRect(mem, &hi_r, br_fhi);
                     } else {
                         if (it->thumb) {
                             int bw = ibox.right - ibox.left - 4, bh = ibox.bottom - ibox.top - 4;
@@ -844,14 +876,13 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                             if ((double)bh / it->thumb->height < sc) sc = (double)bh / it->thumb->height;
                             int dw = (int)(it->thumb->width * sc), dh = (int)(it->thumb->height * sc);
                             if (dw < 1) dw = 1; if (dh < 1) dh = 1;
-                            ximg_draw_to_hdc(mem, it->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, true);
+                            ximg_draw_to_hdc(mem, it->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, !live_resizing);
                         } else if (!it->thumb_loaded) {
                             need_worker = true;
                             SelectObject(mem, g_theme.font_small);
                             SetTextColor(mem, g_theme.text_secondary);
                             DrawTextW(mem, L"...", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                         } else {
-                            /* Decoded as NULL (e.g. unsupported codec / SVG) -> show extension badge */
                             const wchar_t *ext = PathFindExtensionW(it->file_name);
                             SelectObject(mem, g_theme.font_bold);
                             SetTextColor(mem, g_theme.text_secondary);
@@ -860,8 +891,7 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
                         /* Tag checkbox badge */
                         RECT tag_rc = { card.left + 8, card.top + 8, card.left + 22, card.top + 22 };
-                        HBRUSH tb = CreateSolidBrush(it->is_tagged ? g_theme.tag_badge : RGB(50, 55, 65));
-                        FillRect(mem, &tag_rc, tb); DeleteObject(tb);
+                        FillRect(mem, &tag_rc, it->is_tagged ? br_tag1 : br_tag0);
                         if (it->is_tagged) {
                             SelectObject(mem, g_theme.font_small);
                             SetTextColor(mem, RGB(255, 255, 255));
@@ -873,8 +903,7 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                             wchar_t stars[8] = {0};
                             for (int s = 0; s < it->rating && s < 5; s++) stars[s] = L'*';
                             RECT sr = { ibox.right - 44, ibox.bottom - 16, ibox.right - 2, ibox.bottom - 2 };
-                            HBRUSH sb = CreateSolidBrush(RGB(20, 20, 25));
-                            FillRect(mem, &sr, sb); DeleteObject(sb);
+                            FillRect(mem, &sr, br_star);
                             SelectObject(mem, g_theme.font_bold);
                             SetTextColor(mem, RGB(251, 191, 36));
                             DrawTextW(mem, stars, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -899,12 +928,13 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 }
             }
             if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
-            if (need_worker && g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+            if (need_worker && !live_resizing && g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+
+            DeleteObject(pen_sel); DeleteObject(pen_norm); DeleteObject(br_cbg);
+            DeleteObject(br_tag1); DeleteObject(br_tag0); DeleteObject(br_star);
+            DeleteObject(br_ftab); DeleteObject(br_fbod); DeleteObject(br_fhi);
 
             BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
-            SelectObject(mem, ob);
-            DeleteObject(bm);
-            DeleteDC(mem);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -999,21 +1029,25 @@ static void layout_main_window(void) {
     int body_h = h - top_h - status_h;
     if (body_h < 100) body_h = 100;
 
-    MoveWindow(g_app.addr_edit, 770, 5, w - 825 > 100 ? w - 825 : 100, 24, TRUE);
-    HWND goBtn = GetDlgItem(g_app.hwnd, IDC_ADDR_GO);
-    if (goBtn) MoveWindow(goBtn, w - 48, 5, 42, 24, TRUE);
-
     int left_w = 320;
     int tree_h = body_h * 45 / 100;
     int hist_h = 135;
     int prev_h = body_h - tree_h - hist_h - 8;
     if (prev_h < 80) prev_h = 80;
 
-    MoveWindow(g_app.tree, 4, top_h, left_w - 6, tree_h, TRUE);
-    MoveWindow(g_app.preview_canvas, 4, top_h + tree_h + 4, left_w - 6, prev_h, TRUE);
-    MoveWindow(g_app.histogram, 4, top_h + tree_h + prev_h + 8, left_w - 6, hist_h, TRUE);
-    MoveWindow(g_app.thumb_grid, left_w + 4, top_h, w - left_w - 8, body_h, TRUE);
-    MoveWindow(g_app.statusbar, 0, h - status_h, w, status_h, TRUE);
+    HWND goBtn = GetDlgItem(g_app.hwnd, IDC_ADDR_GO);
+    HDWP dwp = BeginDeferWindowPos(7);
+    if (dwp) {
+        UINT fl = SWP_NOZORDER | SWP_NOACTIVATE;
+        dwp = DeferWindowPos(dwp, g_app.addr_edit, NULL, 770, 5, w - 825 > 100 ? w - 825 : 100, 24, fl);
+        if (goBtn) dwp = DeferWindowPos(dwp, goBtn, NULL, w - 48, 5, 42, 24, fl);
+        dwp = DeferWindowPos(dwp, g_app.tree, NULL, 4, top_h, left_w - 6, tree_h, fl);
+        dwp = DeferWindowPos(dwp, g_app.preview_canvas, NULL, 4, top_h + tree_h + 4, left_w - 6, prev_h, fl);
+        dwp = DeferWindowPos(dwp, g_app.histogram, NULL, 4, top_h + tree_h + prev_h + 8, left_w - 6, hist_h, fl);
+        dwp = DeferWindowPos(dwp, g_app.thumb_grid, NULL, left_w + 4, top_h, w - left_w - 8, body_h, fl);
+        dwp = DeferWindowPos(dwp, g_app.statusbar, NULL, 0, h - status_h, w, status_h, fl);
+        EndDeferWindowPos(dwp);
+    }
     InvalidateRect(g_app.statusbar, NULL, FALSE);
 }
 
@@ -1169,8 +1203,15 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             return 0;
 
+        case WM_ENTERSIZEMOVE:
+            InterlockedExchange(&g_app.in_live_resize, 1);
+            return 0;
+
         case WM_EXITSIZEMOVE:
+            InterlockedExchange(&g_app.in_live_resize, 0);
             save_window_placement(hwnd);
+            if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+            if (g_app.thumb_grid) InvalidateRect(g_app.thumb_grid, NULL, FALSE);
             return 0;
 
         case WM_CLOSE:
@@ -1772,6 +1813,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             if (g_app.thumb_evt) { CloseHandle(g_app.thumb_evt); g_app.thumb_evt = NULL; }
             if (g_app.thumb_cs_ready) { DeleteCriticalSection(&g_app.thumb_cs); g_app.thumb_cs_ready = false; }
+            if (g_app.thumb_buf_dc && g_app.thumb_buf_old) SelectObject(g_app.thumb_buf_dc, g_app.thumb_buf_old);
+            if (g_app.thumb_buf_bm) { DeleteObject(g_app.thumb_buf_bm); g_app.thumb_buf_bm = NULL; }
+            if (g_app.thumb_buf_dc) { DeleteDC(g_app.thumb_buf_dc); g_app.thumb_buf_dc = NULL; }
 
             if (g_app.mirror_fs) DestroyWindow(g_app.mirror_fs);
             tree_free_params(g_app.tree, TreeView_GetRoot(g_app.tree));
@@ -1879,7 +1923,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
                                        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
 
     WNDCLASSEXW mwc; memset(&mwc, 0, sizeof(mwc));
-    mwc.cbSize = sizeof(mwc); mwc.style = CS_HREDRAW | CS_VREDRAW;
+    mwc.cbSize = sizeof(mwc); mwc.style = 0;
     mwc.lpfnWndProc = main_wndproc; mwc.hInstance = hInst;
     mwc.hIcon = hIconBig;
     mwc.hIconSm = hIconSm;
@@ -1903,7 +1947,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         }
     }
 
-    HWND hwnd = CreateWindowExW(0, MAIN_CLASS, L"xImage", WS_OVERLAPPEDWINDOW,
+    HWND hwnd = CreateWindowExW(0, MAIN_CLASS, L"xImage", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 wx, wy, ww, wh, NULL, NULL, hInst, NULL);
     ShowWindow(hwnd, show_cmd);
     UpdateWindow(hwnd);

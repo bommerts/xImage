@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SETUP_VERSION_STR   L"1.2"
+#define SETUP_VERSION_STR   L"1.3"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
