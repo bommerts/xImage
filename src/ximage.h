@@ -260,6 +260,14 @@ typedef struct {
 
     int editor_count;
     XExternalEditor editors[XIMAGE_MAX_EDITORS];
+
+    /* Remembered main window placement */
+    bool has_win_placement;
+    int win_x;
+    int win_y;
+    int win_w;
+    int win_h;
+    bool win_maximized;
 } XSettings;
 
 typedef struct {

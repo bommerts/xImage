@@ -65,10 +65,15 @@ int main(void) {
     wchar_t pdata[MAX_PATH];
     xsettings_get_data_dir(pdata, MAX_PATH, dir);
     s.theme_mode = THEME_DARK;
+    s.has_win_placement = true;
+    s.win_x = 120; s.win_y = 80; s.win_w = 1520; s.win_h = 910; s.win_maximized = true;
     xsettings_save(&s, pdata);
     XSettings reloaded;
     xsettings_load(&reloaded, pdata);
     CHECK(reloaded.theme_mode == THEME_DARK, "Persisted theme reloaded cleanly");
+    CHECK(reloaded.has_win_placement && reloaded.win_x == 120 && reloaded.win_y == 80 &&
+          reloaded.win_w == 1520 && reloaded.win_h == 910 && reloaded.win_maximized,
+          "Persisted window size, position, and maximized state reloaded cleanly");
 
     /* 4. Metadata Database (Tags, Ratings, Custom Order, Rename) */
     xdb_init(pdata);

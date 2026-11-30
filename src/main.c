@@ -835,6 +835,26 @@ static void save_captured_and_select(XImage *cap) {
     navigate_to_folder(g_app.current_folder, out);
 }
 
+static void save_window_placement(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    WINDOWPLACEMENT wp;
+    memset(&wp, 0, sizeof(wp));
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd, &wp)) return;
+
+    int w = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    int h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    if (w < 480 || h < 360) return;
+
+    g_settings.has_win_placement = true;
+    g_settings.win_x = wp.rcNormalPosition.left;
+    g_settings.win_y = wp.rcNormalPosition.top;
+    g_settings.win_w = w;
+    g_settings.win_h = h;
+    g_settings.win_maximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+    xsettings_save(&g_settings, NULL);
+}
+
 static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     LRESULT mb_res = 0;
     if (xtheme_handle_menubar_msg(hwnd, msg, wp, lp, &mb_res)) return mb_res;
@@ -934,6 +954,18 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
         case WM_SIZE:
             layout_main_window();
+            if (IsWindowVisible(hwnd) && (wp == SIZE_MAXIMIZED || wp == SIZE_RESTORED)) {
+                save_window_placement(hwnd);
+            }
+            return 0;
+
+        case WM_EXITSIZEMOVE:
+            save_window_placement(hwnd);
+            return 0;
+
+        case WM_CLOSE:
+            save_window_placement(hwnd);
+            DestroyWindow(hwnd);
             return 0;
 
         case WM_SETTINGCHANGE:
@@ -1259,7 +1291,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
                     break;
                 }
-                case IDM_FILE_EXIT: DestroyWindow(hwnd); break;
+                case IDM_FILE_EXIT: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
 
                 case IDM_EDIT_UNDO: if (xsession_undo(&g_app.session)) refresh_preview_session(); break;
                 case IDM_EDIT_REDO: if (xsession_redo(&g_app.session)) refresh_preview_session(); break;
@@ -1618,9 +1650,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     mwc.lpszClassName = MAIN_CLASS;
     RegisterClassExW(&mwc);
 
+    int wx = CW_USEDEFAULT, wy = CW_USEDEFAULT, ww = 1340, wh = 840;
+    int show_cmd = nCmdShow;
+    if (g_settings.has_win_placement && g_settings.win_w >= 480 && g_settings.win_h >= 360) {
+        ww = g_settings.win_w;
+        wh = g_settings.win_h;
+        RECT saved_rc = { g_settings.win_x, g_settings.win_y, g_settings.win_x + ww, g_settings.win_y + wh };
+        if (MonitorFromRect(&saved_rc, MONITOR_DEFAULTTONULL) != NULL) {
+            wx = g_settings.win_x;
+            wy = g_settings.win_y;
+        }
+        if (g_settings.win_maximized) {
+            show_cmd = SW_SHOWMAXIMIZED;
+        }
+    }
+
     HWND hwnd = CreateWindowExW(0, MAIN_CLASS, L"xImage", WS_OVERLAPPEDWINDOW,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 1340, 840, NULL, NULL, hInst, NULL);
-    ShowWindow(hwnd, nCmdShow);
+                                wx, wy, ww, wh, NULL, NULL, hInst, NULL);
+    ShowWindow(hwnd, show_cmd);
     UpdateWindow(hwnd);
 
     /* Open command-line folder/file or last folder */

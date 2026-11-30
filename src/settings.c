@@ -60,6 +60,13 @@ void xsettings_init_defaults(XSettings *s) {
     wcscpy_s(s->editors[0].name, 64, L"Microsoft Paint");
     wcscpy_s(s->editors[0].exe_path, MAX_PATH, L"mspaint.exe");
     wcscpy_s(s->editors[0].args, 128, L"\"{file}\"");
+
+    s->has_win_placement = false;
+    s->win_x = CW_USEDEFAULT;
+    s->win_y = CW_USEDEFAULT;
+    s->win_w = 1340;
+    s->win_h = 840;
+    s->win_maximized = false;
 }
 
 bool xsettings_detect_portable(const wchar_t *app_dir) {
@@ -173,6 +180,17 @@ void xsettings_load(XSettings *s, const wchar_t *override_data_dir) {
             GetPrivateProfileStringW(L"Editors", k3, L"\"{file}\"", s->editors[i].args, 128, ini);
         }
     }
+
+    s->has_win_placement = GetPrivateProfileIntW(L"Window", L"HasPlacement", 0, ini) != 0;
+    if (s->has_win_placement) {
+        s->win_x = (int)GetPrivateProfileIntW(L"Window", L"X", CW_USEDEFAULT, ini);
+        s->win_y = (int)GetPrivateProfileIntW(L"Window", L"Y", CW_USEDEFAULT, ini);
+        s->win_w = (int)GetPrivateProfileIntW(L"Window", L"Width", 1340, ini);
+        s->win_h = (int)GetPrivateProfileIntW(L"Window", L"Height", 840, ini);
+        s->win_maximized = GetPrivateProfileIntW(L"Window", L"Maximized", 0, ini) != 0;
+        if (s->win_w < 640) s->win_w = 640;
+        if (s->win_h < 420) s->win_h = 420;
+    }
 }
 
 static void write_ini_int(const wchar_t *sec, const wchar_t *key, int val, const wchar_t *ini) {
@@ -237,6 +255,15 @@ void xsettings_save(const XSettings *s, const wchar_t *override_data_dir) {
         WritePrivateProfileStringW(L"Editors", k1, s->editors[i].name, ini);
         WritePrivateProfileStringW(L"Editors", k2, s->editors[i].exe_path, ini);
         WritePrivateProfileStringW(L"Editors", k3, s->editors[i].args, ini);
+    }
+
+    write_ini_int(L"Window", L"HasPlacement", s->has_win_placement ? 1 : 0, ini);
+    if (s->has_win_placement) {
+        write_ini_int(L"Window", L"X", s->win_x, ini);
+        write_ini_int(L"Window", L"Y", s->win_y, ini);
+        write_ini_int(L"Window", L"Width", s->win_w, ini);
+        write_ini_int(L"Window", L"Height", s->win_h, ini);
+        write_ini_int(L"Window", L"Maximized", s->win_maximized ? 1 : 0, ini);
     }
 }
 
