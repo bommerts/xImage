@@ -47,12 +47,12 @@ Installed-Size: $INSTALLED_SIZE
 Depends: $DEPENDS
 Maintainer: bommerts <https://github.com/bommerts/xImage>
 Homepage: https://github.com/bommerts/xImage
-Description: Fast pure C17 image browser, viewer, and editor
- xImage is a lightweight, 100% pure C17 desktop image viewer and editor
- inspired by FastStone Image Viewer. Features Light, Dark, and Follow System
- themes, remembered window size and position, live RGB+Luminance histogram,
- one-click magnifier loupe, 11 resampling algorithms, color and effect tools,
- and GitHub Releases update checks.
+Description: Lightning-fast image browser, viewer, and editor
+ xImage is a lightweight, lightning-fast desktop image viewer and editor
+ written in C and inspired by FastStone Image Viewer. Features Light, Dark,
+ and Follow System themes, remembered window size and position, live
+ RGB+Luminance histogram, one-click magnifier loupe, 11 resampling algorithms,
+ color and effect tools, and GitHub Releases update checks.
 EOF
 
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'

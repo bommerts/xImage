@@ -152,16 +152,16 @@ int main(void) {
     _snwprintf_s(pdf_p, MAX_PATH, _TRUNCATE, L"%s\\test.pdf", dir);
 
     CHECK(ximg_save(pat, jpg_p, 92), "Save JPEG via WIC");
-    CHECK(ximg_save(pat, tga_p, 100), "Save TGA native pure C");
-    CHECK(ximg_save(pat, pdf_p, 90), "Save PDF native pure C");
+    CHECK(ximg_save(pat, tga_p, 100), "Save TGA native");
+    CHECK(ximg_save(pat, pdf_p, 90), "Save PDF native");
 
     XImage *re_tga = ximg_load(tga_p, 0, false);
-    CHECK(re_tga && re_tga->width == 100 && re_tga->height == 80, "Reload TGA native pure C");
+    CHECK(re_tga && re_tga->width == 100 && re_tga->height == 80, "Reload TGA native");
     ximg_free(re_tga);
 
-    CHECK(xmeta_write_jpeg_comment_lossless(jpg_p, "Pure C lossless JPEG comment!"), "Write lossless JPEG comment");
+    CHECK(xmeta_write_jpeg_comment_lossless(jpg_p, "Lossless JPEG comment!"), "Write lossless JPEG comment");
     char com[256] = {0};
-    CHECK(xmeta_read_jpeg_comment(jpg_p, com, sizeof(com)) && strcmp(com, "Pure C lossless JPEG comment!") == 0,
+    CHECK(xmeta_read_jpeg_comment(jpg_p, com, sizeof(com)) && strcmp(com, "Lossless JPEG comment!") == 0,
           "Read lossless JPEG comment");
 
     /* 8. Batch Convert, Batch Rename, Contact Sheet, Montage & 156 Slideshow Transitions */
@@ -188,7 +188,7 @@ int main(void) {
 
     /* 9. GitHub Auto-Update JSON Parser & SemVer Comparison */
     const char *sample_json =
-        "{\"tag_name\":\"v2.3.4\",\"name\":\"xImage 2.3.4\",\"body\":\"Faster pure C\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.3.4\","
+        "{\"tag_name\":\"v2.3.4\",\"name\":\"xImage 2.3.4\",\"body\":\"Lightning-fast C release\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.3.4\","
         "\"assets\":[{\"name\":\"xImage-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-win-x64.zip\"}]}";
     XUpdateRelease rel;
     CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel), "Parse GitHub release JSON");
@@ -203,6 +203,6 @@ int main(void) {
     ximg_free(pat);
     CoUninitialize();
 
-    printf("xImage Pure C Test Suite: %d checks run, %d failed.\n", g_tests_run, g_tests_failed);
+    printf("xImage Test Suite: %d checks run, %d failed.\n", g_tests_run, g_tests_failed);
     return g_tests_failed == 0 ? 0 : 1;
 }

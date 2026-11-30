@@ -15,7 +15,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "bommerts\0"
-            VALUE "FileDescription", "xImage - Pure C Image Viewer & Editor\0"
+            VALUE "FileDescription", "xImage - Fast Native Image Viewer & Editor\0"
             VALUE "FileVersion", "1.0\0"
             VALUE "InternalName", "xImage\0"
             VALUE "OriginalFilename", "xImage.exe\0"
@@ -34,7 +34,7 @@ BEGIN
   "<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>\r\n"
   "<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"">\r\n"
   "  <assemblyIdentity version=""1.0.0.0"" processorArchitecture=""*"" name=""bommerts.xImage"" type=""win32""/>\r\n"
-  "  <description>xImage - Pure C Image Viewer</description>\r\n"
+  "  <description>xImage - Image Viewer &amp; Editor</description>\r\n"
   "  <dependency>\r\n"
   "    <dependentAssembly>\r\n"
   "      <assemblyIdentity type=""win32"" name=""Microsoft.Windows.Common-Controls"" version=""6.0.0.0"" processorArchitecture=""*"" publicKeyToken=""6595b64144ccf1df"" language=""*""/>\r\n"

@@ -1531,11 +1531,11 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     break;
                 case IDM_SET_ABOUT:
                     MessageBoxW(hwnd,
-                        L"xImage v" XIMAGE_VERSION_STR L" (Pure C17 Native Win32)\n\n"
-                        L"Full-featured Windows image browser, full-screen viewer, editor, batch converter, and slideshow studio inspired by FastStone Image Viewer.\n\n"
+                        L"xImage v" XIMAGE_VERSION_STR L"\n\n"
+                        L"Lightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio written in C and inspired by FastStone Image Viewer.\n\n"
                         L"- Light, Dark, and Follow System themes (default: Follow System)\n"
                         L"- GitHub Releases Auto-Update\n"
-                        L"- Zero external runtime dependencies",
+                        L"- Native C performance with zero external runtime dependencies",
                         L"About xImage", MB_OK | MB_ICONINFORMATION);
                     break;
             }

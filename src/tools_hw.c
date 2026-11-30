@@ -109,7 +109,7 @@ XImage *xcapture_freehand_polygon(const XImage *screen_img, const POINT *pts, in
     return dst;
 }
 
-/* ==================== WIA Scanner Acquisition (Pure C COM IDispatch) ==================== */
+/* ==================== WIA Scanner Acquisition (C COM IDispatch) ==================== */
 
 XImage *xscanner_acquire_page(HWND owner) {
     (void)owner;

@@ -54,6 +54,6 @@ int main(void) {
           "GitHub release .deb parser works");
 
     xl_img_free(im);
-    printf("xImage Linux Pure C Tests: %d checks run, %d failed.\n", g_run, g_fail);
+    printf("xImage Linux Tests: %d checks run, %d failed.\n", g_run, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

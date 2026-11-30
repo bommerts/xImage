@@ -427,7 +427,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     HWND hdr = CreateWindowW(L"STATIC", L"Install xImage 1.0", WS_CHILD | WS_VISIBLE, 24, 20, 480, 32, hwnd, NULL, hInst, NULL);
     SendMessageW(hdr, WM_SETFONT, (WPARAM)g_ui.font_title, TRUE);
 
-    HWND sub = CreateWindowW(L"STATIC", L"Pure C17 Native Windows Image Viewer, Editor && Batch Converter",
+    HWND sub = CreateWindowW(L"STATIC", L"Lightning-Fast Native Windows Image Viewer, Editor && Batch Converter",
                              WS_CHILD | WS_VISIBLE, 24, 54, 480, 22, hwnd, NULL, hInst, NULL);
     SendMessageW(sub, WM_SETFONT, (WPARAM)g_ui.font_ui, TRUE);
 

@@ -1125,7 +1125,7 @@ void xui_dlg_contact_sheet(HWND owner, const wchar_t **paths, int count, const w
     o.cols = 4; o.rows = 5; o.page_w = 1800; o.page_h = 2540; o.margin = 60; o.spacing = 28;
     o.bg_color = RGB(255,255,255); o.text_color = RGB(30,30,30);
     wcscpy_s(o.header, 128, L"xImage Contact Sheet");
-    wcscpy_s(o.footer, 128, L"Created with xImage (Pure C)");
+    wcscpy_s(o.footer, 128, L"Created with xImage");
     o.show_names = true; o.show_dims = true; o.drop_shadow = true;
 
     if (xcreate_save_contact_sheet(paths, count, &o, out)) {

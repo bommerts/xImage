@@ -29,17 +29,17 @@ set LIBS=user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib ole32.lib ol
 set CORE_SRC=src\settings.c src\theme.c src\img_core.c src\img_edit.c src\metadata.c src\batch.c src\slideshow_catalog.c src\tools_hw.c src\updater.c
 set UI_SRC=src\ui_canvas.c src\ui_histogram.c src\ui_fullscreen.c src\ui_dialogs.c src\main.c
 
-echo [2/4] Building xImage.exe v1.0 (Pure C17)...
+echo [2/4] Building xImage.exe v1.0...
 cl %CFLAGS% %CORE_SRC% %UI_SRC% /Fo:build\ /Fe:build\xImage.exe /link build\ximage.res /SUBSYSTEM:WINDOWS %LIBS%
 if errorlevel 1 exit /b 1
 
-echo [3/4] Building xImage-Setup-1.0.exe Installer (Pure C17)...
+echo [3/4] Building xImage-Setup-1.0.exe Installer...
 rc /nologo /fo build\setup.res installer\setup.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /std:c17 /W3 /O2 /utf-8 installer\ximage_setup.c /Fo:build\ /Fe:build\xImage-Setup-1.0.exe /link build\setup.res /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib uuid.lib shlwapi.lib advapi32.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 
-echo [4/4] Building ximage_tests.exe (Pure C17)...
+echo [4/4] Building ximage_tests.exe...
 cl %CFLAGS% %CORE_SRC% tests\ximage_tests.c /Fo:build\ /Fe:build\ximage_tests.exe /link /SUBSYSTEM:CONSOLE %LIBS%
 if errorlevel 1 exit /b 1
 
