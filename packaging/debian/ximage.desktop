@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=xImage
+GenericName=Image Viewer & Editor
+Comment=Fast, lightweight pure C17 image browser, viewer, and editor
+Exec=/usr/bin/ximage %F
+Icon=ximage
+Terminal=false
+Categories=Graphics;2DGraphics;Viewer;Photography;GTK;
+Keywords=image;viewer;photo;editor;histogram;magnifier;browser;
+MimeType=image/bmp;image/gif;image/jpeg;image/png;image/tiff;image/webp;image/x-icon;image/x-tga;image/x-pcx;image/svg+xml;
+StartupNotify=true
+StartupWMClass=ximage

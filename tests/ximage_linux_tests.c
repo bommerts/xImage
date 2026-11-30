@@ -1,0 +1,59 @@
+#include "linux/ximage_linux_core.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_run = 0, g_fail = 0;
+#define CHECK(c, m) do { g_run++; if (!(c)) { fprintf(stderr, "FAIL: %s\n", m); g_fail++; } } while (0)
+
+int main(void) {
+    XLSettings s;
+    xl_settings_defaults(&s);
+    CHECK(s.theme_mode == XTHEME_SYSTEM, "Linux defaults to Follow System theme");
+    CHECK(s.auto_update_enabled, "Linux defaults to Auto-Update enabled");
+
+    const char *dir = "/tmp/ximage_linux_test_cfg";
+    s.theme_mode = XTHEME_DARK;
+    s.has_win_placement = true;
+    s.win_x = 100; s.win_y = 60; s.win_w = 1440; s.win_h = 900; s.win_maximized = true;
+    xl_settings_save(&s, dir);
+    XLSettings r;
+    xl_settings_load(&r, dir);
+    CHECK(r.theme_mode == XTHEME_DARK && r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
+          "Linux settings & window placement persist cleanly");
+
+    XLImage *im = xl_img_create(80, 60);
+    for (int i = 0; i < 80 * 60; i++) { im->rgba[i*4+0]=220; im->rgba[i*4+1]=30; im->rgba[i*4+2]=30; im->rgba[i*4+3]=255; }
+
+    CHECK(XRESAMPLE_COUNT == 11, "11 resampling algorithms present");
+    for (int a = 0; a < XRESAMPLE_COUNT; a++) {
+        XLImage *rs = xl_resize(im, 40, 30, (XResampleAlg)a);
+        CHECK(rs && rs->width == 40 && rs->height == 30, "Resample works");
+        xl_img_free(rs);
+    }
+
+    XLHistogram h; xl_histogram(im, &h);
+    CHECK(h.unique_colors == 1 && h.total_pixels == 4800, "Exact unique color count");
+
+    XLImage *eye = xl_redeye_remove(im, 10, 10, 40, 40);
+    CHECK(eye && eye->rgba[(30*80 + 30)*4] < 140, "Red-eye removal works");
+    xl_img_free(eye);
+
+    for (int fx = 0; fx < XFX_COUNT; fx++) {
+        XLImage *fi = xl_special_fx(im, (XSpecialFx)fx, 6, 30);
+        CHECK(fi != NULL, "Special effect works");
+        xl_img_free(fi);
+    }
+
+    CHECK(xl_transition_count() >= 150, "150+ slideshow transitions");
+
+    const char *json = "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.0.0\","
+                       "\"assets\":[{\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.0.0/ximage_2.0_amd64.deb\"}]}";
+    XLUpdateRelease rel;
+    CHECK(xl_parse_github_release(json, 1, 0, 0, &rel) && rel.update_available && strcmp(rel.deb_name, "ximage_2.0_amd64.deb") == 0,
+          "GitHub release .deb parser works");
+
+    xl_img_free(im);
+    printf("xImage Linux Pure C Tests: %d checks run, %d failed.\n", g_run, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}
