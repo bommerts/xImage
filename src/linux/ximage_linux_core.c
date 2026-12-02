@@ -693,10 +693,14 @@ void xl_settings_data_dir(char *out, size_t cap, const char *override_app_dir) {
             return;
         }
     }
-    const char *xdg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
+#ifdef __APPLE__
+    snprintf(out, cap, "%s/Library/Application Support/xImage", home ? home : "/tmp");
+#else
+    const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) snprintf(out, cap, "%s/xImage", xdg);
     else snprintf(out, cap, "%s/.config/xImage", home ? home : "/tmp");
+#endif
     mkdir_p(out);
 }
 
@@ -824,11 +828,15 @@ bool xl_parse_github_release(const char *json, int cur_maj, int cur_min, int cur
     const char *scan = strstr(json, "\"assets\"");
     while (scan && (scan = strstr(scan, "\"browser_download_url\"")) != NULL) {
         char u[512] = {0};
-        if (jstr(scan, "browser_download_url", u, sizeof(u)) && strstr(u, ".deb")) {
-            snprintf(out->deb_url, sizeof(out->deb_url), "%s", u);
+        if (jstr(scan, "browser_download_url", u, sizeof(u))) {
             const char *sl = strrchr(u, '/');
-            snprintf(out->deb_name, sizeof(out->deb_name), "%s", sl ? sl + 1 : "ximage.deb");
-            break;
+            if (strstr(u, ".deb") && !out->deb_url[0]) {
+                snprintf(out->deb_url, sizeof(out->deb_url), "%s", u);
+                snprintf(out->deb_name, sizeof(out->deb_name), "%s", sl ? sl + 1 : "ximage.deb");
+            } else if (strstr(u, ".dmg") && !out->dmg_url[0]) {
+                snprintf(out->dmg_url, sizeof(out->dmg_url), "%s", u);
+                snprintf(out->dmg_name, sizeof(out->dmg_name), "%s", sl ? sl + 1 : "xImage.dmg");
+            }
         }
         scan += 22;
     }

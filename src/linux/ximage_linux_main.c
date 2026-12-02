@@ -3,6 +3,7 @@
 #include <gtk/gtk.h>
 #include <curl/curl.h>
 #include <dirent.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -499,8 +500,10 @@ int main(int argc, char **argv) {
     char start_dir[1024] = {0};
     char initial_file[1024] = {0};
     if (start && stat(start, &st_arg) == 0 && S_ISREG(st_arg.st_mode)) {
-        snprintf(initial_file, sizeof(initial_file), "%s", start);
-        snprintf(start_dir, sizeof(start_dir), "%s", start);
+        char resolved[PATH_MAX];
+        if (realpath(start, resolved)) snprintf(initial_file, sizeof(initial_file), "%s", resolved);
+        else snprintf(initial_file, sizeof(initial_file), "%s", start);
+        snprintf(start_dir, sizeof(start_dir), "%s", initial_file);
         char *sl = strrchr(start_dir, '/');
         if (sl) { if (sl == start_dir) sl[1] = 0; else *sl = 0; }
         else snprintf(start_dir, sizeof(start_dir), ".");

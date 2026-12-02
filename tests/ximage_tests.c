@@ -189,11 +189,40 @@ int main(void) {
     /* 9. GitHub Auto-Update JSON Parser & SemVer Comparison */
     const char *sample_json =
         "{\"tag_name\":\"v2.3.4\",\"name\":\"xImage 2.3.4\",\"body\":\"Lightning-fast C release\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.3.4\","
-        "\"assets\":[{\"name\":\"xImage-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-win-x64.zip\"}]}";
+        "\"assets\":["
+        "{\"name\":\"xImage-2.3.4-macos-universal.dmg\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-macos-universal.dmg\"},"
+        "{\"name\":\"xImage-2.3.4-portable-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-portable-win-x64.zip\"},"
+        "{\"name\":\"xImage-2.3.4-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-win-x64.zip\"},"
+        "{\"name\":\"xImage-Setup-2.3.4.exe\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4.exe\"},"
+        "{\"name\":\"ximage_2.3.4_amd64.deb\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage_2.3.4_amd64.deb\"}"
+        "]}";
     XUpdateRelease rel;
     CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel), "Parse GitHub release JSON");
     CHECK(rel.update_available && rel.major == 2 && rel.minor == 3 && rel.patch == 4, "Detect newer SemVer");
-    CHECK(strcmp(rel.asset_name, "xImage-win-x64.zip") == 0, "Extract release ZIP asset name");
+    CHECK(strcmp(rel.asset_name, "xImage-2.3.4-win-x64.zip") == 0, "Updater prefers standard Windows ZIP over portable/macOS/deb");
+
+    /* 9b. Path Normalization & Parent Folder Extraction (including in-place aliasing) */
+    {
+        wchar_t pbuf[MAX_PATH] = L"\"C:/Users/joefarrell/OneDrive - Farrell Specialty Foods/Pictures/Camera Roll/2026/\"";
+        CHECK(xsettings_normalize_path(pbuf, pbuf, MAX_PATH), "In-place path normalization succeeds");
+        CHECK(_wcsicmp(pbuf, L"C:\\Users\\joefarrell\\OneDrive - Farrell Specialty Foods\\Pictures\\Camera Roll\\2026") == 0,
+              "In-place normalized path preserves spaces, hyphens, and strips quotes/trailing slash");
+
+        wchar_t fbuf[MAX_PATH] = L"C:\\Users\\joefarrell\\OneDrive - Farrell Specialty Foods\\Pictures\\Camera Roll\\2026\\PXL_20261202_211953050.jpg";
+        wchar_t parent[MAX_PATH] = {0};
+        CHECK(xsettings_get_parent_dir(fbuf, parent, MAX_PATH), "Parent dir extraction succeeds for Explorer image path");
+        CHECK(_wcsicmp(parent, L"C:\\Users\\joefarrell\\OneDrive - Farrell Specialty Foods\\Pictures\\Camera Roll\\2026") == 0,
+              "Parent dir matches containing folder of opened image");
+
+        /* In-place parent extraction */
+        CHECK(xsettings_get_parent_dir(fbuf, fbuf, MAX_PATH), "In-place parent dir extraction succeeds");
+        CHECK(_wcsicmp(fbuf, parent) == 0, "In-place parent dir matches out-of-place result");
+
+        /* Drive root parent extraction */
+        wchar_t root_file[MAX_PATH] = L"C:\\photo.jpg";
+        CHECK(xsettings_get_parent_dir(root_file, root_file, MAX_PATH) && _wcsicmp(root_file, L"C:\\") == 0,
+              "Drive root file resolves to drive root folder");
+    }
 
     wchar_t script[MAX_PATH];
     CHECK(xupdate_create_apply_script(L"C:\\tmp\\xImage-win-x64.zip", dir, L"C:\\app\\xImage.exe", 99999, script, MAX_PATH),

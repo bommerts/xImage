@@ -91,51 +91,7 @@ static void join_path(wchar_t *out, size_t cap, const wchar_t *dir, const wchar_
 }
 
 static bool normalize_folder_path(const wchar_t *in, wchar_t *out, size_t cap) {
-    if (!in || !out || cap == 0) return false;
-    out[0] = 0;
-
-    /* Skip leading whitespace and quotes */
-    const wchar_t *s = in;
-    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n' || *s == L'"') s++;
-    wchar_t tmp[MAX_PATH] = {0};
-    wcscpy_s(tmp, MAX_PATH, s);
-
-    /* Trim trailing whitespace and quotes */
-    size_t len = wcslen(tmp);
-    while (len > 0 && (tmp[len - 1] == L' ' || tmp[len - 1] == L'\t' ||
-                       tmp[len - 1] == L'\r' || tmp[len - 1] == L'\n' || tmp[len - 1] == L'"')) {
-        tmp[--len] = 0;
-    }
-    if (len == 0) return false;
-
-    for (size_t i = 0; i < len; i++) {
-        if (tmp[i] == L'/') tmp[i] = L'\\';
-    }
-
-    wchar_t full[MAX_PATH] = {0};
-    DWORD n = GetFullPathNameW(tmp, MAX_PATH, full, NULL);
-    if (n > 0 && n < MAX_PATH) {
-        wcscpy_s(tmp, MAX_PATH, full);
-        len = wcslen(tmp);
-    }
-    wchar_t longp[MAX_PATH] = {0};
-    DWORD ln = GetLongPathNameW(tmp, longp, MAX_PATH);
-    if (ln > 0 && ln < MAX_PATH) {
-        wcscpy_s(tmp, MAX_PATH, longp);
-        len = wcslen(tmp);
-    }
-
-    /* Strip trailing backslash except for drive root like C:\ */
-    while (len > 3 && tmp[len - 1] == L'\\') {
-        tmp[--len] = 0;
-    }
-    if (len == 2 && tmp[1] == L':') {
-        tmp[2] = L'\\';
-        tmp[3] = 0;
-    }
-
-    wcscpy_s(out, cap, tmp);
-    return out[0] != 0;
+    return xsettings_normalize_path(in, out, cap);
 }
 
 static DWORD WINAPI thumb_worker_thread(LPVOID param) {
@@ -535,8 +491,7 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
         /* If user passed/typed a file path, open its containing folder and select it */
         wcscpy_s(sel_copy, MAX_PATH, norm_folder);
-        PathRemoveFileSpecW(norm_folder);
-        if (!normalize_folder_path(norm_folder, norm_folder, MAX_PATH)) return;
+        if (!xsettings_get_parent_dir(sel_copy, norm_folder, MAX_PATH)) return;
     }
 
     bool folder_changed = (_wcsicmp(g_app.current_folder, norm_folder) != 0);
@@ -594,11 +549,19 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
 
     apply_filter_and_sort();
 
+    wchar_t sel_norm[MAX_PATH] = {0};
+    if (sel_copy[0]) normalize_folder_path(sel_copy, sel_norm, MAX_PATH);
+    const wchar_t *sel_name = sel_norm[0] ? PathFindFileNameW(sel_norm) : NULL;
+
     int target_vis = -1;
     for (int i = 0; i < g_app.vis_count; i++) {
         XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
-        if (sel_copy[0] && _wcsicmp(it->file_path, sel_copy) == 0) { target_vis = i; break; }
-        if (!sel_copy[0] && !it->is_folder && target_vis < 0) target_vis = i;
+        if (sel_norm[0] && (_wcsicmp(it->file_path, sel_norm) == 0 ||
+                            (sel_name && sel_name[0] && !it->is_folder && _wcsicmp(it->file_name, sel_name) == 0))) {
+            target_vis = i;
+            break;
+        }
+        if (!sel_norm[0] && !it->is_folder && target_vis < 0) target_vis = i;
     }
     if (target_vis >= 0) {
         g_app.selected_vis = target_vis;
@@ -1495,10 +1458,21 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     SetForegroundWindow(hwnd);
                 } else {
                     wchar_t dir[MAX_PATH] = {0};
-                    wcscpy_s(dir, MAX_PATH, path);
-                    PathRemoveFileSpecW(dir);
-                    normalize_folder_path(dir, dir, MAX_PATH);
-                    navigate_to_folder(dir, path);
+                    xsettings_get_parent_dir(path, dir, MAX_PATH);
+
+                    /* Reset active browser filters so all sibling images in the opened file's folder are visible */
+                    if (g_app.filter_edit && GetWindowTextLengthW(g_app.filter_edit) > 0) {
+                        SetWindowTextW(g_app.filter_edit, L"");
+                    }
+                    if (g_app.chk_tagged && GetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA) != 1) {
+                        SetWindowLongPtrW(g_app.chk_tagged, GWLP_USERDATA, 1);
+                        InvalidateRect(g_app.chk_tagged, NULL, FALSE);
+                    }
+                    if (g_app.cmb_rating && SendMessageW(g_app.cmb_rating, CB_GETCURSEL, 0, 0) != 0) {
+                        SendMessageW(g_app.cmb_rating, CB_SETCURSEL, 0, 0);
+                    }
+
+                    if (dir[0]) navigate_to_folder(dir, path);
 
                     const wchar_t **all = (const wchar_t **)calloc((size_t)(g_app.vis_count + 2), sizeof(wchar_t *));
                     const wchar_t *target_name = PathFindFileNameW(path);
@@ -1518,7 +1492,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         start = n;
                         all[n++] = path;
                     }
-                    xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder, NULL);
+                    xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder[0] ? g_app.current_folder : dir, NULL);
                     free(all);
 
                     MSG qm;
@@ -1529,14 +1503,22 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     if (!g_app.pending_open_path[0]) {
                         wchar_t last_viewed[MAX_PATH] = {0};
                         xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
-                        navigate_to_folder(g_app.current_folder, last_viewed[0] ? last_viewed : path);
+                        const wchar_t *target_dir = g_app.current_folder[0] ? g_app.current_folder : dir;
+                        if (target_dir[0]) {
+                            navigate_to_folder(target_dir, last_viewed[0] ? last_viewed : path);
+                        }
                         if (!IsWindowVisible(hwnd)) {
                             ShowWindow(hwnd, g_app.pending_show_cmd ? g_app.pending_show_cmd : SW_SHOWNORMAL);
                             UpdateWindow(hwnd);
                         } else if (IsIconic(hwnd)) {
                             ShowWindow(hwnd, SW_RESTORE);
                         }
+                        if (g_app.selected_vis >= 0) {
+                            ensure_vis_item_visible(g_app.selected_vis);
+                            InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+                        }
                         SetForegroundWindow(hwnd);
+                        if (g_app.thumb_grid) SetFocus(g_app.thumb_grid);
                     }
                 }
             }
@@ -2186,9 +2168,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
                 wcscpy_s(start_folder, MAX_PATH, cli_arg);
             } else {
                 wcscpy_s(start_file, MAX_PATH, cli_arg);
-                wcscpy_s(start_folder, MAX_PATH, cli_arg);
-                PathRemoveFileSpecW(start_folder);
-                normalize_folder_path(start_folder, start_folder, MAX_PATH);
+                xsettings_get_parent_dir(cli_arg, start_folder, MAX_PATH);
             }
         }
     }

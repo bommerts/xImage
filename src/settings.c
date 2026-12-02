@@ -18,6 +18,71 @@ static void get_exe_dir(wchar_t *out_dir, size_t cap) {
     PathRemoveFileSpecW(out_dir);
 }
 
+bool xsettings_normalize_path(const wchar_t *in, wchar_t *out, size_t cap) {
+    if (!in || !out || cap == 0) return false;
+
+    /* Read and trim into a local buffer before touching out so in-place calls (in == out) are safe */
+    const wchar_t *s = in;
+    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n' || *s == L'"') s++;
+
+    wchar_t tmp[MAX_PATH] = {0};
+    wcsncpy_s(tmp, MAX_PATH, s, _TRUNCATE);
+
+    /* Trim trailing whitespace and quotes */
+    size_t len = wcslen(tmp);
+    while (len > 0 && (tmp[len - 1] == L' ' || tmp[len - 1] == L'\t' ||
+                       tmp[len - 1] == L'\r' || tmp[len - 1] == L'\n' || tmp[len - 1] == L'"')) {
+        tmp[--len] = 0;
+    }
+    if (len == 0) {
+        out[0] = 0;
+        return false;
+    }
+
+    for (size_t i = 0; i < len; i++) {
+        if (tmp[i] == L'/') tmp[i] = L'\\';
+    }
+
+    wchar_t full[MAX_PATH] = {0};
+    DWORD n = GetFullPathNameW(tmp, MAX_PATH, full, NULL);
+    if (n > 0 && n < MAX_PATH) {
+        wcsncpy_s(tmp, MAX_PATH, full, _TRUNCATE);
+        len = wcslen(tmp);
+    }
+    wchar_t longp[MAX_PATH] = {0};
+    DWORD ln = GetLongPathNameW(tmp, longp, MAX_PATH);
+    if (ln > 0 && ln < MAX_PATH) {
+        wcsncpy_s(tmp, MAX_PATH, longp, _TRUNCATE);
+        len = wcslen(tmp);
+    }
+
+    /* Strip trailing backslash except for drive root like C:\ */
+    while (len > 3 && tmp[len - 1] == L'\\') {
+        tmp[--len] = 0;
+    }
+    if (len == 2 && tmp[1] == L':') {
+        tmp[2] = L'\\';
+        tmp[3] = 0;
+    }
+
+    wcsncpy_s(out, cap, tmp, _TRUNCATE);
+    return out[0] != 0;
+}
+
+bool xsettings_get_parent_dir(const wchar_t *file_path, wchar_t *out_dir, size_t cap) {
+    if (!out_dir || cap == 0) return false;
+    wchar_t tmp[MAX_PATH] = {0};
+    if (!xsettings_normalize_path(file_path, tmp, MAX_PATH)) {
+        out_dir[0] = 0;
+        return false;
+    }
+    if (!PathRemoveFileSpecW(tmp) || !tmp[0]) {
+        out_dir[0] = 0;
+        return false;
+    }
+    return xsettings_normalize_path(tmp, out_dir, cap);
+}
+
 void xsettings_init_defaults(XSettings *s) {
     memset(s, 0, sizeof(*s));
     s->theme_mode = THEME_SYSTEM; /* Follow System by default */

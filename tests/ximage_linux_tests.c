@@ -48,10 +48,15 @@ int main(void) {
     CHECK(xl_transition_count() >= 150, "150+ slideshow transitions");
 
     const char *json = "{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.0.0\","
-                       "\"assets\":[{\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.0.0/ximage_2.0_amd64.deb\"}]}";
+                       "\"assets\":["
+                       "{\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.0.0/xImage-2.0.0-macos-universal.dmg\"},"
+                       "{\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.0.0/ximage_2.0_amd64.deb\"}"
+                       "]}";
     XLUpdateRelease rel;
-    CHECK(xl_parse_github_release(json, 1, 0, 0, &rel) && rel.update_available && strcmp(rel.deb_name, "ximage_2.0_amd64.deb") == 0,
-          "GitHub release .deb parser works");
+    CHECK(xl_parse_github_release(json, 1, 0, 0, &rel) && rel.update_available &&
+          strcmp(rel.deb_name, "ximage_2.0_amd64.deb") == 0 &&
+          strcmp(rel.dmg_name, "xImage-2.0.0-macos-universal.dmg") == 0,
+          "GitHub release .deb and .dmg parser works");
 
     xl_img_free(im);
     printf("xImage Linux Tests: %d checks run, %d failed.\n", g_run, g_fail);

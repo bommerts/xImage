@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 2
-#define XIMAGE_VERSION_STR   L"1.4.2"
+#define XIMAGE_VERSION_PATCH 3
+#define XIMAGE_VERSION_STR   L"1.4.3"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -411,6 +411,8 @@ extern XTheme g_theme;
 extern XEffectiveTheme g_effective_theme;
 
 /* ==================== settings.c ==================== */
+bool xsettings_normalize_path(const wchar_t *in, wchar_t *out, size_t cap);
+bool xsettings_get_parent_dir(const wchar_t *file_path, wchar_t *out_dir, size_t cap);
 void xsettings_init_defaults(XSettings *s);
 bool xsettings_detect_portable(const wchar_t *app_dir);
 void xsettings_get_data_dir(wchar_t *out_dir, size_t cap, const wchar_t *override_app_dir);

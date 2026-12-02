@@ -56,6 +56,15 @@ static bool ends_with_ci(const char *s, const char *suffix) {
     return _stricmp(s + sl - su, suffix) == 0;
 }
 
+static bool contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        if (_strnicmp(p, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
 bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat, XUpdateRelease *out_rel) {
     if (!json || !out_rel) return false;
     memset(out_rel, 0, sizeof(*out_rel));
@@ -64,20 +73,31 @@ bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int 
     json_extract_string(json, "body", out_rel->notes, sizeof(out_rel->notes));
     json_extract_string(json, "html_url", out_rel->html_url, sizeof(out_rel->html_url));
 
-    /* Find preferred .zip or .exe asset inside "assets" array */
+    /* Prefer the standard Windows .zip (non-portable), falling back to Windows .exe or any .zip */
     const char *assets = strstr(json, "\"assets\"");
     if (assets) {
+        int best_rank = -1;
         const char *scan = assets;
         while ((scan = strstr(scan, "\"browser_download_url\"")) != NULL) {
             char url[512] = {0};
             if (json_extract_string(scan, "browser_download_url", url, sizeof(url))) {
-                if (ends_with_ci(url, ".zip") || ends_with_ci(url, ".exe")) {
+                const char *slash = strrchr(url, '/');
+                const char *name = slash ? slash + 1 : "xImage-update.zip";
+                bool is_zip = ends_with_ci(url, ".zip");
+                bool is_exe = ends_with_ci(url, ".exe");
+                bool is_win = contains_ci(name, "win") || is_exe;
+                bool is_portable = contains_ci(name, "portable");
+
+                int rank = -1;
+                if (is_zip && is_win && !is_portable) rank = 4;
+                else if (is_exe) rank = 3;
+                else if (is_zip && is_win) rank = 2;
+                else if (is_zip && !is_portable) rank = 1;
+
+                if (rank > best_rank) {
+                    best_rank = rank;
                     strcpy_s(out_rel->asset_url, sizeof(out_rel->asset_url), url);
-                    const char *slash = strrchr(url, '/');
-                    strcpy_s(out_rel->asset_name, sizeof(out_rel->asset_name), slash ? slash + 1 : "xImage-update.zip");
-                    if (strstr(out_rel->asset_name, "win") && ends_with_ci(out_rel->asset_name, ".zip")) {
-                        break;
-                    }
+                    strcpy_s(out_rel->asset_name, sizeof(out_rel->asset_name), name);
                 }
             }
             scan += 22;

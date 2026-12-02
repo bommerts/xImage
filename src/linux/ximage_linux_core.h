@@ -7,8 +7,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 2
-#define XIMAGE_VERSION_STR   "1.4.2"
+#define XIMAGE_VERSION_PATCH 3
+#define XIMAGE_VERSION_STR   "1.4.3"
 #define XIMAGE_MAX_HISTORY   25
 
 typedef enum {
@@ -85,6 +85,8 @@ typedef struct {
     char html_url[256];
     char deb_url[512];
     char deb_name[128];
+    char dmg_url[512];
+    char dmg_name[128];
     bool update_available;
 } XLUpdateRelease;
 

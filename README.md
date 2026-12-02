@@ -4,12 +4,12 @@
 
 # xImage
 
-A lightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio inspired by **FastStone Image Viewer** — with native **Windows** and **Debian / Ubuntu Linux** installers.
+A lightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio inspired by **FastStone Image Viewer**, with native **Windows**, **macOS**, and **Debian / Ubuntu Linux** installers.
 
-- **Written in C for Speed** — compiled directly to native machine code (`xImage.exe` on Windows using Win32, WIC, DWM, WinHTTP, WIA, WinMM, and GDI; `ximage` on Linux using GTK3, Cairo, GdkPixbuf, and libcurl) for instant startup, low memory usage, and lightning-fast image browsing and editing with zero heavy runtime overhead.
-- **Light, Dark, and Follow System Themes** — follows your system theme by default (`AppsUseLightTheme` + live `WM_SETTINGCHANGE` + DWM dark chrome on Windows; GNOME/GTK dark theme preference on Linux).
-- **Remembers Window Size & Position** — automatically restores window dimensions, position, and maximized state across launches.
-- **GitHub Releases Auto-Update** — checks `bommerts/xImage` when auto-update is enabled and downloads/notifies on new releases.
+- **Written in C for Speed**: compiled directly to native machine code (`xImage.exe` on Windows using Win32, WIC, DWM, WinHTTP, WIA, WinMM, and GDI; `xImage.app` on macOS using Cocoa, CoreGraphics, ImageIO, and libcurl; `ximage` on Linux using GTK3, Cairo, GdkPixbuf, and libcurl) for instant startup, low memory usage, and fast image browsing and editing with zero heavy runtime overhead.
+- **Light, Dark, and Follow System Themes**: follows your system theme by default (`AppsUseLightTheme` + live `WM_SETTINGCHANGE` + DWM dark chrome on Windows; native `NSAppearance` on macOS; GNOME/GTK dark theme preference on Linux).
+- **Remembers Window Size & Position**: automatically restores window dimensions, position, and maximized state across launches.
+- **GitHub Releases Auto-Update**: checks `bommerts/xImage` when auto-update is enabled and downloads/notifies on new releases.
 
 ## Feature Highlights
 
@@ -20,20 +20,23 @@ A lightning-fast desktop image browser, full-screen viewer, editor, batch conver
 - **Complete Image Editor**: Multi-level Undo/Redo, **all 11 resampling algorithms** (Lanczos3, Lanczos2, Mitchell, Catmull-Rom, Bicubic, B-Spline, Bilinear, Hermite, Bell, Box, Nearest Neighbor), Crop Board with aspect/paper ratios, Rotate/Flip, Lighting, Colors (RGB/HSL/Brightness/Contrast/Gamma), Levels, 5-point Curves, Sharpen/Blur, Grayscale/Sepia/Negative/Auto Color/Auto Contrast, 6 Special Effects (Drop Shadow, Framing, Bump Map, Pencil Sketch, Oil Painting, Lens/Spherize), Clone Stamp, Healing Brush, Red-Eye Removal, Draw Board (Arrow, Line, Rect, Oval, Highlight, Text, Callout, Freehand), and side-by-side Save As quality & file-size comparison.
 - **Compare, Slideshow, Batch & Hardware Tools**: Side-by-side comparison of up to 4 images with synchronized zoom/pan, Musical Slideshow with **156 transition effects** and MP3/WMA/WAV music playback, Batch Convert & Batch Rename, Contact Sheet Builder (PNG/JPG/PDF), Artistic Photo Montage ("Wallpaper Anywhere" + Desktop Wallpaper setter), Email exporter, Page-Layout Print, WIA Scanner batch acquisition, Versatile Screen Capture (Full Screen, All Monitors, Active Window, Rectangular, Freehand Polygon), and External Editors (`E`).
 
-## Download & Install (v1.4.2)
+## Download & Install (v1.4.3)
 
 Grab the latest release from [GitHub Releases](https://github.com/bommerts/xImage/releases):
 
 ### Windows
-- **`xImage-Setup-1.4.2.exe`** — Native Windows Installer (creates Start Menu & Desktop shortcuts, registers image file associations for Explorer "Open with" & Windows Default Apps, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
-- **`xImage-1.4.2-win-x64.zip`** — Standalone executable archive.
-- **`xImage-1.4.2-portable-win-x64.zip`** — Portable USB edition (pre-configured with `portable.txt`).
+- **`xImage-Setup-1.4.3.exe`**: Native Windows Installer (creates Start Menu & Desktop shortcuts, registers image file associations for Explorer "Open with" & Windows Default Apps, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
+- **`xImage-1.4.3-win-x64.zip`**: Standalone executable archive.
+- **`xImage-Portable-1.4.3-win-x64.zip`**: Portable USB edition (pre-configured with `portable.txt`).
+
+### macOS (Apple Silicon & Intel)
+- **`xImage-1.4.3-macos-universal.dmg`**: Universal 2 macOS disk image (`arm64` + `x86_64`). Open the `.dmg` and drag `xImage.app` into `Applications`.
 
 ### Debian / Ubuntu Linux
-- **`ximage_1.4.2_amd64.deb`** — Native Debian installer package (installs `/usr/bin/ximage`, desktop launcher, MIME image associations, and sunshine icon):
+- **`ximage_1.4.3_amd64.deb`**: Native Debian installer package (installs `/usr/bin/ximage`, desktop launcher, MIME image associations, and sunshine icon):
 
 ```bash
-sudo apt install ./ximage_1.4.2_amd64.deb
+sudo apt install ./ximage_1.4.3_amd64.deb
 ```
 
 ## Building from Source
@@ -51,11 +54,19 @@ cmake --build build --config Release
 .\build\Release\xImage.exe
 ```
 
+### macOS
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+cmake --build build -j
+./build/ximage_macos_tests
+bash packaging/macos/build_dmg.sh 1.4.3 build/xImage dist
+```
+
 ### Debian / Ubuntu Linux
 ```bash
 sudo apt-get install -y build-essential cmake pkg-config libgtk-3-dev libcurl4-openssl-dev dpkg-dev
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/ximage_linux_tests
-bash packaging/debian/build_deb.sh 1.4.2 build/ximage amd64 dist
+bash packaging/debian/build_deb.sh 1.4.3 build/ximage amd64 dist
 ```

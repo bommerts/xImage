@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(xImage VERSION 1.4.2 LANGUAGES C)
+project(xImage VERSION 1.4.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -68,6 +68,33 @@ if(WIN32)
     endif()
 
     add_test(NAME xImageCoreTests COMMAND ximage_tests)
+elseif(APPLE)
+    add_executable(xImage
+        src/linux/ximage_linux_core.c
+        src/macos/ximage_macos_main.c
+    )
+    target_include_directories(xImage PRIVATE src)
+    target_compile_definitions(xImage PRIVATE _DARWIN_C_SOURCE)
+    target_compile_options(xImage PRIVATE -Wall -Wextra -O2)
+    target_link_libraries(xImage PRIVATE
+        "-framework Cocoa"
+        "-framework CoreGraphics"
+        "-framework ImageIO"
+        "-framework CoreFoundation"
+        curl
+        m
+    )
+
+    add_executable(ximage_macos_tests
+        src/linux/ximage_linux_core.c
+        tests/ximage_linux_tests.c
+    )
+    target_include_directories(ximage_macos_tests PRIVATE src)
+    target_compile_definitions(ximage_macos_tests PRIVATE _DARWIN_C_SOURCE)
+    target_compile_options(ximage_macos_tests PRIVATE -Wall -Wextra -O2)
+    target_link_libraries(ximage_macos_tests PRIVATE m)
+
+    add_test(NAME xImageMacOSCoreTests COMMAND ximage_macos_tests)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK3 REQUIRED gtk+-3.0)
