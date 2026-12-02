@@ -136,10 +136,6 @@ static inline void msg_void_rect(id o, const char *s, CGRect r) {
     ((void (*)(id, SEL, CGRect))objc_msgSend)(o, sel(s), r);
 }
 
-static inline void msg_void_rect_bool(id o, const char *s, CGRect r, BOOL b) {
-    ((void (*)(id, SEL, CGRect, BOOL))objc_msgSend)(o, sel(s), r, b);
-}
-
 static inline void msg_void_rect_id(id o, const char *s, CGRect r, id a) {
     ((void (*)(id, SEL, CGRect, id))objc_msgSend)(o, sel(s), r, a);
 }
