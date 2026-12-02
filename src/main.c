@@ -51,6 +51,8 @@ typedef struct {
 
     wchar_t current_folder[MAX_PATH];
     wchar_t tree_root[MAX_PATH];
+    bool tree_syncing;
+    bool tree_user_nav;
 
     XBrowserItem *all_items;
     int all_count;
@@ -904,6 +906,9 @@ static uint32_t hash_wstr_ci(const wchar_t *s) {
     return h;
 }
 
+static void tree_sync_to_folder(const wchar_t *folder);
+static void tree_ensure_sel_visible(void);
+
 static void navigate_to_folder_ex(const wchar_t *folder, const wchar_t *select_file, bool load_preview) {
     wchar_t norm_folder[MAX_PATH] = {0};
     wchar_t sel_copy[MAX_PATH] = {0};
@@ -930,6 +935,11 @@ static void navigate_to_folder_ex(const wchar_t *folder, const wchar_t *select_f
         xsettings_save(&g_settings, NULL);
     }
     SetWindowTextW(g_app.addr_edit, norm_folder);
+    {
+        wchar_t wtitle[MAX_PATH + 32];
+        _snwprintf_s(wtitle, MAX_PATH + 32, _TRUNCATE, L"xImage - %s", norm_folder);
+        SetWindowTextW(g_app.hwnd, wtitle);
+    }
 
     /* Fast directory enumeration via FindFirstFileExW (skips 8.3 names, uses large kernel fetch) */
     int cap = 128;
@@ -1075,6 +1085,9 @@ static void navigate_to_folder_ex(const wchar_t *folder, const wchar_t *select_f
         refresh_preview_session();
     }
     thumb_wake_workers();
+    if (!g_app.tree_user_nav) {
+        tree_sync_to_folder(norm_folder);
+    }
     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
 }
 
@@ -1083,6 +1096,80 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
 }
 
 /* ==================== Folder Tree Helpers ==================== */
+
+typedef DWORD (WINAPI *PFN_WNetGetConnectionW)(LPCWSTR, LPWSTR, LPDWORD);
+
+static bool query_network_drive_remote(wchar_t letter, wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    out[0] = 0;
+
+    /* Fast local registry lookup first (never stalls on offline shares) */
+    wchar_t reg_path[32];
+    _snwprintf_s(reg_path, 32, _TRUNCATE, L"Network\\%c", letter);
+    HKEY hKey = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, reg_path, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        DWORD type = 0, cb = (DWORD)(cap * sizeof(wchar_t));
+        LONG rc = RegQueryValueExW(hKey, L"RemotePath", NULL, &type, (LPBYTE)out, &cb);
+        RegCloseKey(hKey);
+        if (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && out[0]) {
+            out[cap - 1] = 0;
+            return true;
+        }
+        out[0] = 0;
+    }
+
+    /* Fallback to WNetGetConnectionW for non-persistent mapped drives */
+    static PFN_WNetGetConnectionW pWNetGetConnectionW = NULL;
+    static bool mpr_tried = false;
+    if (!mpr_tried) {
+        mpr_tried = true;
+        HMODULE hmpr = LoadLibraryW(L"mpr.dll");
+        if (hmpr) {
+            pWNetGetConnectionW = (PFN_WNetGetConnectionW)GetProcAddress(hmpr, "WNetGetConnectionW");
+        }
+    }
+    if (pWNetGetConnectionW) {
+        wchar_t local[4] = { letter, L':', 0 };
+        DWORD len = (DWORD)cap;
+        DWORD rc = pWNetGetConnectionW(local, out, &len);
+        if ((rc == NO_ERROR || rc == ERROR_CONNECTION_UNAVAIL) && out[0]) {
+            out[cap - 1] = 0;
+            return true;
+        }
+        out[0] = 0;
+    }
+    return false;
+}
+
+static void tree_format_drive_label(const wchar_t *root, wchar_t *out, size_t cap) {
+    if (!root || !out || cap == 0) return;
+    UINT dt = GetDriveTypeW(root);
+    if (dt == DRIVE_REMOTE) {
+        wchar_t remote[MAX_PATH] = {0};
+        if (query_network_drive_remote(root[0], remote, MAX_PATH)) {
+            _snwprintf_s(out, cap, _TRUNCATE, L"%s (%s)", root, remote);
+            return;
+        }
+        wcscpy_s(out, cap, root);
+        return;
+    }
+    if (dt == DRIVE_FIXED || dt == DRIVE_REMOVABLE || dt == DRIVE_RAMDISK) {
+        DWORD old_err = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old_err);
+        wchar_t vol[128] = {0};
+        BOOL ok = GetVolumeInformationW(root, vol, 128, NULL, NULL, NULL, NULL, 0);
+        SetThreadErrorMode(old_err, NULL);
+        if (ok && vol[0]) {
+            _snwprintf_s(out, cap, _TRUNCATE, L"%s (%s)", root, vol);
+            return;
+        }
+        if (dt == DRIVE_FIXED) {
+            _snwprintf_s(out, cap, _TRUNCATE, L"%s (Local Disk)", root);
+            return;
+        }
+    }
+    wcscpy_s(out, cap, root);
+}
 
 static HTREEITEM tree_add_dir(HWND tree, HTREEITEM parent, const wchar_t *label, const wchar_t *path) {
     TVINSERTSTRUCTW tvis;
@@ -1096,6 +1183,16 @@ static HTREEITEM tree_add_dir(HWND tree, HTREEITEM parent, const wchar_t *label,
     return TreeView_InsertItem(tree, &tvis);
 }
 
+static const wchar_t *tree_get_item_path(HWND tree, HTREEITEM item) {
+    if (!tree || !item) return NULL;
+    TVITEMW ti;
+    memset(&ti, 0, sizeof(ti));
+    ti.mask = TVIF_PARAM;
+    ti.hItem = item;
+    if (!TreeView_GetItem(tree, &ti)) return NULL;
+    return (const wchar_t *)ti.lParam;
+}
+
 static void tree_free_params(HWND tree, HTREEITEM item) {
     while (item) {
         HTREEITEM child = TreeView_GetChild(tree, item);
@@ -1107,13 +1204,210 @@ static void tree_free_params(HWND tree, HTREEITEM item) {
     }
 }
 
+static int cmp_wstr_ptr_ci(const void *a, const void *b) {
+    const wchar_t *sa = *(const wchar_t *const *)a;
+    const wchar_t *sb = *(const wchar_t *const *)b;
+    return _wcsicmp(sa, sb);
+}
+
+static bool tree_populate_children(HWND tree, HTREEITEM item) {
+    if (!tree || !item) return false;
+    if (TreeView_GetChild(tree, item)) return true;
+
+    const wchar_t *p = tree_get_item_path(tree, item);
+    if (!p || !p[0]) return false;
+
+    wchar_t pat[MAX_PATH];
+    join_path(pat, MAX_PATH, p, L"*");
+
+    int cap = 32, count = 0;
+    wchar_t **names = (wchar_t **)malloc(sizeof(wchar_t *) * (size_t)cap);
+    if (!names) return false;
+
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+    if (fh != INVALID_HANDLE_VALUE) {
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                !(fd.cFileName[0] == L'.' && (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) &&
+                (g_settings.show_hidden || !(fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))) {
+                if (count >= cap) {
+                    cap *= 2;
+                    wchar_t **grown = (wchar_t **)realloc(names, sizeof(wchar_t *) * (size_t)cap);
+                    if (!grown) break;
+                    names = grown;
+                }
+                wchar_t *dup = _wcsdup(fd.cFileName);
+                if (dup) names[count++] = dup;
+            }
+        } while (FindNextFileW(fh, &fd));
+        FindClose(fh);
+    }
+
+    if (count > 1) {
+        qsort(names, (size_t)count, sizeof(wchar_t *), cmp_wstr_ptr_ci);
+    }
+    for (int i = 0; i < count; i++) {
+        wchar_t sub[MAX_PATH];
+        join_path(sub, MAX_PATH, p, names[i]);
+        tree_add_dir(tree, item, names[i], sub);
+        free(names[i]);
+    }
+    free(names);
+
+    if (count == 0) {
+        TVITEMW ci;
+        memset(&ci, 0, sizeof(ci));
+        ci.mask = TVIF_CHILDREN;
+        ci.hItem = item;
+        ci.cChildren = 0;
+        TreeView_SetItem(tree, &ci);
+        return false;
+    }
+    return true;
+}
+
+static HTREEITEM tree_find_child_by_path(HWND tree, HTREEITEM parent, const wchar_t *target_path) {
+    HTREEITEM h = parent ? TreeView_GetChild(tree, parent) : TreeView_GetRoot(tree);
+    while (h) {
+        const wchar_t *p = tree_get_item_path(tree, h);
+        if (p && _wcsicmp(p, target_path) == 0) return h;
+        h = TreeView_GetNextSibling(tree, h);
+    }
+    return NULL;
+}
+
+static void tree_ensure_sel_visible(void) {
+    if (!g_app.tree) return;
+    HTREEITEM sel = TreeView_GetSelection(g_app.tree);
+    if (!sel) return;
+    TreeView_EnsureVisible(g_app.tree, sel);
+    SendMessageW(g_app.tree, WM_HSCROLL, SB_LEFT, 0);
+    RECT irc, crc;
+    if (TreeView_GetItemRect(g_app.tree, sel, &irc, TRUE) && GetClientRect(g_app.tree, &crc)) {
+        if (irc.right > crc.right) {
+            TreeView_EnsureVisible(g_app.tree, sel);
+        }
+    }
+}
+
+static void tree_sync_to_folder(const wchar_t *folder) {
+    if (!g_app.tree || !folder || !folder[0]) return;
+    wchar_t norm[MAX_PATH] = {0};
+    if (!normalize_folder_path(folder, norm, MAX_PATH)) return;
+
+    HTREEITEM cur = NULL;
+    wchar_t cur_path[MAX_PATH] = {0};
+
+    if (g_app.tree_root[0]) {
+        size_t rlen = wcslen(g_app.tree_root);
+        bool under = (_wcsnicmp(norm, g_app.tree_root, rlen) == 0) &&
+                     (norm[rlen] == 0 || norm[rlen] == L'\\' || g_app.tree_root[rlen - 1] == L'\\');
+        if (!under) return;
+        cur = TreeView_GetRoot(g_app.tree);
+        if (!cur) return;
+        wcscpy_s(cur_path, MAX_PATH, g_app.tree_root);
+    } else if (norm[0] && norm[1] == L':') {
+        /* Expand from the drive letter root so full drive letter and path are always visible */
+        wchar_t drv = (norm[0] >= L'a' && norm[0] <= L'z') ? (wchar_t)(norm[0] - L'a' + L'A') : norm[0];
+        wchar_t root[8] = { drv, L':', L'\\', 0 };
+        cur = tree_find_child_by_path(g_app.tree, NULL, root);
+        if (!cur) {
+            wchar_t label[MAX_PATH + 32];
+            tree_format_drive_label(root, label, MAX_PATH + 32);
+            cur = tree_add_dir(g_app.tree, TVI_ROOT, label, root);
+        }
+        if (!cur) return;
+        wcscpy_s(cur_path, MAX_PATH, root);
+    } else if (norm[0] == L'\\' && norm[1] == L'\\') {
+        /* UNC share path: \\server\share\... */
+        const wchar_t *s1 = wcschr(norm + 2, L'\\');
+        if (!s1 || !s1[1]) return;
+        const wchar_t *s2 = wcschr(s1 + 1, L'\\');
+        size_t rlen = s2 ? (size_t)(s2 - norm) : wcslen(norm);
+        if (rlen >= MAX_PATH) rlen = MAX_PATH - 1;
+        wcsncpy_s(cur_path, MAX_PATH, norm, rlen);
+        cur_path[rlen] = 0;
+        cur = tree_find_child_by_path(g_app.tree, NULL, cur_path);
+        if (!cur) {
+            cur = tree_add_dir(g_app.tree, TVI_ROOT, cur_path, cur_path);
+        }
+        if (!cur) return;
+    } else {
+        return;
+    }
+
+    g_app.tree_syncing = true;
+    SendMessageW(g_app.tree, WM_SETREDRAW, FALSE, 0);
+
+    const wchar_t *rem = norm + wcslen(cur_path);
+    while (*rem == L'\\') rem++;
+
+    while (*rem) {
+        const wchar_t *slash = wcschr(rem, L'\\');
+        wchar_t seg[MAX_PATH] = {0};
+        if (slash) {
+            size_t slen = (size_t)(slash - rem);
+            if (slen >= MAX_PATH) slen = MAX_PATH - 1;
+            wcsncpy_s(seg, MAX_PATH, rem, slen);
+            seg[slen] = 0;
+            rem = slash + 1;
+            while (*rem == L'\\') rem++;
+        } else {
+            wcscpy_s(seg, MAX_PATH, rem);
+            rem += wcslen(rem);
+        }
+        if (!seg[0]) continue;
+
+        wchar_t next_path[MAX_PATH];
+        join_path(next_path, MAX_PATH, cur_path, seg);
+
+        tree_populate_children(g_app.tree, cur);
+        HTREEITEM next_item = tree_find_child_by_path(g_app.tree, cur, next_path);
+        if (!next_item) {
+            DWORD a = GetFileAttributesW(next_path);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+                TVITEMW pi;
+                memset(&pi, 0, sizeof(pi));
+                pi.mask = TVIF_CHILDREN;
+                pi.hItem = cur;
+                pi.cChildren = 1;
+                TreeView_SetItem(g_app.tree, &pi);
+                next_item = tree_add_dir(g_app.tree, cur, seg, next_path);
+            } else {
+                break;
+            }
+        }
+        if (!next_item) break;
+
+        TreeView_Expand(g_app.tree, cur, TVE_EXPAND);
+        cur = next_item;
+        wcscpy_s(cur_path, MAX_PATH, next_path);
+    }
+
+    bool changed = (TreeView_GetSelection(g_app.tree) != cur);
+    if (changed) {
+        TreeView_SelectItem(g_app.tree, cur);
+    }
+    SendMessageW(g_app.tree, WM_SETREDRAW, TRUE, 0);
+    tree_ensure_sel_visible();
+    if (changed) InvalidateRect(g_app.tree, NULL, TRUE);
+    g_app.tree_syncing = false;
+}
+
 static void rebuild_folder_tree(const wchar_t *custom_root) {
+    g_app.tree_syncing = true;
     tree_free_params(g_app.tree, TreeView_GetRoot(g_app.tree));
     TreeView_DeleteAllItems(g_app.tree);
 
     if (custom_root && custom_root[0]) {
-        wcscpy_s(g_app.tree_root, MAX_PATH, custom_root);
-        tree_add_dir(g_app.tree, TVI_ROOT, PathFindFileNameW(custom_root), custom_root);
+        wchar_t norm_root[MAX_PATH] = {0};
+        if (!normalize_folder_path(custom_root, norm_root, MAX_PATH)) {
+            wcscpy_s(norm_root, MAX_PATH, custom_root);
+        }
+        wcscpy_s(g_app.tree_root, MAX_PATH, norm_root);
+        tree_add_dir(g_app.tree, TVI_ROOT, norm_root, norm_root);
+        g_app.tree_syncing = false;
         return;
     }
     g_app.tree_root[0] = 0;
@@ -1121,9 +1415,10 @@ static void rebuild_folder_tree(const wchar_t *custom_root) {
     int csidls[3] = { CSIDL_MYPICTURES, CSIDL_DESKTOP, CSIDL_PERSONAL };
     const wchar_t *labels[3] = { L"Pictures", L"Desktop", L"Documents" };
     for (int i = 0; i < 3; i++) {
-        wchar_t p[MAX_PATH];
+        wchar_t p[MAX_PATH], norm[MAX_PATH] = {0};
         if (SUCCEEDED(SHGetFolderPathW(NULL, csidls[i], NULL, 0, p))) {
-            tree_add_dir(g_app.tree, TVI_ROOT, labels[i], p);
+            if (!normalize_folder_path(p, norm, MAX_PATH)) wcscpy_s(norm, MAX_PATH, p);
+            tree_add_dir(g_app.tree, TVI_ROOT, labels[i], norm);
         }
     }
 
@@ -1132,10 +1427,13 @@ static void rebuild_folder_tree(const wchar_t *custom_root) {
         if (drives & (1u << i)) {
             wchar_t root[8] = { (wchar_t)(L'A' + i), L':', L'\\', 0 };
             if (GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR) {
-                tree_add_dir(g_app.tree, TVI_ROOT, root, root);
+                wchar_t label[MAX_PATH + 32];
+                tree_format_drive_label(root, label, MAX_PATH + 32);
+                tree_add_dir(g_app.tree, TVI_ROOT, label, root);
             }
         }
     }
+    g_app.tree_syncing = false;
 }
 
 /* ==================== Thumbnail Grid Custom Control ==================== */
@@ -1643,7 +1941,7 @@ static void layout_main_window(void) {
     HDWP dwp = BeginDeferWindowPos(7);
     if (dwp) {
         UINT fl = SWP_NOZORDER | SWP_NOACTIVATE;
-        dwp = DeferWindowPos(dwp, g_app.addr_edit, NULL, 770, 5, w - 825 > 100 ? w - 825 : 100, 24, fl);
+        dwp = DeferWindowPos(dwp, g_app.addr_edit, NULL, 774, 5, w - 828 > 100 ? w - 828 : 100, 24, fl);
         if (goBtn) dwp = DeferWindowPos(dwp, goBtn, NULL, w - 48, 5, 42, 24, fl);
         dwp = DeferWindowPos(dwp, g_app.tree, NULL, 4, top_h, left_w - 6, tree_h, fl);
         dwp = DeferWindowPos(dwp, g_app.preview_canvas, NULL, 4, top_h + tree_h + 4, left_w - 6, prev_h, fl);
@@ -1774,6 +2072,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 WS_CHILD | WS_VISIBLE | WS_BORDER | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
                 0, 0, 100, 100, hwnd, (HMENU)IDC_TREE, hi, NULL);
             SendMessageW(g_app.tree, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+            TreeView_SetIndent(g_app.tree, 14);
 
             g_app.preview_canvas = xui_canvas_create(hwnd, hi, IDC_PREVIEW_CANVAS);
             g_app.histogram = xui_hist_create(hwnd, hi, IDC_HISTOGRAM);
@@ -2022,30 +2321,18 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 if (nm->code == TVN_ITEMEXPANDINGW) {
                     NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
                     if ((tv->action & TVE_EXPAND) && !TreeView_GetChild(g_app.tree, tv->itemNew.hItem)) {
-                        const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
-                        if (p) {
-                            wchar_t pat[MAX_PATH];
-                            join_path(pat, MAX_PATH, p, L"*");
-                            WIN32_FIND_DATAW fd;
-                            HANDLE fh = FindFirstFileW(pat, &fd);
-                            if (fh != INVALID_HANDLE_VALUE) {
-                                do {
-                                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                                        wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0 &&
-                                        !(fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) {
-                                        wchar_t sub[MAX_PATH];
-                                        join_path(sub, MAX_PATH, p, fd.cFileName);
-                                        tree_add_dir(g_app.tree, tv->itemNew.hItem, fd.cFileName, sub);
-                                    }
-                                } while (FindNextFileW(fh, &fd));
-                                FindClose(fh);
-                            }
-                        }
+                        tree_populate_children(g_app.tree, tv->itemNew.hItem);
                     }
                 } else if (nm->code == TVN_SELCHANGEDW) {
-                    NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
-                    const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
-                    if (p && _wcsicmp(p, g_app.current_folder) != 0) navigate_to_folder(p, NULL);
+                    if (!g_app.tree_syncing) {
+                        NMTREEVIEWW *tv = (NMTREEVIEWW *)lp;
+                        const wchar_t *p = (const wchar_t *)tv->itemNew.lParam;
+                        if (p && _wcsicmp(p, g_app.current_folder) != 0) {
+                            g_app.tree_user_nav = true;
+                            navigate_to_folder(p, NULL);
+                            g_app.tree_user_nav = false;
+                        }
+                    }
                 } else if (nm->code == NM_RCLICK) {
                     HMENU pop = CreatePopupMenu();
                     AppendMenuW(pop, MF_STRING, ID_TREE_SET_ROOT, L"Set Root Here");
@@ -2189,6 +2476,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         } else if (IsIconic(hwnd)) {
                             ShowWindow(hwnd, SW_RESTORE);
                         }
+                        tree_ensure_sel_visible();
 
                         if (g_app.selected_vis >= 0 && g_app.selected_vis < g_app.vis_count) {
                             ensure_vis_item_visible(g_app.selected_vis);
@@ -2264,8 +2552,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     navigate_to_folder(g_app.current_folder, g_app.session.source_path[0] ? g_app.session.source_path : NULL);
                     break;
 
-                case ID_TREE_SET_ROOT:   rebuild_folder_tree(g_app.current_folder); break;
-                case ID_TREE_RESET_ROOT: rebuild_folder_tree(NULL); break;
+                case ID_TREE_SET_ROOT:   rebuild_folder_tree(g_app.current_folder); tree_sync_to_folder(g_app.current_folder); break;
+                case ID_TREE_RESET_ROOT: rebuild_folder_tree(NULL); tree_sync_to_folder(g_app.current_folder); break;
 
                 case IDM_FILE_OPEN: {
                     wchar_t buf[MAX_PATH] = {0};

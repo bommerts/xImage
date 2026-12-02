@@ -17,7 +17,7 @@
 #include <string.h>
 #include "../src/ximage_assoc.h"
 
-#define SETUP_VERSION_STR   L"1.4.6"
+#define SETUP_VERSION_STR   L"1.4.7"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
@@ -45,6 +45,9 @@ typedef struct {
 
     HWND ed_dir, chk_desktop, chk_start, chk_assoc, chk_launch, btn_install;
     bool opt_desktop, opt_start, opt_assoc, opt_launch;
+    bool launch_after_exit;
+    wchar_t launch_exe[MAX_PATH];
+    wchar_t launch_dir[MAX_PATH];
 } SetupUI;
 
 static SetupUI g_ui;
@@ -154,7 +157,8 @@ static bool extract_payload_exe(const wchar_t *dest_exe) {
     return ok;
 }
 
-static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool reg_assoc, bool launch_now, wchar_t *err_buf, size_t err_cap) {
+static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool reg_assoc,
+                            wchar_t *out_exe, size_t out_exe_cap, wchar_t *err_buf, size_t err_cap) {
     ensure_dir_recursive(install_dir);
 
     wchar_t exe_dest[MAX_PATH], uninst_dest[MAX_PATH], self_path[MAX_PATH];
@@ -220,8 +224,8 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
         xassoc_register(exe_dest);
     }
 
-    if (launch_now) {
-        ShellExecuteW(NULL, L"open", exe_dest, NULL, install_dir, SW_SHOWNORMAL);
+    if (out_exe && out_exe_cap > 0) {
+        wcscpy_s(out_exe, out_exe_cap, exe_dest);
     }
     return true;
 }
@@ -523,13 +527,22 @@ static LRESULT CALLBACK setup_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     CoTaskMemFree(pidl);
                 }
             } else if (id == IDC_BTN_INSTALL) {
-                wchar_t dir[MAX_PATH], err[512] = {0};
+                wchar_t dir[MAX_PATH], exe_dest[MAX_PATH] = {0}, err[512] = {0};
                 GetWindowTextW(g_ui.ed_dir, dir, MAX_PATH);
                 if (!dir[0]) get_default_install_dir(dir, MAX_PATH);
-                if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_assoc, g_ui.opt_launch, err, 512)) {
+                EnableWindow(g_ui.btn_install, FALSE);
+                if (perform_install(dir, g_ui.opt_desktop, g_ui.opt_start, g_ui.opt_assoc, exe_dest, MAX_PATH, err, 512)) {
                     setup_msgbox(hwnd, L"xImage " SETUP_VERSION_STR L" has been installed successfully!", L"xImage " SETUP_VERSION_STR L" Setup", MB_OK | MB_ICONINFORMATION);
+                    if (g_ui.opt_launch && exe_dest[0]) {
+                        g_ui.launch_after_exit = true;
+                        wcscpy_s(g_ui.launch_exe, MAX_PATH, exe_dest);
+                        wcscpy_s(g_ui.launch_dir, MAX_PATH, dir);
+                        AllowSetForegroundWindow(ASFW_ANY);
+                    }
+                    ShowWindow(hwnd, SW_HIDE);
                     DestroyWindow(hwnd);
                 } else {
+                    EnableWindow(g_ui.btn_install, TRUE);
                     setup_msgbox(hwnd, err, L"Installation Error", MB_OK | MB_ICONERROR);
                 }
             } else if (id == IDC_BTN_CANCEL) {
@@ -569,7 +582,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     if (is_silent) {
         wchar_t dir[MAX_PATH], err[512];
         get_default_install_dir(dir, MAX_PATH);
-        bool ok = perform_install(dir, true, true, true, false, err, 512);
+        bool ok = perform_install(dir, true, true, true, NULL, 0, err, 512);
         DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
         DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
         CoUninitialize();
@@ -642,6 +655,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     while (GetMessageW(&msg, NULL, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+
+    if (g_ui.launch_after_exit && g_ui.launch_exe[0]) {
+        ShellExecuteW(NULL, L"open", g_ui.launch_exe, NULL, g_ui.launch_dir, SW_SHOWNORMAL);
     }
 
     DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);

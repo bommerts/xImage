@@ -7,8 +7,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 6
-#define XIMAGE_VERSION_STR   "1.4.6"
+#define XIMAGE_VERSION_PATCH 7
+#define XIMAGE_VERSION_STR   "1.4.7"
 #define XIMAGE_MAX_HISTORY   25
 
 typedef enum {
