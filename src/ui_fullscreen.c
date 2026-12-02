@@ -18,9 +18,15 @@ enum {
 };
 
 typedef struct {
+    int idx;
+    XImage *img;
+} FsPrefetchSlot;
+
+typedef struct {
     wchar_t **paths;
     int count;
     int idx;
+    int nav_dir; /* +1 forward, -1 backward */
     wchar_t folder[MAX_PATH];
     XEditSession session;
     int frame_idx;
@@ -33,10 +39,27 @@ typedef struct {
     HWND right_exif, right_hist, right_comment;
     HWND hud_label;
     bool top_vis, left_vis, right_vis, bottom_vis;
+    bool top_list_populated;
+    int right_loaded_idx;
+    bool right_dirty;
+
+    /* 2-slot background prefetcher for instant prev/next navigation */
+    CRITICAL_SECTION pf_cs;
+    CONDITION_VARIABLE pf_cv;
+    bool pf_ready;
+    bool pf_stop;
+    int pf_gen;
+    int pf_center_idx;
+    int pf_dir;
+    FsPrefetchSlot pf_slots[2];
+    HANDLE pf_thread;
 } FsState;
 
 static HWND g_active_fs = NULL;
 static wchar_t g_last_fs_path[MAX_PATH] = {0};
+static bool g_fs_folder_modified = false;
+static XImage *g_last_fs_img = NULL;
+static wchar_t g_last_fs_img_path[MAX_PATH] = {0};
 
 void xui_fullscreen_close_active(void) {
     if (g_active_fs && IsWindow(g_active_fs)) {
@@ -49,58 +72,160 @@ void xui_fullscreen_get_last_path(wchar_t *out, size_t cap) {
     wcscpy_s(out, cap, g_last_fs_path);
 }
 
-static void fs_refresh_view(HWND hwnd, FsState *st) {
-    if (!st->session.current) return;
-    xui_canvas_set_image(st->canvas, st->session.current, true);
-
-    XHistogram hist;
-    xedit_compute_histogram(st->session.current, &hist);
-    if (st->right_hist) xui_hist_set_data(st->right_hist, &hist);
-
-    if (st->hud_label && g_settings.fs_show_filename) {
-        wchar_t buf[512];
-        const wchar_t *fn = PathFindFileNameW(st->session.source_path);
-        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Arrows: Prev/Next  |  Screen edges: Fly-Out Panels  |  Esc: Exit",
-                     st->idx + 1, st->count > 0 ? st->count : 1, fn, st->session.is_dirty ? L"*" : L"",
-                     st->session.current->width, st->session.current->height);
-        SetWindowTextW(st->hud_label, buf);
-    }
-    if (st->canvas) UpdateWindow(st->canvas);
+bool xui_fullscreen_was_modified(void) {
+    return g_fs_folder_modified;
 }
 
-static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
-    if (st->count <= 0) return;
-    if (index < 0) index = g_settings.wrap_navigation ? st->count - 1 : 0;
-    if (index >= st->count) index = g_settings.wrap_navigation ? 0 : st->count - 1;
-    st->idx = index;
-
-    const wchar_t *path = st->paths[st->idx];
-    if (!st->is_mirror && path && path[0]) {
-        wcscpy_s(g_last_fs_path, MAX_PATH, path);
+XImage *xui_fullscreen_take_last_image(wchar_t *out_path, size_t cap) {
+    XImage *im = g_last_fs_img;
+    g_last_fs_img = NULL;
+    if (out_path && cap > 0) {
+        wcscpy_s(out_path, cap, im ? g_last_fs_img_path : L"");
     }
-    st->frame_cnt = ximg_get_frame_count(path);
-    if (frame < 0) frame = st->frame_cnt - 1;
-    if (frame >= st->frame_cnt) frame = 0;
-    st->frame_idx = frame;
+    g_last_fs_img_path[0] = 0;
+    return im;
+}
 
-    XImage *loaded = ximg_load(path, st->frame_idx, g_settings.auto_rotate_exif);
-    xsession_free(&st->session);
-    if (loaded) {
-        xsession_init(&st->session, loaded, path);
-        ximg_free(loaded);
-        xui_canvas_set_tool(st->canvas, CANVAS_TOOL_VIEW);
-        fs_refresh_view(hwnd, st);
+static bool fs_is_multiframe_ext(const wchar_t *path) {
+    const wchar_t *ext = PathFindExtensionW(path);
+    if (!ext || !ext[0]) return false;
+    return _wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".tif") == 0 || _wcsicmp(ext, L".tiff") == 0 ||
+           _wcsicmp(ext, L".webp") == 0 || _wcsicmp(ext, L".heic") == 0 || _wcsicmp(ext, L".heif") == 0 ||
+           _wcsicmp(ext, L".ico") == 0 || _wcsicmp(ext, L".cur") == 0;
+}
 
-        if (st->frame_idx == 0 && st->frame_cnt > 1) {
-            int acnt = 0;
-            XAnimFrame *af = ximg_load_animation(path, &acnt);
-            if (af && acnt > 1) xui_canvas_set_animation(st->canvas, af, acnt);
+static int fs_wrap_index(int count, int idx) {
+    if (count <= 0) return -1;
+    if (idx < 0) return g_settings.wrap_navigation ? count - 1 : -1;
+    if (idx >= count) return g_settings.wrap_navigation ? 0 : -1;
+    return idx;
+}
+
+static void fs_prefetch_invalidate(FsState *st) {
+    if (!st || !st->pf_ready) return;
+    EnterCriticalSection(&st->pf_cs);
+    st->pf_gen++;
+    for (int i = 0; i < 2; i++) {
+        ximg_free(st->pf_slots[i].img);
+        st->pf_slots[i].img = NULL;
+        st->pf_slots[i].idx = -1;
+    }
+    LeaveCriticalSection(&st->pf_cs);
+}
+
+static XImage *fs_prefetch_take(FsState *st, int idx) {
+    if (!st || !st->pf_ready) return NULL;
+    XImage *found = NULL;
+    EnterCriticalSection(&st->pf_cs);
+    for (int i = 0; i < 2; i++) {
+        if (st->pf_slots[i].idx == idx && st->pf_slots[i].img) {
+            found = st->pf_slots[i].img;
+            st->pf_slots[i].img = NULL;
+            st->pf_slots[i].idx = -1;
+            break;
+        }
+    }
+    LeaveCriticalSection(&st->pf_cs);
+    return found;
+}
+
+static DWORD WINAPI fs_prefetch_thread_fn(LPVOID param) {
+    FsState *st = (FsState *)param;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    for (;;) {
+        wchar_t path[MAX_PATH] = {0};
+        int target = -1;
+        int gen = 0;
+        bool auto_rot = true;
+
+        EnterCriticalSection(&st->pf_cs);
+        while (!st->pf_stop) {
+            int want[2];
+            int dir = st->pf_dir >= 0 ? 1 : -1;
+            want[0] = fs_wrap_index(st->count, st->pf_center_idx + dir);
+            want[1] = fs_wrap_index(st->count, st->pf_center_idx - dir);
+
+            /* Evict slots that are no longer adjacent to center */
+            for (int s = 0; s < 2; s++) {
+                if (st->pf_slots[s].img &&
+                    st->pf_slots[s].idx != want[0] &&
+                    st->pf_slots[s].idx != want[1]) {
+                    ximg_free(st->pf_slots[s].img);
+                    st->pf_slots[s].img = NULL;
+                    st->pf_slots[s].idx = -1;
+                }
+            }
+
+            target = -1;
+            for (int k = 0; k < 2; k++) {
+                int cand = want[k];
+                if (cand < 0 || cand == st->pf_center_idx || cand >= st->count) continue;
+                bool have = false;
+                for (int s = 0; s < 2; s++) {
+                    if (st->pf_slots[s].idx == cand && st->pf_slots[s].img) { have = true; break; }
+                }
+                if (!have) { target = cand; break; }
+            }
+
+            if (target >= 0) {
+                wcscpy_s(path, MAX_PATH, st->paths[target]);
+                gen = st->pf_gen;
+                auto_rot = g_settings.auto_rotate_exif;
+                break;
+            }
+            SleepConditionVariableCS(&st->pf_cv, &st->pf_cs, INFINITE);
+        }
+        bool stopping = st->pf_stop;
+        LeaveCriticalSection(&st->pf_cs);
+        if (stopping) break;
+
+        if (target >= 0 && path[0]) {
+            XImage *im = ximg_load(path, 0, auto_rot);
+            bool stored = false;
+            EnterCriticalSection(&st->pf_cs);
+            if (!st->pf_stop && gen == st->pf_gen && im) {
+                int slot = -1;
+                for (int s = 0; s < 2; s++) {
+                    if (!st->pf_slots[s].img) { slot = s; break; }
+                }
+                if (slot < 0) {
+                    ximg_free(st->pf_slots[1].img);
+                    slot = 1;
+                }
+                st->pf_slots[slot].idx = target;
+                st->pf_slots[slot].img = im;
+                stored = true;
+            }
+            LeaveCriticalSection(&st->pf_cs);
+            if (!stored) ximg_free(im);
         }
     }
 
-    if (st->right_exif) {
+    CoUninitialize();
+    return 0;
+}
+
+static void fs_sync_right_panel(FsState *st) {
+    if (!st || st->is_mirror || !st->right_vis) return;
+    if (!st->right_dirty && st->right_loaded_idx == st->idx) return;
+    st->right_loaded_idx = st->idx;
+    st->right_dirty = false;
+
+    if (st->right_hist && st->session.current) {
+        XHistogram hist;
+        xedit_compute_histogram(st->session.current, &hist);
+        xui_hist_set_data(st->right_hist, &hist);
+    }
+
+    if (st->right_exif && st->idx >= 0 && st->idx < st->count) {
+        const wchar_t *path = st->paths[st->idx];
         XMetadata m;
         xmeta_read(path, &m);
+        if (st->session.current) {
+            m.width = st->session.current->width;
+            m.height = st->session.current->height;
+        }
         bool tagged = false; int rating = 0;
         xdb_get_meta(path, &tagged, &rating, NULL);
         wchar_t info[1024];
@@ -118,8 +243,84 @@ static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
             EnableWindow(st->right_comment, xmeta_is_jpeg(path));
         }
     }
+}
 
-    if (st->top_list) SendMessageW(st->top_list, LB_SETCURSEL, (WPARAM)st->idx, 0);
+static void fs_ensure_top_list(FsState *st) {
+    if (!st || !st->top_list || st->top_list_populated) return;
+    st->top_list_populated = true;
+    SendMessageW(st->top_list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(st->top_list, LB_INITSTORAGE, (WPARAM)st->count, (LPARAM)(st->count * 64));
+    for (int i = 0; i < st->count; i++) {
+        SendMessageW(st->top_list, LB_ADDSTRING, 0, (LPARAM)PathFindFileNameW(st->paths[i]));
+    }
+    SendMessageW(st->top_list, LB_SETCURSEL, (WPARAM)st->idx, 0);
+    SendMessageW(st->top_list, WM_SETREDRAW, TRUE, 0);
+}
+
+static void fs_refresh_view(HWND hwnd, FsState *st) {
+    (void)hwnd;
+    if (!st->session.current) return;
+    xui_canvas_set_image(st->canvas, st->session.current, true);
+
+    st->right_dirty = true;
+    if (st->right_vis) fs_sync_right_panel(st);
+
+    if (st->hud_label && g_settings.fs_show_filename) {
+        wchar_t buf[512];
+        const wchar_t *fn = PathFindFileNameW(st->session.source_path);
+        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Arrows: Prev/Next  |  Screen edges: Fly-Out Panels  |  Esc: Exit",
+                     st->idx + 1, st->count > 0 ? st->count : 1, fn, st->session.is_dirty ? L"*" : L"",
+                     st->session.current->width, st->session.current->height);
+        SetWindowTextW(st->hud_label, buf);
+    }
+    if (st->canvas) UpdateWindow(st->canvas);
+}
+
+static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
+    if (st->count <= 0) return;
+    int prev_idx = st->idx;
+    if (index < 0) index = g_settings.wrap_navigation ? st->count - 1 : 0;
+    if (index >= st->count) index = g_settings.wrap_navigation ? 0 : st->count - 1;
+    st->nav_dir = (index < prev_idx && !(prev_idx == st->count - 1 && index == 0)) ? -1 : 1;
+    st->idx = index;
+
+    const wchar_t *path = st->paths[st->idx];
+    if (!st->is_mirror && path && path[0]) {
+        wcscpy_s(g_last_fs_path, MAX_PATH, path);
+    }
+    st->frame_cnt = fs_is_multiframe_ext(path) ? ximg_get_frame_count(path) : 1;
+    if (frame < 0) frame = st->frame_cnt - 1;
+    if (frame >= st->frame_cnt) frame = 0;
+    st->frame_idx = frame;
+
+    XImage *loaded = (st->frame_idx == 0) ? fs_prefetch_take(st, st->idx) : NULL;
+    if (!loaded) {
+        loaded = ximg_load(path, st->frame_idx, g_settings.auto_rotate_exif);
+    }
+    xsession_free(&st->session);
+    if (loaded) {
+        xsession_init_take(&st->session, loaded, path);
+        xui_canvas_set_tool(st->canvas, CANVAS_TOOL_VIEW);
+        fs_refresh_view(hwnd, st);
+
+        if (st->frame_idx == 0 && st->frame_cnt > 1) {
+            int acnt = 0;
+            XAnimFrame *af = ximg_load_animation(path, &acnt);
+            if (af && acnt > 1) xui_canvas_set_animation(st->canvas, af, acnt);
+        }
+    }
+
+    if (st->pf_ready && st->count > 1) {
+        EnterCriticalSection(&st->pf_cs);
+        st->pf_center_idx = st->idx;
+        st->pf_dir = st->nav_dir;
+        LeaveCriticalSection(&st->pf_cs);
+        WakeConditionVariable(&st->pf_cv);
+    }
+
+    if (st->top_list && st->top_list_populated) {
+        SendMessageW(st->top_list, LB_SETCURSEL, (WPARAM)st->idx, 0);
+    }
 }
 
 static void fs_update_flyouts(HWND hwnd, FsState *st, int mx, int my) {
@@ -132,9 +333,17 @@ static void fs_update_flyouts(HWND hwnd, FsState *st, int mx, int my) {
     bool show_right = !show_top && ((mx >= w - 22) || (st->right_vis && mx >= w - 290));
     bool show_bot = (my >= h - 24) || (st->bottom_vis && my >= h - 56);
 
-    if (show_top != st->top_vis) { st->top_vis = show_top; ShowWindow(st->top_panel, show_top ? SW_SHOW : SW_HIDE); }
+    if (show_top != st->top_vis) {
+        st->top_vis = show_top;
+        if (show_top) fs_ensure_top_list(st);
+        ShowWindow(st->top_panel, show_top ? SW_SHOW : SW_HIDE);
+    }
     if (show_left != st->left_vis) { st->left_vis = show_left; ShowWindow(st->left_panel, show_left ? SW_SHOW : SW_HIDE); }
-    if (show_right != st->right_vis) { st->right_vis = show_right; ShowWindow(st->right_panel, show_right ? SW_SHOW : SW_HIDE); }
+    if (show_right != st->right_vis) {
+        st->right_vis = show_right;
+        if (show_right) fs_sync_right_panel(st);
+        ShowWindow(st->right_panel, show_right ? SW_SHOW : SW_HIDE);
+    }
     if (show_bot != st->bottom_vis) { st->bottom_vis = show_bot; ShowWindow(st->bottom_panel, show_bot ? SW_SHOW : SW_HIDE); }
 }
 
@@ -194,7 +403,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 pwc.lpszClassName = L"xImageFsFlyout";
                 RegisterClassExW(&pwc);
 
-                /* TOP FLY-OUT: Image strip */
+                /* TOP FLY-OUT: Image strip (populated lazily on first hover) */
                 st->top_panel = CreateWindowExW(WS_EX_TOPMOST, L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
                                                 0, 0, w, 108, hwnd, NULL, cs->hInstance, NULL);
                 st->top_list = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | LBS_MULTICOLUMN | LBS_NOTIFY | WS_HSCROLL,
@@ -202,8 +411,19 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SendMessageW(st->top_list, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
                 xtheme_style_control(st->top_list, 0);
                 SendMessageW(st->top_list, LB_SETCOLUMNWIDTH, 160, 0);
-                for (int i = 0; i < st->count; i++) {
-                    SendMessageW(st->top_list, LB_ADDSTRING, 0, (LPARAM)PathFindFileNameW(st->paths[i]));
+                st->right_loaded_idx = -1;
+                st->nav_dir = 1;
+
+                if (st->count > 1) {
+                    InitializeCriticalSection(&st->pf_cs);
+                    InitializeConditionVariable(&st->pf_cv);
+                    st->pf_ready = true;
+                    st->pf_slots[0].idx = -1;
+                    st->pf_slots[1].idx = -1;
+                    st->pf_center_idx = st->idx;
+                    st->pf_dir = 1;
+                    st->pf_thread = CreateThread(NULL, 0, fs_prefetch_thread_fn, st, 0, NULL);
+                    if (st->pf_thread) SetThreadPriority(st->pf_thread, THREAD_PRIORITY_BELOW_NORMAL);
                 }
 
                 /* LEFT FLY-OUT: Quick Editing & Retouching */
@@ -352,13 +572,17 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (st->session.current && st->session.source_path[0]) {
                         ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality);
                         st->session.is_dirty = false;
+                        g_fs_folder_modified = true;
+                        fs_prefetch_invalidate(st);
                         fs_refresh_view(hwnd, st);
                     }
                     break;
                 case FS_BTN_SAVEAS:
                     if (st->session.current) {
                         wchar_t saved[MAX_PATH] = {0};
-                        xui_dlg_save_as_compare(hwnd, st->session.current, st->session.source_path, saved);
+                        if (xui_dlg_save_as_compare(hwnd, st->session.current, st->session.source_path, saved) && saved[0]) {
+                            g_fs_folder_modified = true;
+                        }
                     }
                     break;
                 case FS_BTN_ROTL: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 3)); fs_refresh_view(hwnd, st); } break;
@@ -379,7 +603,9 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         bool t = false; int r = 0, o = 0;
                         xdb_get_meta(st->session.source_path, &t, &r, &o);
                         xdb_set_meta(st->session.source_path, !t, r, o);
-                        fs_load_index(hwnd, st, st->idx, st->frame_idx);
+                        g_fs_folder_modified = true;
+                        st->right_dirty = true;
+                        if (st->right_vis) fs_sync_right_panel(st);
                     }
                     break;
                 case FS_BTN_SLIDE:
@@ -388,9 +614,23 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case FS_BTN_DEL:
                     if (st->count > 0 && xui_msgbox(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         DeleteFileW(st->paths[st->idx]);
+                        g_fs_folder_modified = true;
+                        if (st->top_list && st->top_list_populated) {
+                            SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
+                        }
+                        if (st->pf_ready) EnterCriticalSection(&st->pf_cs);
+                        if (st->pf_ready) {
+                            st->pf_gen++;
+                            for (int i = 0; i < 2; i++) {
+                                ximg_free(st->pf_slots[i].img);
+                                st->pf_slots[i].img = NULL;
+                                st->pf_slots[i].idx = -1;
+                            }
+                        }
                         free(st->paths[st->idx]);
                         memmove(&st->paths[st->idx], &st->paths[st->idx + 1], sizeof(wchar_t *) * (st->count - st->idx - 1));
                         st->count--;
+                        if (st->pf_ready) LeaveCriticalSection(&st->pf_cs);
                         if (st->count <= 0) DestroyWindow(hwnd);
                         else fs_load_index(hwnd, st, st->idx < st->count ? st->idx : st->count - 1, 0);
                     }
@@ -413,6 +653,30 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_active_fs == hwnd) g_active_fs = NULL;
             if (st) {
                 KillTimer(hwnd, 99);
+                if (st->pf_ready) {
+                    EnterCriticalSection(&st->pf_cs);
+                    st->pf_stop = true;
+                    st->pf_gen++;
+                    LeaveCriticalSection(&st->pf_cs);
+                    WakeAllConditionVariable(&st->pf_cv);
+                    if (st->pf_thread) {
+                        WaitForSingleObject(st->pf_thread, 2500);
+                        CloseHandle(st->pf_thread);
+                        st->pf_thread = NULL;
+                    }
+                    for (int i = 0; i < 2; i++) {
+                        ximg_free(st->pf_slots[i].img);
+                        st->pf_slots[i].img = NULL;
+                    }
+                    DeleteCriticalSection(&st->pf_cs);
+                    st->pf_ready = false;
+                }
+                if (!st->is_mirror && st->session.current && !st->session.is_dirty && st->session.source_path[0]) {
+                    ximg_free(g_last_fs_img);
+                    g_last_fs_img = st->session.current;
+                    st->session.current = NULL;
+                    wcscpy_s(g_last_fs_img_path, MAX_PATH, st->session.source_path);
+                }
                 xsession_free(&st->session);
                 for (int i = 0; i < st->count; i++) free(st->paths[i]);
                 free(st->paths);
@@ -459,6 +723,10 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
     if (monitor_rect) { x = monitor_rect->left; y = monitor_rect->top; w = monitor_rect->right - monitor_rect->left; h = monitor_rect->bottom - monitor_rect->top; }
 
     g_last_fs_path[0] = 0;
+    g_fs_folder_modified = false;
+    ximg_free(g_last_fs_img);
+    g_last_fs_img = NULL;
+    g_last_fs_img_path[0] = 0;
     if (count > 0 && start_idx >= 0 && start_idx < count && paths[start_idx]) {
         wcscpy_s(g_last_fs_path, MAX_PATH, paths[start_idx]);
     }

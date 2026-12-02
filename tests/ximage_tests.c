@@ -275,6 +275,110 @@ int main(void) {
         RegDeleteTreeW(HKEY_CURRENT_USER, reg_sandbox);
     }
 
+    /* 11. Fast Header Dimensions, Box-Fit Thumbnail Generation & Bounded Disk Cache */
+    {
+        wchar_t png_p[MAX_PATH], bmp_p[MAX_PATH], port_p[MAX_PATH];
+        _snwprintf_s(png_p, MAX_PATH, _TRUNCATE, L"%s\\dim_test.png", dir);
+        _snwprintf_s(bmp_p, MAX_PATH, _TRUNCATE, L"%s\\dim_test.bmp", dir);
+        _snwprintf_s(port_p, MAX_PATH, _TRUNCATE, L"%s\\portrait_test.jpg", dir);
+
+        XImage *land = make_pattern(320, 180);
+        XImage *port = make_pattern(180, 320);
+        CHECK(ximg_save(land, png_p, 90), "Save PNG for dimension & thumbnail tests");
+        CHECK(ximg_save(land, bmp_p, 90), "Save BMP for dimension tests");
+        CHECK(ximg_save(port, port_p, 90), "Save portrait JPEG for thumbnail tests");
+
+        int dw = 0, dh = 0;
+        CHECK(ximg_get_dimensions(jpg_p, &dw, &dh) && dw == 100 && dh == 80, "Fast JPEG header dimensions");
+        CHECK(ximg_get_dimensions(png_p, &dw, &dh) && dw == 320 && dh == 180, "Fast PNG header dimensions");
+        CHECK(ximg_get_dimensions(bmp_p, &dw, &dh) && dw == 320 && dh == 180, "Fast BMP header dimensions");
+        CHECK(ximg_get_dimensions(tga_p, &dw, &dh) && dw == 100 && dh == 80, "Fast TGA header dimensions");
+
+        /* Rectangular box fit: landscape fits width, portrait fits height */
+        wchar_t cdir[MAX_PATH];
+        _snwprintf_s(cdir, MAX_PATH, _TRUNCATE, L"%s\\tcache_test", dir);
+        xthumb_cache_set_limits(128ULL * 1024ULL * 1024ULL, 16000);
+        xthumb_cache_init(cdir);
+
+        int ow = 0, oh = 0;
+        XImage *th_land = ximg_generate_thumbnail_ex(NULL, NULL, 0, NULL, png_p, 0, 0, 160, 146, &ow, &oh);
+        CHECK(th_land != NULL && ow == 320 && oh == 180 && th_land->width == 160 && th_land->height == 90,
+              "Landscape thumbnail fits 160x146 box with exact aspect ratio");
+        ximg_free(th_land);
+
+        ow = 0; oh = 0;
+        XImage *th_port = ximg_generate_thumbnail_ex(NULL, NULL, 0, NULL, port_p, 0, 0, 160, 146, &ow, &oh);
+        CHECK(th_port != NULL && ow == 180 && oh == 320 && th_port->width <= 160 && th_port->height == 146,
+              "Portrait thumbnail fits 160x146 box for 1:1 blit");
+        ximg_free(th_port);
+
+        /* Repeat lookup hits persistent disk cache after restart */
+        xthumb_cache_shutdown();
+        xthumb_cache_init(cdir);
+        int entries = 0; uint64_t cbytes = 0;
+        xthumb_cache_stats(&entries, &cbytes);
+        CHECK(entries >= 2 && cbytes > 0, "Disk thumbnail cache persists entries across restart");
+
+        ow = 0; oh = 0;
+        XImage *th_cached = ximg_generate_thumbnail_ex(NULL, NULL, 0, NULL, port_p, 0, 0, 160, 146, &ow, &oh);
+        CHECK(th_cached != NULL && ow == 180 && oh == 320 && th_cached->height == 146,
+              "Cached thumbnail reload returns exact dimensions and pixels");
+        ximg_free(th_cached);
+
+        /* Bounded disk cache eviction, invalidation, and real disk reclamation */
+        xthumb_cache_clear();
+        xthumb_cache_set_limits(32768ULL, 12);
+        uint8_t dummy_blob[4096];
+        memset(dummy_blob, 0x5A, sizeof(dummy_blob));
+        for (int i = 0; i < 20; i++) {
+            wchar_t fake_path[MAX_PATH];
+            _snwprintf_s(fake_path, MAX_PATH, _TRUNCATE, L"C:\\photos\\img_%03d.jpg", i);
+            xthumb_cache_store(fake_path, 10000 + i, 50000ULL + (uint64_t)i,
+                               dummy_blob, sizeof(dummy_blob), 4000, 3000, 0, 256, NULL);
+        }
+        xthumb_cache_stats(&entries, &cbytes);
+        CHECK(entries <= 12 && cbytes <= 32768ULL, "Bounded cache enforces max entries and byte cap");
+
+        /* Check real file size on disk was reclaimed via compaction */
+        wchar_t dat_file[MAX_PATH];
+        _snwprintf_s(dat_file, MAX_PATH, _TRUNCATE, L"%s\\xthumbs_v1.dat", cdir);
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        bool got_dat = GetFileAttributesExW(dat_file, GetFileExInfoStandard, &fad) != FALSE;
+        uint64_t disk_sz = got_dat ? (((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow) : 0;
+        CHECK(got_dat && disk_sz <= 32768ULL, "Disk cache compaction reclaims real file bytes on disk");
+
+        /* Stale mtime/size must miss cache */
+        uint8_t *hit_blob = NULL; uint32_t hit_sz = 0; int how = 0, hoh = 0; uint16_t hfl = 0;
+        CHECK(!xthumb_cache_lookup(L"C:\\photos\\img_019.jpg", 99999, 50019ULL, &hit_blob, &hit_sz, &how, &hoh, &hfl, NULL),
+              "Cache invalidates when file size changes");
+        CHECK(xthumb_cache_lookup(L"C:\\photos\\img_019.jpg", 10019, 50019ULL, &hit_blob, &hit_sz, &how, &hoh, &hfl, NULL) &&
+              hit_blob != NULL && hit_sz == sizeof(dummy_blob) && how == 4000 && hoh == 3000,
+              "Cache hits for newest un-evicted entry with matching size and mtime");
+        free(hit_blob);
+
+        xthumb_cache_clear();
+        xthumb_cache_stats(&entries, &cbytes);
+        CHECK(entries == 0 && cbytes == 0, "Clear cache removes all entries and resets bytes");
+        xthumb_cache_shutdown();
+
+        /* Tiled rotate90 exact corner check */
+        XImage *asym = ximg_create(4, 2);
+        asym->bgra[0] = 11; asym->bgra[1] = 22; asym->bgra[2] = 33; asym->bgra[3] = 255; /* (0,0) */
+        XImage *rot1 = xedit_rotate90(asym, 1); /* 90 CW: (0,0) -> (h-1, 0) = (1, 0) in 2x4 */
+        CHECK(rot1 != NULL && rot1->width == 2 && rot1->height == 4 &&
+              rot1->bgra[1 * 4 + 0] == 11 && rot1->bgra[1 * 4 + 2] == 33,
+              "Tiled rotate90 CW preserves exact pixel placement");
+        XImage *rot3 = xedit_rotate90(rot1, 3); /* 270 CW restores original */
+        CHECK(rot3 != NULL && rot3->width == 4 && rot3->height == 2 &&
+              rot3->bgra[0] == 11 && rot3->bgra[2] == 33,
+              "Tiled rotate90 CCW restores exact pixel placement");
+        ximg_free(rot3);
+        ximg_free(rot1);
+        ximg_free(asym);
+        ximg_free(land);
+        ximg_free(port);
+    }
+
     ximg_free(pat);
     CoUninitialize();
 

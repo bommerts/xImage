@@ -108,6 +108,7 @@ bool xmeta_read_jpeg_comment(const wchar_t *path, char *out_buf, size_t cap) {
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz < 4) { fclose(f); return false; }
+    if (sz > 512 * 1024) sz = 512 * 1024; /* COM markers appear before SOS scan data */
 
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
     if (!buf) { fclose(f); return false; }
@@ -262,12 +263,7 @@ void xmeta_read(const wchar_t *path, XMetadata *out_meta) {
         out_meta->file_size = li.QuadPart;
     }
 
-    XImage *img = ximg_load(path, 0, false);
-    if (img) {
-        out_meta->width = img->width;
-        out_meta->height = img->height;
-        ximg_free(img);
-    }
+    ximg_get_dimensions(path, &out_meta->width, &out_meta->height);
 
     if (!xmeta_is_jpeg(path)) return;
 

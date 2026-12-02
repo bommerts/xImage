@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 4
-#define XIMAGE_VERSION_STR   L"1.4.4"
+#define XIMAGE_VERSION_PATCH 5
+#define XIMAGE_VERSION_STR   L"1.4.5"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -277,6 +277,12 @@ typedef struct {
     int custom_order;
 } XFileMeta;
 
+typedef enum {
+    THUMB_NONE    = 0,
+    THUMB_LOADING = 1,
+    THUMB_READY   = 2
+} XThumbState;
+
 typedef struct {
     wchar_t file_path[MAX_PATH];
     wchar_t file_name[MAX_PATH];
@@ -289,7 +295,10 @@ typedef struct {
     int rating;
     int custom_order;
     XImage *thumb;
-    bool thumb_loaded;
+    int thumb_state;       /* XThumbState */
+    int thumb_target_w;    /* target box width when generated */
+    int thumb_target_h;    /* target box height when generated */
+    bool thumb_loaded;     /* kept in sync with thumb_state == THUMB_READY */
 } XBrowserItem;
 
 typedef struct {
@@ -430,6 +439,22 @@ void xdb_set_meta(const wchar_t *file_path, bool is_tagged, int rating, int cust
 void xdb_rename_entry(const wchar_t *old_path, const wchar_t *new_path);
 void xdb_clear_thumb_cache(void);
 
+/* ==================== thumb_cache.c ==================== */
+void xthumb_cache_set_limits(uint64_t max_bytes, int max_entries);
+void xthumb_cache_init(const wchar_t *cache_dir);
+void xthumb_cache_flush_index(void);
+void xthumb_cache_shutdown(void);
+void xthumb_cache_clear(void);
+bool xthumb_cache_lookup(const wchar_t *path, int64_t file_size, uint64_t mtime,
+                         uint8_t **out_blob, uint32_t *out_size,
+                         int *out_orig_w, int *out_orig_h, uint16_t *out_flags,
+                         HANDLE io_evt);
+void xthumb_cache_store(const wchar_t *path, int64_t file_size, uint64_t mtime,
+                        const uint8_t *blob, uint32_t size,
+                        int orig_w, int orig_h, uint16_t flags, uint16_t max_px,
+                        HANDLE io_evt);
+void xthumb_cache_stats(int *out_entries, uint64_t *out_bytes);
+
 /* ==================== theme.c ==================== */
 XEffectiveTheme xtheme_detect_windows_system(void);
 XEffectiveTheme xtheme_resolve(XThemeMode mode);
@@ -445,13 +470,19 @@ void xtheme_cleanup(void);
 /* ==================== img_core.c ==================== */
 bool ximg_is_supported_file(const wchar_t *path);
 XImage *ximg_create(int w, int h);
+XImage *ximg_create_uninit(int w, int h);
 XImage *ximg_clone(const XImage *src);
 void ximg_free(XImage *img);
 int ximg_get_frame_count(const wchar_t *path);
+bool ximg_get_dimensions(const wchar_t *path, int *out_w, int *out_h);
 XImage *ximg_load(const wchar_t *path, int frame_index, bool auto_orient);
 XAnimFrame *ximg_load_animation(const wchar_t *path, int *out_count);
 void ximg_free_animation(XAnimFrame *frames, int count);
 XImage *ximg_generate_thumbnail(const wchar_t *path, int max_size, int *orig_w, int *orig_h);
+XImage *ximg_generate_thumbnail_ex(void *wic_factory, uint8_t *scratch_buf, size_t scratch_cap,
+                                   HANDLE cache_io_evt, const wchar_t *path,
+                                   int64_t file_size, uint64_t mtime,
+                                   int max_w, int max_h, int *orig_w, int *orig_h);
 bool ximg_save(const XImage *img, const wchar_t *path, int quality);
 uint8_t *ximg_encode_memory(const XImage *img, const wchar_t *ext, int quality, size_t *out_size);
 bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path, int jpeg_quality);
@@ -460,6 +491,7 @@ void ximg_draw_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh
 /* ==================== img_edit.c ==================== */
 const wchar_t *xedit_resample_name(XResampleAlg alg);
 void xsession_init(XEditSession *s, XImage *initial, const wchar_t *path);
+void xsession_init_take(XEditSession *s, XImage *initial_owned, const wchar_t *path);
 void xsession_commit(XEditSession *s, XImage *new_img);
 bool xsession_undo(XEditSession *s);
 bool xsession_redo(XEditSession *s);
@@ -543,6 +575,8 @@ void xui_hist_set_data(HWND hwnd, const XHistogram *hist);
 void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start_idx, const wchar_t *folder, const RECT *monitor_rect);
 void xui_fullscreen_close_active(void);
 void xui_fullscreen_get_last_path(wchar_t *out, size_t cap);
+bool xui_fullscreen_was_modified(void);
+XImage *xui_fullscreen_take_last_image(wchar_t *out_path, size_t cap);
 HWND xui_fullscreen_open_mirror(HWND owner, const RECT *monitor_rect);
 void xui_fullscreen_mirror_show(HWND fs_hwnd, const wchar_t *path);
 

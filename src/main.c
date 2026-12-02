@@ -6,6 +6,7 @@
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <windowsx.h>
+#include <wincodec.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,21 @@
 #define THUMB_CLASS  L"xImageThumbGridClass"
 #define STATUS_CLASS L"xImageStatusBarClass"
 #define XIMAGE_COPYDATA_OPEN_PATH 0x58494D47u
+#define MAX_THUMB_WORKERS 12
+#define THUMB_REPAINT_TIMER_ID 88
+#define XTHUMB_MEM_BUDGET_BYTES (256ULL * 1024ULL * 1024ULL)
+
+typedef struct {
+    LONG gen;
+    int vis_idx;
+    int frame_idx;
+    int frame_cnt;
+    wchar_t path[MAX_PATH];
+    XImage *img;
+    XHistogram hist;
+    XAnimFrame *anim;
+    int anim_count;
+} PreviewLoadResult;
 
 enum {
     IDC_BTN_UP = 2001, IDC_BTN_REFRESH, IDC_BTN_FS, IDC_BTN_COMPARE, IDC_BTN_SLIDE,
@@ -52,25 +68,56 @@ typedef struct {
     bool has_pending_update;
     wchar_t status_parts[4][256];
 
-    /* Async thumbnail worker state (prevents UI lockups during folder browsing) */
+    /* Multi-threaded background thumbnail worker pool */
     CRITICAL_SECTION thumb_cs;
+    CONDITION_VARIABLE thumb_cv;
     bool thumb_cs_ready;
-    HANDLE thumb_evt;
-    HANDLE thumb_thread;
+    HANDLE thumb_threads[MAX_THUMB_WORKERS];
+    int thumb_worker_count;
     volatile LONG thumb_gen;
     volatile LONG thumb_stop;
     volatile LONG thumb_repaint_pending;
+    bool thumb_repaint_timer_active;
+    bool thumb_repaint_dirty;
+    int thumb_active_workers;
     volatile LONG vis_first_hint;
     volatile LONG vis_last_hint;
+    int ring_down;
+    int ring_up;
+    uint64_t thumb_mem_bytes;
+    XImage **retired_thumbs;
+    int retired_count;
+    int retired_cap;
     volatile LONG in_live_resize;
     bool last_was_maximized;
 
-    /* Reusable backbuffer & scroll cache for zero-stutter resizing */
+    /* Dedicated async preview loader thread */
+    CRITICAL_SECTION prev_cs;
+    CONDITION_VARIABLE prev_cv;
+    bool prev_cs_ready;
+    HANDLE prev_thread;
+    bool prev_stop;
+    LONG prev_gen;
+    bool prev_pending;
+    wchar_t prev_req_path[MAX_PATH];
+    int prev_req_frame;
+    int prev_req_vis_idx;
+
+    /* Reusable backbuffer, scroll cache & cached theme GDI objects */
     HDC thumb_buf_dc;
     HBITMAP thumb_buf_bm;
     HGDIOBJ thumb_buf_old;
     int thumb_buf_w, thumb_buf_h;
     int last_sb_max, last_sb_page, last_sb_pos;
+    HPEN grid_pen_sel;
+    HPEN grid_pen_norm;
+    HBRUSH grid_br_cbg;
+    HBRUSH grid_br_tag1;
+    HBRUSH grid_br_tag0;
+    HBRUSH grid_br_star;
+    HBRUSH grid_br_ftab;
+    HBRUSH grid_br_fbod;
+    HBRUSH grid_br_fhi;
 
     /* Deferred open-to-fullscreen path (Explorer double-click & single-instance handoff) */
     wchar_t pending_open_path[MAX_PATH];
@@ -94,81 +141,368 @@ static bool normalize_folder_path(const wchar_t *in, wchar_t *out, size_t cap) {
     return xsettings_normalize_path(in, out, cap);
 }
 
+static uint64_t filetime_to_u64(FILETIME ft) {
+    return ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+}
+
+static void thumb_retire_locked(XImage *old_thumb) {
+    if (!old_thumb) return;
+    if (g_app.retired_count >= g_app.retired_cap) {
+        int ncap = g_app.retired_cap ? g_app.retired_cap * 2 : 64;
+        XImage **nr = (XImage **)realloc(g_app.retired_thumbs, sizeof(XImage *) * (size_t)ncap);
+        if (!nr) return;
+        g_app.retired_thumbs = nr;
+        g_app.retired_cap = ncap;
+    }
+    g_app.retired_thumbs[g_app.retired_count++] = old_thumb;
+}
+
+/* Must only be called on the UI thread when no paint snapshot is in flight */
+static void thumb_drain_retired_ui(void) {
+    XImage **local = NULL;
+    int count = 0;
+    if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
+    if (g_app.retired_count > 0) {
+        local = g_app.retired_thumbs;
+        count = g_app.retired_count;
+        g_app.retired_thumbs = NULL;
+        g_app.retired_count = 0;
+        g_app.retired_cap = 0;
+    }
+    if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
+    for (int i = 0; i < count; i++) ximg_free(local[i]);
+    free(local);
+}
+
+/* Enforce in-memory thumbnail RAM budget by evicting items farthest from viewport (UI thread only) */
+static void thumb_evict_distant_ui(void) {
+    if (g_app.thumb_mem_bytes <= XTHUMB_MEM_BUDGET_BYTES) return;
+    if (!g_app.thumb_cs_ready) return;
+
+    uint64_t target = (XTHUMB_MEM_BUDGET_BYTES * 3ULL) / 4ULL;
+    EnterCriticalSection(&g_app.thumb_cs);
+    if (g_app.thumb_mem_bytes > XTHUMB_MEM_BUDGET_BYTES && g_app.vis_count > 0) {
+        int first = (int)g_app.vis_first_hint;
+        int last = (int)g_app.vis_last_hint;
+        int keep_lo = first - 64;
+        int keep_hi = last + 64;
+        int center = (first + last) / 2;
+
+        /* Evict from whichever outer end is farther from the viewport center */
+        int lo = 0;
+        int hi = g_app.vis_count - 1;
+        while (g_app.thumb_mem_bytes > target && (lo < keep_lo || hi > keep_hi)) {
+            int pick = -1;
+            int dist_lo = (lo < keep_lo) ? (center - lo) : -1;
+            int dist_hi = (hi > keep_hi) ? (hi - center) : -1;
+            if (dist_lo >= dist_hi && dist_lo >= 0) pick = lo++;
+            else if (dist_hi >= 0) pick = hi--;
+            else break;
+
+            if (pick >= 0 && pick < g_app.vis_count) {
+                int ai = g_app.vis_indices[pick];
+                if (ai >= 0 && ai < g_app.all_count) {
+                    XBrowserItem *it = &g_app.all_items[ai];
+                    if (it->thumb && it->thumb_state == THUMB_READY) {
+                        uint64_t bytes = (uint64_t)it->thumb->stride * (uint64_t)it->thumb->height;
+                        if (g_app.thumb_mem_bytes >= bytes) g_app.thumb_mem_bytes -= bytes;
+                        else g_app.thumb_mem_bytes = 0;
+                        thumb_retire_locked(it->thumb);
+                        it->thumb = NULL;
+                        it->thumb_state = THUMB_NONE;
+                        it->thumb_loaded = false;
+                    }
+                }
+            }
+        }
+    }
+    LeaveCriticalSection(&g_app.thumb_cs);
+    thumb_drain_retired_ui();
+}
+
+static void thumb_update_viewport_hints_locked(int first, int last) {
+    if (first < 0) first = 0;
+    if (g_app.vis_count <= 0) {
+        g_app.vis_first_hint = 0;
+        g_app.vis_last_hint = 0;
+        g_app.ring_down = 0;
+        g_app.ring_up = -1;
+        return;
+    }
+    if (first >= g_app.vis_count) first = g_app.vis_count - 1;
+    if (last < first) last = first;
+    if (last >= g_app.vis_count) last = g_app.vis_count - 1;
+
+    if ((int)g_app.vis_first_hint != first || (int)g_app.vis_last_hint != last) {
+        g_app.vis_first_hint = first;
+        g_app.vis_last_hint = last;
+        g_app.ring_down = last + 1;
+        g_app.ring_up = first - 1;
+    }
+}
+
+static void thumb_wake_workers(void) {
+    if (g_app.thumb_cs_ready) {
+        WakeAllConditionVariable(&g_app.thumb_cv);
+    }
+}
+
+static void thumb_refresh_grid_gdi(void) {
+    if (g_app.grid_pen_sel)  DeleteObject(g_app.grid_pen_sel);
+    if (g_app.grid_pen_norm) DeleteObject(g_app.grid_pen_norm);
+    if (g_app.grid_br_cbg)   DeleteObject(g_app.grid_br_cbg);
+    if (g_app.grid_br_tag1)  DeleteObject(g_app.grid_br_tag1);
+    if (g_app.grid_br_tag0)  DeleteObject(g_app.grid_br_tag0);
+    if (g_app.grid_br_star)  DeleteObject(g_app.grid_br_star);
+    if (g_app.grid_br_ftab)  DeleteObject(g_app.grid_br_ftab);
+    if (g_app.grid_br_fbod)  DeleteObject(g_app.grid_br_fbod);
+    if (g_app.grid_br_fhi)   DeleteObject(g_app.grid_br_fhi);
+
+    g_app.grid_pen_sel  = CreatePen(PS_SOLID, 2, g_theme.accent);
+    g_app.grid_pen_norm = CreatePen(PS_SOLID, 1, g_theme.border);
+    g_app.grid_br_cbg   = CreateSolidBrush(g_theme.canvas_bg);
+    g_app.grid_br_tag1  = CreateSolidBrush(g_theme.tag_badge);
+    g_app.grid_br_tag0  = CreateSolidBrush(RGB(50, 55, 65));
+    g_app.grid_br_star  = CreateSolidBrush(RGB(20, 20, 25));
+    g_app.grid_br_ftab  = CreateSolidBrush(RGB(202, 138, 4));
+    g_app.grid_br_fbod  = CreateSolidBrush(RGB(234, 179, 8));
+    g_app.grid_br_fhi   = CreateSolidBrush(RGB(250, 204, 21));
+}
+
+static void thumb_destroy_grid_gdi(void) {
+    if (g_app.grid_pen_sel)  { DeleteObject(g_app.grid_pen_sel);  g_app.grid_pen_sel = NULL; }
+    if (g_app.grid_pen_norm) { DeleteObject(g_app.grid_pen_norm); g_app.grid_pen_norm = NULL; }
+    if (g_app.grid_br_cbg)   { DeleteObject(g_app.grid_br_cbg);   g_app.grid_br_cbg = NULL; }
+    if (g_app.grid_br_tag1)  { DeleteObject(g_app.grid_br_tag1);  g_app.grid_br_tag1 = NULL; }
+    if (g_app.grid_br_tag0)  { DeleteObject(g_app.grid_br_tag0);  g_app.grid_br_tag0 = NULL; }
+    if (g_app.grid_br_star)  { DeleteObject(g_app.grid_br_star);  g_app.grid_br_star = NULL; }
+    if (g_app.grid_br_ftab)  { DeleteObject(g_app.grid_br_ftab);  g_app.grid_br_ftab = NULL; }
+    if (g_app.grid_br_fbod)  { DeleteObject(g_app.grid_br_fbod);  g_app.grid_br_fbod = NULL; }
+    if (g_app.grid_br_fhi)   { DeleteObject(g_app.grid_br_fhi);   g_app.grid_br_fhi = NULL; }
+}
+
 static DWORD WINAPI thumb_worker_thread(LPVOID param) {
     (void)param;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
-    for (;;) {
-        WaitForSingleObject(g_app.thumb_evt, 250);
-        if (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0) break;
+    /* Per-worker reusable WIC factory, 256KB header scratch buffer, and overlapped I/O event */
+    IWICImagingFactory *wic = NULL;
+    CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                     &IID_IWICImagingFactory, (void **)&wic);
+    uint8_t *scratch = (uint8_t *)malloc(262144);
+    HANDLE io_evt = CreateEventW(NULL, TRUE, FALSE, NULL);
 
+    for (;;) {
+        wchar_t path[MAX_PATH] = {0};
+        int64_t fsize = 0;
+        uint64_t fmtime = 0;
+        int item_idx = -1;
+        int vis_idx = -1;
+        int bw = 160, bh = 146;
+        LONG gen = 0;
+        bool need_flush_index = false;
+
+        EnterCriticalSection(&g_app.thumb_cs);
         for (;;) {
             if (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0) break;
             if (InterlockedCompareExchange(&g_app.in_live_resize, 0, 0) != 0) {
-                Sleep(30);
+                SleepConditionVariableCS(&g_app.thumb_cv, &g_app.thumb_cs, 30);
                 continue;
             }
 
-            wchar_t path[MAX_PATH] = {0};
-            int item_idx = -1;
-            int thumb_sz = 160;
-            LONG gen = 0;
-
-            EnterCriticalSection(&g_app.thumb_cs);
             gen = g_app.thumb_gen;
-            thumb_sz = g_settings.thumb_size;
+            bw = g_settings.thumb_size;
+            if (bw < 64) bw = 64;
+            bh = bw - 14;
+            if (bh < 48) bh = 48;
+
             int first = (int)g_app.vis_first_hint;
             int last  = (int)g_app.vis_last_hint;
             if (first < 0) first = 0;
             if (last >= g_app.vis_count) last = g_app.vis_count - 1;
 
-            /* 1. Prioritize visible items first */
+            /* Priority 1: Visible viewport items (always load immediately) */
             for (int vi = first; vi <= last && vi < g_app.vis_count; vi++) {
                 int ai = g_app.vis_indices[vi];
-                if (ai >= 0 && ai < g_app.all_count && !g_app.all_items[ai].is_folder && !g_app.all_items[ai].thumb_loaded) {
+                if (ai >= 0 && ai < g_app.all_count &&
+                    !g_app.all_items[ai].is_folder &&
+                    g_app.all_items[ai].thumb_state == THUMB_NONE) {
                     item_idx = ai;
-                    wcscpy_s(path, MAX_PATH, g_app.all_items[ai].file_path);
+                    vis_idx = vi;
                     break;
                 }
             }
-            /* 2. Then load remaining items in folder */
-            if (item_idx < 0) {
-                for (int vi = 0; vi < g_app.vis_count; vi++) {
-                    int ai = g_app.vis_indices[vi];
-                    if (ai >= 0 && ai < g_app.all_count && !g_app.all_items[ai].is_folder && !g_app.all_items[ai].thumb_loaded) {
-                        item_idx = ai;
-                        wcscpy_s(path, MAX_PATH, g_app.all_items[ai].file_path);
-                        break;
+
+            /* Priority 2: Outward expanding ring around viewport (scroll-ready preload of entire folder) */
+            if (item_idx < 0 && g_app.thumb_mem_bytes < XTHUMB_MEM_BUDGET_BYTES) {
+                while (g_app.ring_down < g_app.vis_count || g_app.ring_up >= 0) {
+                    if (g_app.ring_down < g_app.vis_count) {
+                        int vi = g_app.ring_down++;
+                        int ai = g_app.vis_indices[vi];
+                        if (ai >= 0 && ai < g_app.all_count &&
+                            !g_app.all_items[ai].is_folder &&
+                            g_app.all_items[ai].thumb_state == THUMB_NONE) {
+                            item_idx = ai;
+                            vis_idx = vi;
+                            break;
+                        }
+                    }
+                    if (g_app.ring_up >= 0) {
+                        int vi = g_app.ring_up--;
+                        int ai = g_app.vis_indices[vi];
+                        if (ai >= 0 && ai < g_app.all_count &&
+                            !g_app.all_items[ai].is_folder &&
+                            g_app.all_items[ai].thumb_state == THUMB_NONE) {
+                            item_idx = ai;
+                            vis_idx = vi;
+                            break;
+                        }
                     }
                 }
             }
-            LeaveCriticalSection(&g_app.thumb_cs);
 
-            if (item_idx < 0) break; /* Everything loaded; go back to sleep */
-
-            int ow = 0, oh = 0;
-            XImage *th = ximg_generate_thumbnail(path, thumb_sz, &ow, &oh);
-
-            bool stored = false;
-            EnterCriticalSection(&g_app.thumb_cs);
-            if (gen == g_app.thumb_gen && item_idx < g_app.all_count &&
-                _wcsicmp(g_app.all_items[item_idx].file_path, path) == 0) {
-                ximg_free(g_app.all_items[item_idx].thumb);
-                g_app.all_items[item_idx].thumb = th;
-                g_app.all_items[item_idx].width = ow;
-                g_app.all_items[item_idx].height = oh;
-                g_app.all_items[item_idx].thumb_loaded = true;
-                stored = true;
+            if (item_idx >= 0) {
+                XBrowserItem *it = &g_app.all_items[item_idx];
+                it->thumb_state = THUMB_LOADING;
+                wcscpy_s(path, MAX_PATH, it->file_path);
+                fsize = it->file_size;
+                fmtime = filetime_to_u64(it->modified);
+                g_app.thumb_active_workers++;
+                break;
             }
-            LeaveCriticalSection(&g_app.thumb_cs);
 
-            if (!stored) {
-                ximg_free(th);
-            } else if (g_app.thumb_grid && IsWindow(g_app.thumb_grid)) {
-                if (InterlockedExchange(&g_app.thumb_repaint_pending, 1) == 0) {
-                    PostMessageW(g_app.thumb_grid, WM_APP_THUMB_LOADED, 0, 0);
-                }
+            /* All thumbnails done; sleep with zero polling until woken */
+            SleepConditionVariableCS(&g_app.thumb_cv, &g_app.thumb_cs, INFINITE);
+        }
+        bool stopping = (InterlockedCompareExchange(&g_app.thumb_stop, 0, 0) != 0);
+        LeaveCriticalSection(&g_app.thumb_cs);
+
+        if (stopping || item_idx < 0) break;
+
+        int ow = 0, oh = 0;
+        XImage *th = ximg_generate_thumbnail_ex(
+            wic, scratch, scratch ? 262144 : 0, io_evt,
+            path, fsize, fmtime, bw, bh, &ow, &oh);
+
+        bool stored = false;
+        bool is_visible_now = false;
+        EnterCriticalSection(&g_app.thumb_cs);
+        g_app.thumb_active_workers--;
+        if (gen == g_app.thumb_gen && item_idx < g_app.all_count &&
+            _wcsicmp(g_app.all_items[item_idx].file_path, path) == 0) {
+            XBrowserItem *it = &g_app.all_items[item_idx];
+            if (it->thumb) {
+                uint64_t old_b = (uint64_t)it->thumb->stride * (uint64_t)it->thumb->height;
+                if (g_app.thumb_mem_bytes >= old_b) g_app.thumb_mem_bytes -= old_b;
+                else g_app.thumb_mem_bytes = 0;
+                thumb_retire_locked(it->thumb);
             }
+            it->thumb = th;
+            if (ow > 0) it->width = ow;
+            if (oh > 0) it->height = oh;
+            it->thumb_target_w = bw;
+            it->thumb_target_h = bh;
+            it->thumb_state = THUMB_READY;
+            it->thumb_loaded = true;
+            if (th) {
+                g_app.thumb_mem_bytes += (uint64_t)th->stride * (uint64_t)th->height;
+            }
+            stored = true;
+            is_visible_now = (vis_idx >= (int)g_app.vis_first_hint && vis_idx <= (int)g_app.vis_last_hint) ||
+                             (vis_idx < 0 || vis_idx >= g_app.vis_count || g_app.vis_indices[vis_idx] != item_idx);
+        }
+        if (g_app.thumb_active_workers == 0 && g_app.ring_down >= g_app.vis_count && g_app.ring_up < 0) {
+            need_flush_index = true;
+        }
+        LeaveCriticalSection(&g_app.thumb_cs);
+
+        if (!stored) {
+            ximg_free(th);
+        } else if (is_visible_now && g_app.thumb_grid && IsWindow(g_app.thumb_grid)) {
+            if (InterlockedExchange(&g_app.thumb_repaint_pending, 1) == 0) {
+                PostMessageW(g_app.thumb_grid, WM_APP_THUMB_LOADED, 0, 0);
+            }
+        }
+
+        if (need_flush_index) {
+            xthumb_cache_flush_index();
+        }
+    }
+
+    if (io_evt) CloseHandle(io_evt);
+    free(scratch);
+    if (wic) IWICImagingFactory_Release(wic);
+    CoUninitialize();
+    return 0;
+}
+
+static bool is_multiframe_ext(const wchar_t *path);
+
+static DWORD WINAPI preview_worker_thread(LPVOID param) {
+    (void)param;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    for (;;) {
+        wchar_t path[MAX_PATH] = {0};
+        int frame = 0;
+        int vis_idx = -1;
+        LONG gen = 0;
+        bool auto_rot = true;
+
+        EnterCriticalSection(&g_app.prev_cs);
+        while (!g_app.prev_stop && !g_app.prev_pending) {
+            SleepConditionVariableCS(&g_app.prev_cv, &g_app.prev_cs, INFINITE);
+        }
+        if (g_app.prev_stop) {
+            LeaveCriticalSection(&g_app.prev_cs);
+            break;
+        }
+        g_app.prev_pending = false;
+        wcscpy_s(path, MAX_PATH, g_app.prev_req_path);
+        frame = g_app.prev_req_frame;
+        vis_idx = g_app.prev_req_vis_idx;
+        gen = g_app.prev_gen;
+        auto_rot = g_settings.auto_rotate_exif;
+        LeaveCriticalSection(&g_app.prev_cs);
+
+        if (!path[0]) continue;
+        int fcnt = is_multiframe_ext(path) ? ximg_get_frame_count(path) : 1;
+        if (frame < 0) frame = fcnt - 1;
+        if (frame >= fcnt) frame = 0;
+
+        XImage *loaded = ximg_load(path, frame, auto_rot);
+        if (!loaded) continue;
+
+        /* Skip stale preview work if the user already moved to a newer image */
+        EnterCriticalSection(&g_app.prev_cs);
+        bool stale = g_app.prev_stop || (gen != g_app.prev_gen);
+        LeaveCriticalSection(&g_app.prev_cs);
+        if (stale) {
+            ximg_free(loaded);
+            continue;
+        }
+
+        PreviewLoadResult *res = (PreviewLoadResult *)calloc(1, sizeof(PreviewLoadResult));
+        if (!res) {
+            ximg_free(loaded);
+            continue;
+        }
+        res->gen = gen;
+        res->vis_idx = vis_idx;
+        res->frame_idx = frame;
+        res->frame_cnt = fcnt;
+        wcscpy_s(res->path, MAX_PATH, path);
+        res->img = loaded;
+        xedit_compute_histogram(loaded, &res->hist);
+        if (frame == 0 && fcnt > 1) {
+            res->anim = ximg_load_animation(path, &res->anim_count);
+        }
+
+        if (!g_app.hwnd || !IsWindow(g_app.hwnd) ||
+            !PostMessageW(g_app.hwnd, WM_APP_PREVIEW_READY, 0, (LPARAM)res)) {
+            ximg_free(res->img);
+            ximg_free_animation(res->anim, res->anim_count);
+            free(res);
         }
     }
 
@@ -273,6 +607,7 @@ static void update_status_bar(void) {
 
 static void sync_theme_ui(void) {
     xtheme_apply_window(g_app.hwnd);
+    thumb_refresh_grid_gdi();
     TreeView_SetBkColor(g_app.tree, g_theme.surface_bg);
     TreeView_SetTextColor(g_app.tree, g_theme.text_primary);
     TreeView_SetLineColor(g_app.tree, g_theme.border);
@@ -341,6 +676,24 @@ static void load_preview_for_vis_index(int vis_idx, int frame) {
     XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vis_idx]];
     if (it->is_folder) return;
 
+    /* Show already-loaded thumbnail immediately in preview pane while full-res loads asynchronously */
+    if (it->thumb && _wcsicmp(g_app.session.source_path, it->file_path) != 0) {
+        xui_canvas_set_image(g_app.preview_canvas, it->thumb, true);
+    }
+
+    if (g_app.prev_cs_ready) {
+        EnterCriticalSection(&g_app.prev_cs);
+        g_app.prev_gen++;
+        wcscpy_s(g_app.prev_req_path, MAX_PATH, it->file_path);
+        g_app.prev_req_frame = frame;
+        g_app.prev_req_vis_idx = vis_idx;
+        g_app.prev_pending = true;
+        LeaveCriticalSection(&g_app.prev_cs);
+        WakeConditionVariable(&g_app.prev_cv);
+        return;
+    }
+
+    /* Fallback synchronous path if preview thread is unavailable */
     g_app.frame_cnt = is_multiframe_ext(it->file_path) ? ximg_get_frame_count(it->file_path) : 1;
     if (frame < 0) frame = g_app.frame_cnt - 1;
     if (frame >= g_app.frame_cnt) frame = 0;
@@ -351,8 +704,7 @@ static void load_preview_for_vis_index(int vis_idx, int frame) {
     if (loaded) {
         it->width = loaded->width;
         it->height = loaded->height;
-        xsession_init(&g_app.session, loaded, it->file_path);
-        ximg_free(loaded);
+        xsession_init_take(&g_app.session, loaded, it->file_path);
         refresh_preview_session();
 
         if (frame == 0 && g_app.frame_cnt > 1) {
@@ -363,6 +715,32 @@ static void load_preview_for_vis_index(int vis_idx, int frame) {
         if (g_app.mirror_fs && IsWindow(g_app.mirror_fs)) {
             xui_fullscreen_mirror_show(g_app.mirror_fs, it->file_path);
         }
+    }
+}
+
+static void install_handoff_preview(XImage *img_owned, const wchar_t *path, int vis_idx) {
+    if (!img_owned || !path || !path[0]) {
+        ximg_free(img_owned);
+        return;
+    }
+    if (g_app.prev_cs_ready) {
+        EnterCriticalSection(&g_app.prev_cs);
+        g_app.prev_gen++;
+        g_app.prev_pending = false;
+        LeaveCriticalSection(&g_app.prev_cs);
+    }
+    g_app.frame_idx = 0;
+    g_app.frame_cnt = 1;
+    if (vis_idx >= 0 && vis_idx < g_app.vis_count) {
+        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vis_idx]];
+        it->width = img_owned->width;
+        it->height = img_owned->height;
+    }
+    xsession_free(&g_app.session);
+    xsession_init_take(&g_app.session, img_owned, path);
+    refresh_preview_session();
+    if (g_app.mirror_fs && IsWindow(g_app.mirror_fs)) {
+        xui_fullscreen_mirror_show(g_app.mirror_fs, path);
     }
 }
 
@@ -411,15 +789,38 @@ static void apply_filter_and_sort(void) {
     g_app.selected_vis = -1;
     g_app.scroll_y = 0;
     g_app.vis_first_hint = 0;
-    g_app.vis_last_hint = 32;
+    g_app.vis_last_hint = g_app.vis_count > 0 ? (g_app.vis_count < 48 ? g_app.vis_count - 1 : 47) : 0;
+    g_app.ring_down = (int)g_app.vis_last_hint + 1;
+    g_app.ring_up = -1;
     if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
 
-    if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+    thumb_wake_workers();
     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
     update_status_bar();
 }
 
 static void thumb_grid_metrics(HWND hwnd, int *out_cols, int *out_cell_w, int *out_cell_h);
+
+static void sync_scroll_viewport_hints(HWND hwnd) {
+    if (!hwnd || g_app.vis_count <= 0) return;
+    int cols = 1, cw = 1, ch = 1;
+    thumb_grid_metrics(hwnd, &cols, &cw, &ch);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    int h = rc.bottom - rc.top;
+    if (h <= 0 || ch <= 0) return;
+    int first_row = g_app.scroll_y / ch;
+    int last_row = (g_app.scroll_y + h) / ch + 1;
+    if (first_row < 0) first_row = 0;
+    int first = first_row * cols;
+    int last = (last_row + 1) * cols - 1;
+    if (g_app.thumb_cs_ready) {
+        EnterCriticalSection(&g_app.thumb_cs);
+        thumb_update_viewport_hints_locked(first, last);
+        LeaveCriticalSection(&g_app.thumb_cs);
+    }
+    thumb_wake_workers();
+}
 
 static void ensure_vis_item_visible(int idx) {
     if (!g_app.thumb_grid || idx < 0 || idx >= g_app.vis_count) return;
@@ -439,6 +840,7 @@ static void ensure_vis_item_visible(int idx) {
         g_app.scroll_y = item_bot - h + 8;
         if (g_app.scroll_y < 0) g_app.scroll_y = 0;
     }
+    sync_scroll_viewport_hints(g_app.thumb_grid);
 }
 
 static void select_vis_index(int idx) {
@@ -480,7 +882,22 @@ static void select_next_image(int step) {
     select_vis_index(cur + dir);
 }
 
-static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file) {
+static uint32_t hash_wstr_ci(const wchar_t *s) {
+    uint32_t h = 2166136261u;
+    if (s) {
+        for (; *s; s++) {
+            wchar_t c = *s;
+            if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+            h ^= (uint32_t)(c & 0xFFu);
+            h *= 16777619u;
+            h ^= (uint32_t)((c >> 8) & 0xFFu);
+            h *= 16777619u;
+        }
+    }
+    return h;
+}
+
+static void navigate_to_folder_ex(const wchar_t *folder, const wchar_t *select_file, bool load_preview) {
     wchar_t norm_folder[MAX_PATH] = {0};
     wchar_t sel_copy[MAX_PATH] = {0};
     if (select_file && select_file[0]) wcscpy_s(sel_copy, MAX_PATH, select_file);
@@ -501,22 +918,25 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
     }
 
     wcscpy_s(g_app.current_folder, MAX_PATH, norm_folder);
-    wcscpy_s(g_settings.last_folder, MAX_PATH, norm_folder);
-    xsettings_save(&g_settings, NULL);
+    if (folder_changed || _wcsicmp(g_settings.last_folder, norm_folder) != 0) {
+        wcscpy_s(g_settings.last_folder, MAX_PATH, norm_folder);
+        xsettings_save(&g_settings, NULL);
+    }
     SetWindowTextW(g_app.addr_edit, norm_folder);
 
-    /* Enumerate folder items into a fresh array before swapping under lock */
-    int cap = 64;
+    /* Fast directory enumeration via FindFirstFileExW (skips 8.3 names, uses large kernel fetch) */
+    int cap = 128;
     int new_count = 0;
     XBrowserItem *new_items = (XBrowserItem *)calloc((size_t)cap, sizeof(XBrowserItem));
 
     wchar_t pattern[MAX_PATH];
     join_path(pattern, MAX_PATH, norm_folder, L"*");
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
+    HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (fd.cFileName[0] == L'.' &&
+                (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) continue;
             if (!g_settings.show_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
             bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             if (is_dir && !g_settings.show_folders) continue;
@@ -524,7 +944,9 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
 
             if (new_count >= cap) {
                 cap *= 2;
-                new_items = (XBrowserItem *)realloc(new_items, sizeof(XBrowserItem) * (size_t)cap);
+                XBrowserItem *grown = (XBrowserItem *)realloc(new_items, sizeof(XBrowserItem) * (size_t)cap);
+                if (!grown) break;
+                new_items = grown;
             }
             XBrowserItem *it = &new_items[new_count++];
             memset(it, 0, sizeof(*it));
@@ -539,13 +961,75 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
         FindClose(h);
     }
 
+    int target_bw = g_settings.thumb_size < 64 ? 64 : g_settings.thumb_size;
+    int target_bh = target_bw - 14;
+    if (target_bh < 48) target_bh = 48;
+
+    XBrowserItem *old_items = NULL;
+    int old_count = 0;
+
     if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
     g_app.thumb_gen++;
-    for (int i = 0; i < g_app.all_count; i++) ximg_free(g_app.all_items[i].thumb);
-    free(g_app.all_items);
+    old_items = g_app.all_items;
+    old_count = g_app.all_count;
+
+    uint64_t preserved_bytes = 0;
+    /* Preserve already-loaded thumbnails for unchanged files when refreshing the same folder */
+    if (!folder_changed && old_items && old_count > 0 && new_count > 0) {
+        int ht_cap = 64;
+        while (ht_cap < old_count * 2 + 16) ht_cap <<= 1;
+        int32_t *ht = (int32_t *)malloc(sizeof(int32_t) * (size_t)ht_cap);
+        if (ht) {
+            for (int i = 0; i < ht_cap; i++) ht[i] = -1;
+            uint32_t mask = (uint32_t)(ht_cap - 1);
+            for (int i = 0; i < old_count; i++) {
+                if (!old_items[i].is_folder && old_items[i].thumb && old_items[i].thumb_state == THUMB_READY) {
+                    uint32_t slot = hash_wstr_ci(old_items[i].file_name) & mask;
+                    while (ht[slot] != -1) slot = (slot + 1u) & mask;
+                    ht[slot] = i;
+                }
+            }
+            for (int i = 0; i < new_count; i++) {
+                XBrowserItem *ni = &new_items[i];
+                if (ni->is_folder) continue;
+                uint32_t slot = hash_wstr_ci(ni->file_name) & mask;
+                for (int step = 0; step < ht_cap; step++) {
+                    int oi = ht[slot];
+                    if (oi < 0) break;
+                    XBrowserItem *old = &old_items[oi];
+                    if (_wcsicmp(old->file_name, ni->file_name) == 0 &&
+                        old->file_size == ni->file_size &&
+                        CompareFileTime(&old->modified, &ni->modified) == 0 &&
+                        old->thumb_target_w == target_bw && old->thumb_target_h == target_bh) {
+                        ni->thumb = old->thumb;
+                        old->thumb = NULL;
+                        ni->width = old->width;
+                        ni->height = old->height;
+                        ni->thumb_target_w = old->thumb_target_w;
+                        ni->thumb_target_h = old->thumb_target_h;
+                        ni->thumb_state = THUMB_READY;
+                        ni->thumb_loaded = true;
+                        if (ni->thumb) {
+                            preserved_bytes += (uint64_t)ni->thumb->stride * (uint64_t)ni->thumb->height;
+                        }
+                        break;
+                    }
+                    slot = (slot + 1u) & mask;
+                }
+            }
+            free(ht);
+        }
+    }
+
     g_app.all_items = new_items;
     g_app.all_count = new_count;
+    g_app.thumb_mem_bytes = preserved_bytes;
     if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
+
+    /* Free unpreserved old thumbnails outside lock */
+    for (int i = 0; i < old_count; i++) ximg_free(old_items[i].thumb);
+    free(old_items);
+    thumb_drain_retired_ui();
 
     apply_filter_and_sort();
 
@@ -567,13 +1051,28 @@ static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file
         g_app.selected_vis = target_vis;
         g_app.selected_flags[target_vis] = true;
         ensure_vis_item_visible(target_vis);
-        load_preview_for_vis_index(target_vis, 0);
+
+        /* Always center initial thumbnail priority around target_vis even when window is hidden */
+        int pri_lo = target_vis - 24;
+        int pri_hi = target_vis + 40;
+        if (pri_lo < 0) pri_lo = 0;
+        if (pri_hi >= g_app.vis_count) pri_hi = g_app.vis_count - 1;
+        if (g_app.thumb_cs_ready) {
+            EnterCriticalSection(&g_app.thumb_cs);
+            thumb_update_viewport_hints_locked(pri_lo, pri_hi);
+            LeaveCriticalSection(&g_app.thumb_cs);
+        }
+        if (load_preview) load_preview_for_vis_index(target_vis, 0);
     } else {
         xsession_free(&g_app.session);
         refresh_preview_session();
     }
-    if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+    thumb_wake_workers();
     InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+}
+
+static void navigate_to_folder(const wchar_t *folder, const wchar_t *select_file) {
+    navigate_to_folder_ex(folder, select_file, true);
 }
 
 /* ==================== Folder Tree Helpers ==================== */
@@ -669,6 +1168,7 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             int delta = GET_WHEEL_DELTA_WPARAM(wp);
             g_app.scroll_y -= delta / 2;
             if (g_app.scroll_y < 0) g_app.scroll_y = 0;
+            sync_scroll_viewport_hints(hwnd);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -686,6 +1186,7 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
             if (y < 0) y = 0;
             g_app.scroll_y = y;
+            sync_scroll_viewport_hints(hwnd);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -846,24 +1347,58 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
             int first_row = g_app.scroll_y / ch;
             int last_row = (g_app.scroll_y + h) / ch + 1;
+            if (first_row < 0) first_row = 0;
             bool need_worker = false;
             bool live_resizing = (InterlockedCompareExchange(&g_app.in_live_resize, 0, 0) != 0);
 
-            /* Allocate shared GDI objects once per paint instead of per card */
-            HPEN pen_sel   = CreatePen(PS_SOLID, 2, g_theme.accent);
-            HPEN pen_norm  = CreatePen(PS_SOLID, 1, g_theme.border);
-            HBRUSH br_cbg  = CreateSolidBrush(g_theme.canvas_bg);
-            HBRUSH br_tag1 = CreateSolidBrush(g_theme.tag_badge);
-            HBRUSH br_tag0 = CreateSolidBrush(RGB(50, 55, 65));
-            HBRUSH br_star = CreateSolidBrush(RGB(20, 20, 25));
-            HBRUSH br_ftab = CreateSolidBrush(RGB(202, 138, 4));
-            HBRUSH br_fbod = CreateSolidBrush(RGB(234, 179, 8));
-            HBRUSH br_fhi  = CreateSolidBrush(RGB(250, 204, 21));
+            if (!g_app.grid_pen_sel) thumb_refresh_grid_gdi();
             HGDIOBJ hollow = GetStockObject(HOLLOW_BRUSH);
 
+            /* Enforce RAM budget before taking a lock-free paint snapshot */
+            if (g_app.thumb_mem_bytes > XTHUMB_MEM_BUDGET_BYTES) {
+                thumb_evict_distant_ui();
+            }
+
+            /* Snapshot visible card thumbnail pointers under lock (~2 microseconds), then draw lock-free! */
+            typedef struct {
+                int vi;
+                int row;
+                int col;
+                XBrowserItem *it;
+                XImage *thumb;
+                int thumb_state;
+                int width;
+                int height;
+            } ThumbPaintSnap;
+
+            int max_vis = (last_row - first_row + 1) * cols;
+            if (max_vis < 1) max_vis = 1;
+            ThumbPaintSnap stack_snaps[128];
+            ThumbPaintSnap *snaps = (max_vis <= 128) ? stack_snaps : (ThumbPaintSnap *)malloc(sizeof(ThumbPaintSnap) * (size_t)max_vis);
+            int snap_count = 0;
+
             if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
-            g_app.vis_first_hint = first_row * cols;
-            g_app.vis_last_hint = (last_row + 1) * cols;
+            thumb_update_viewport_hints_locked(first_row * cols, (last_row + 1) * cols - 1);
+            if (snaps) {
+                for (int r = first_row; r <= last_row; r++) {
+                    for (int c = 0; c < cols; c++) {
+                        int vi = r * cols + c;
+                        if (vi < 0 || vi >= g_app.vis_count) continue;
+                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vi]];
+                        ThumbPaintSnap *s = &snaps[snap_count++];
+                        s->vi = vi;
+                        s->row = r;
+                        s->col = c;
+                        s->it = it;
+                        s->thumb = it->thumb;
+                        s->thumb_state = it->thumb_state;
+                        s->width = it->width;
+                        s->height = it->height;
+                        if (!it->is_folder && s->thumb_state != THUMB_READY) need_worker = true;
+                    }
+                }
+            }
+            if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
 
             SetBkMode(mem, TRANSPARENT);
             if (g_app.vis_count == 0) {
@@ -874,101 +1409,105 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 SetTextColor(mem, g_theme.text_secondary);
                 DrawTextW(mem, empty_msg, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
-            for (int r = first_row; r <= last_row; r++) {
-                for (int c = 0; c < cols; c++) {
-                    int vi = r * cols + c;
-                    if (vi < 0 || vi >= g_app.vis_count) continue;
-                    XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vi]];
 
-                    int cx = 8 + c * cw, cy = 8 + r * ch - g_app.scroll_y;
-                    RECT card = { cx + 4, cy + 4, cx + cw - 4, cy + ch - 4 };
-                    bool sel = g_app.selected_flags[vi];
+            for (int si = 0; si < snap_count; si++) {
+                ThumbPaintSnap *s = &snaps[si];
+                XBrowserItem *it = s->it;
+                int vi = s->vi;
 
-                    FillRect(mem, &card, sel ? g_theme.br_selection_bg : g_theme.br_panel_bg);
-                    HGDIOBJ op = SelectObject(mem, sel ? pen_sel : pen_norm);
-                    HGDIOBJ ob2 = SelectObject(mem, hollow);
-                    Rectangle(mem, card.left, card.top, card.right, card.bottom);
-                    SelectObject(mem, ob2); SelectObject(mem, op);
+                int cx = 8 + s->col * cw, cy = 8 + s->row * ch - g_app.scroll_y;
+                RECT card = { cx + 4, cy + 4, cx + cw - 4, cy + ch - 4 };
+                bool sel = g_app.selected_flags[vi];
 
-                    int img_box = g_settings.thumb_size;
-                    RECT ibox = { card.left + 6, card.top + 6, card.right - 6, card.top + 6 + img_box - 10 };
-                    FillRect(mem, &ibox, br_cbg);
+                FillRect(mem, &card, sel ? g_theme.br_selection_bg : g_theme.br_panel_bg);
+                HGDIOBJ op = SelectObject(mem, sel ? g_app.grid_pen_sel : g_app.grid_pen_norm);
+                HGDIOBJ ob2 = SelectObject(mem, hollow);
+                Rectangle(mem, card.left, card.top, card.right, card.bottom);
+                SelectObject(mem, ob2); SelectObject(mem, op);
 
-                    if (it->is_folder) {
-                        int fw = (ibox.right - ibox.left) * 64 / 100;
-                        int fh = (ibox.bottom - ibox.top) * 52 / 100;
-                        int fx = ibox.left + ((ibox.right - ibox.left) - fw) / 2;
-                        int fy = ibox.top + ((ibox.bottom - ibox.top) - fh) / 2 + 4;
-                        RECT tab_r = { fx, fy - 11, fx + fw * 42 / 100, fy + 2 };
-                        RECT body_r = { fx, fy, fx + fw, fy + fh };
-                        RECT hi_r = { fx + 2, fy + 3, fx + fw - 2, fy + 7 };
-                        FillRect(mem, &tab_r, br_ftab);
-                        FillRect(mem, &body_r, br_fbod);
-                        FillRect(mem, &hi_r, br_fhi);
+                int img_box = g_settings.thumb_size;
+                RECT ibox = { card.left + 6, card.top + 6, card.right - 6, card.top + 6 + img_box - 10 };
+                FillRect(mem, &ibox, g_app.grid_br_cbg);
+
+                if (it->is_folder) {
+                    int fw = (ibox.right - ibox.left) * 64 / 100;
+                    int fh = (ibox.bottom - ibox.top) * 52 / 100;
+                    int fx = ibox.left + ((ibox.right - ibox.left) - fw) / 2;
+                    int fy = ibox.top + ((ibox.bottom - ibox.top) - fh) / 2 + 4;
+                    RECT tab_r = { fx, fy - 11, fx + fw * 42 / 100, fy + 2 };
+                    RECT body_r = { fx, fy, fx + fw, fy + fh };
+                    RECT hi_r = { fx + 2, fy + 3, fx + fw - 2, fy + 7 };
+                    FillRect(mem, &tab_r, g_app.grid_br_ftab);
+                    FillRect(mem, &body_r, g_app.grid_br_fbod);
+                    FillRect(mem, &hi_r, g_app.grid_br_fhi);
+                } else {
+                    if (s->thumb) {
+                        int bw = ibox.right - ibox.left - 4, bh = ibox.bottom - ibox.top - 4;
+                        int dw = s->thumb->width, dh = s->thumb->height;
+                        if (dw > bw || dh > bh || (dw < bw - 2 && dh < bh - 2)) {
+                            double sc = (double)bw / s->thumb->width;
+                            if ((double)bh / s->thumb->height < sc) sc = (double)bh / s->thumb->height;
+                            dw = (int)(s->thumb->width * sc + 0.5);
+                            dh = (int)(s->thumb->height * sc + 0.5);
+                            if (dw < 1) dw = 1;
+                            if (dh < 1) dh = 1;
+                            if (dw > bw) dw = bw;
+                            if (dh > bh) dh = bh;
+                        }
+                        ximg_draw_to_hdc(mem, s->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, !live_resizing);
+                    } else if (s->thumb_state != THUMB_READY) {
+                        SelectObject(mem, g_theme.font_small);
+                        SetTextColor(mem, g_theme.text_secondary);
+                        DrawTextW(mem, L"...", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     } else {
-                        if (it->thumb) {
-                            int bw = ibox.right - ibox.left - 4, bh = ibox.bottom - ibox.top - 4;
-                            double sc = (double)bw / it->thumb->width;
-                            if ((double)bh / it->thumb->height < sc) sc = (double)bh / it->thumb->height;
-                            int dw = (int)(it->thumb->width * sc), dh = (int)(it->thumb->height * sc);
-                            if (dw < 1) dw = 1; if (dh < 1) dh = 1;
-                            ximg_draw_to_hdc(mem, it->thumb, ibox.left + 2 + (bw - dw)/2, ibox.top + 2 + (bh - dh)/2, dw, dh, !live_resizing);
-                        } else if (!it->thumb_loaded) {
-                            need_worker = true;
-                            SelectObject(mem, g_theme.font_small);
-                            SetTextColor(mem, g_theme.text_secondary);
-                            DrawTextW(mem, L"...", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                        } else {
-                            const wchar_t *ext = PathFindExtensionW(it->file_name);
-                            SelectObject(mem, g_theme.font_bold);
-                            SetTextColor(mem, g_theme.text_secondary);
-                            DrawTextW(mem, (ext && ext[0]) ? ext + 1 : L"IMG", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                        }
-
-                        /* Tag checkbox badge */
-                        RECT tag_rc = { card.left + 8, card.top + 8, card.left + 22, card.top + 22 };
-                        FillRect(mem, &tag_rc, it->is_tagged ? br_tag1 : br_tag0);
-                        if (it->is_tagged) {
-                            SelectObject(mem, g_theme.font_small);
-                            SetTextColor(mem, RGB(255, 255, 255));
-                            TextOutW(mem, tag_rc.left + 3, tag_rc.top - 1, L"T", 1);
-                        }
-
-                        /* Star rating badge */
-                        if (it->rating > 0) {
-                            wchar_t stars[8] = {0};
-                            for (int s = 0; s < it->rating && s < 5; s++) stars[s] = L'*';
-                            RECT sr = { ibox.right - 44, ibox.bottom - 16, ibox.right - 2, ibox.bottom - 2 };
-                            FillRect(mem, &sr, br_star);
-                            SelectObject(mem, g_theme.font_bold);
-                            SetTextColor(mem, RGB(251, 191, 36));
-                            DrawTextW(mem, stars, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                        }
+                        const wchar_t *ext = PathFindExtensionW(it->file_name);
+                        SelectObject(mem, g_theme.font_bold);
+                        SetTextColor(mem, g_theme.text_secondary);
+                        DrawTextW(mem, (ext && ext[0]) ? ext + 1 : L"IMG", -1, &ibox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     }
 
-                    /* Filename + Dimensions */
-                    SelectObject(mem, g_theme.font_small);
-                    SetTextColor(mem, g_theme.text_primary);
-                    RECT fnr = { card.left + 4, ibox.bottom + 3, card.right - 4, ibox.bottom + 19 };
-                    DrawTextW(mem, it->file_name, -1, &fnr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    /* Tag checkbox badge */
+                    RECT tag_rc = { card.left + 8, card.top + 8, card.left + 22, card.top + 22 };
+                    FillRect(mem, &tag_rc, it->is_tagged ? g_app.grid_br_tag1 : g_app.grid_br_tag0);
+                    if (it->is_tagged) {
+                        SelectObject(mem, g_theme.font_small);
+                        SetTextColor(mem, RGB(255, 255, 255));
+                        TextOutW(mem, tag_rc.left + 3, tag_rc.top - 1, L"T", 1);
+                    }
 
-                    if (!it->is_folder) {
-                        wchar_t sub[64], sz[24];
-                        format_size(it->file_size, sz, 24);
-                        if (it->width > 0) _snwprintf_s(sub, 64, _TRUNCATE, L"%dx%d | %s", it->width, it->height, sz);
-                        else wcscpy_s(sub, 64, sz);
-                        SetTextColor(mem, g_theme.text_secondary);
-                        RECT dr = { card.left + 4, ibox.bottom + 18, card.right - 4, card.bottom - 2 };
-                        DrawTextW(mem, sub, -1, &dr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    /* Star rating badge */
+                    if (it->rating > 0) {
+                        wchar_t stars[8] = {0};
+                        for (int st_i = 0; st_i < it->rating && st_i < 5; st_i++) stars[st_i] = L'*';
+                        RECT sr = { ibox.right - 44, ibox.bottom - 16, ibox.right - 2, ibox.bottom - 2 };
+                        FillRect(mem, &sr, g_app.grid_br_star);
+                        SelectObject(mem, g_theme.font_bold);
+                        SetTextColor(mem, RGB(251, 191, 36));
+                        DrawTextW(mem, stars, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     }
                 }
-            }
-            if (g_app.thumb_cs_ready) LeaveCriticalSection(&g_app.thumb_cs);
-            if (need_worker && !live_resizing && g_app.thumb_evt) SetEvent(g_app.thumb_evt);
 
-            DeleteObject(pen_sel); DeleteObject(pen_norm); DeleteObject(br_cbg);
-            DeleteObject(br_tag1); DeleteObject(br_tag0); DeleteObject(br_star);
-            DeleteObject(br_ftab); DeleteObject(br_fbod); DeleteObject(br_fhi);
+                /* Filename + Dimensions */
+                SelectObject(mem, g_theme.font_small);
+                SetTextColor(mem, g_theme.text_primary);
+                RECT fnr = { card.left + 4, ibox.bottom + 3, card.right - 4, ibox.bottom + 19 };
+                DrawTextW(mem, it->file_name, -1, &fnr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                if (!it->is_folder) {
+                    wchar_t sub[64], sz[24];
+                    format_size(it->file_size, sz, 24);
+                    if (s->width > 0) _snwprintf_s(sub, 64, _TRUNCATE, L"%dx%d | %s", s->width, s->height, sz);
+                    else wcscpy_s(sub, 64, sz);
+                    SetTextColor(mem, g_theme.text_secondary);
+                    RECT dr = { card.left + 4, ibox.bottom + 18, card.right - 4, card.bottom - 2 };
+                    DrawTextW(mem, sub, -1, &dr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+            }
+            if (snaps && snaps != stack_snaps) free(snaps);
+
+            /* Free any thumbnails retired by workers while painting */
+            thumb_drain_retired_ui();
+            if (need_worker && !live_resizing) thumb_wake_workers();
 
             BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
             EndPaint(hwnd, &ps);
@@ -977,8 +1516,28 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
         case WM_APP_THUMB_LOADED:
             InterlockedExchange(&g_app.thumb_repaint_pending, 0);
-            InvalidateRect(hwnd, NULL, FALSE);
+            if (!g_app.thumb_repaint_timer_active) {
+                InvalidateRect(hwnd, NULL, FALSE);
+                g_app.thumb_repaint_timer_active = true;
+                g_app.thumb_repaint_dirty = false;
+                SetTimer(hwnd, THUMB_REPAINT_TIMER_ID, 16, NULL);
+            } else {
+                g_app.thumb_repaint_dirty = true;
+            }
             return 0;
+
+        case WM_TIMER:
+            if (wp == THUMB_REPAINT_TIMER_ID) {
+                if (g_app.thumb_repaint_dirty) {
+                    g_app.thumb_repaint_dirty = false;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                } else {
+                    KillTimer(hwnd, THUMB_REPAINT_TIMER_ID);
+                    g_app.thumb_repaint_timer_active = false;
+                }
+                return 0;
+            }
+            break;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -1219,9 +1778,25 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
             DragAcceptFiles(hwnd, TRUE);
             InitializeCriticalSection(&g_app.thumb_cs);
+            InitializeConditionVariable(&g_app.thumb_cv);
             g_app.thumb_cs_ready = true;
-            g_app.thumb_evt = CreateEventW(NULL, FALSE, FALSE, NULL);
-            g_app.thumb_thread = CreateThread(NULL, 0, thumb_worker_thread, NULL, 0, NULL);
+            {
+                SYSTEM_INFO si;
+                GetSystemInfo(&si);
+                int nw = (int)si.dwNumberOfProcessors / 2;
+                if (nw < 2) nw = 2;
+                if (nw > MAX_THUMB_WORKERS) nw = MAX_THUMB_WORKERS;
+                g_app.thumb_worker_count = nw;
+                for (int i = 0; i < nw; i++) {
+                    HANDLE th = CreateThread(NULL, 0, thumb_worker_thread, NULL, 0, NULL);
+                    if (th) SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL);
+                    g_app.thumb_threads[i] = th;
+                }
+            }
+            InitializeCriticalSection(&g_app.prev_cs);
+            InitializeConditionVariable(&g_app.prev_cv);
+            g_app.prev_cs_ready = true;
+            g_app.prev_thread = CreateThread(NULL, 0, preview_worker_thread, NULL, 0, NULL);
             rebuild_folder_tree(NULL);
             refresh_favorites_menu();
             sync_theme_ui();
@@ -1246,7 +1821,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_EXITSIZEMOVE:
             InterlockedExchange(&g_app.in_live_resize, 0);
             save_window_placement(hwnd);
-            if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
+            thumb_wake_workers();
             if (g_app.thumb_grid) InvalidateRect(g_app.thumb_grid, NULL, FALSE);
             return 0;
 
@@ -1287,10 +1862,26 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 int sz = (int)SendMessageW(g_app.thumb_slider, TBM_GETPOS, 0, 0);
                 if (sz != g_settings.thumb_size) {
                     g_settings.thumb_size = sz;
-                    InvalidateRect(g_app.thumb_grid, NULL, TRUE);
+                    InvalidateRect(g_app.thumb_grid, NULL, FALSE);
                 }
                 if (LOWORD(wp) == TB_ENDTRACK || LOWORD(wp) == SB_ENDSCROLL) {
                     xsettings_save(&g_settings, NULL);
+                    int bw = g_settings.thumb_size < 64 ? 64 : g_settings.thumb_size;
+                    int bh = bw - 14; if (bh < 48) bh = 48;
+                    if (g_app.thumb_cs_ready) {
+                        EnterCriticalSection(&g_app.thumb_cs);
+                        for (int i = 0; i < g_app.all_count; i++) {
+                            XBrowserItem *it = &g_app.all_items[i];
+                            if (!it->is_folder && (it->thumb_target_w != bw || it->thumb_target_h != bh)) {
+                                /* Keep existing thumb displayed while workers regenerate at exact new size from disk cache */
+                                it->thumb_state = THUMB_NONE;
+                            }
+                        }
+                        g_app.ring_down = (int)g_app.vis_last_hint + 1;
+                        g_app.ring_up = (int)g_app.vis_first_hint - 1;
+                        LeaveCriticalSection(&g_app.thumb_cs);
+                        thumb_wake_workers();
+                    }
                 }
             }
             return 0;
@@ -1315,6 +1906,48 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_APP_UPDATE_READY: {
             XUpdateRelease *rel = (XUpdateRelease *)lp;
             if (rel) { handle_update_prompt(rel, false); free(rel); }
+            return 0;
+        }
+
+        case WM_APP_PREVIEW_READY: {
+            PreviewLoadResult *res = (PreviewLoadResult *)lp;
+            if (res) {
+                bool valid = false;
+                if (g_app.prev_cs_ready) {
+                    EnterCriticalSection(&g_app.prev_cs);
+                    valid = (res->gen == g_app.prev_gen);
+                    LeaveCriticalSection(&g_app.prev_cs);
+                }
+                if (valid && res->img) {
+                    g_app.frame_idx = res->frame_idx;
+                    g_app.frame_cnt = res->frame_cnt;
+                    if (res->vis_idx >= 0 && res->vis_idx < g_app.vis_count) {
+                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[res->vis_idx]];
+                        if (_wcsicmp(it->file_path, res->path) == 0) {
+                            it->width = res->img->width;
+                            it->height = res->img->height;
+                        }
+                    }
+                    xsession_free(&g_app.session);
+                    xsession_init_take(&g_app.session, res->img, res->path);
+                    res->img = NULL;
+                    xui_canvas_set_image(g_app.preview_canvas, g_app.session.current, true);
+                    xui_hist_set_data(g_app.histogram, &res->hist);
+                    update_status_bar();
+
+                    if (res->anim && res->anim_count > 1) {
+                        xui_canvas_set_animation(g_app.preview_canvas, res->anim, res->anim_count);
+                        res->anim = NULL;
+                        res->anim_count = 0;
+                    }
+                    if (g_app.mirror_fs && IsWindow(g_app.mirror_fs)) {
+                        xui_fullscreen_mirror_show(g_app.mirror_fs, res->path);
+                    }
+                }
+                ximg_free(res->img);
+                ximg_free_animation(res->anim, res->anim_count);
+                free(res);
+            }
             return 0;
         }
 
@@ -1472,7 +2105,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         SendMessageW(g_app.cmb_rating, CB_SETCURSEL, 0, 0);
                     }
 
-                    if (dir[0]) navigate_to_folder(dir, path);
+                    /* Enumerate folder & kick off parallel background thumbnail pool BEFORE entering fullscreen (skip wasted preview decode) */
+                    if (dir[0]) navigate_to_folder_ex(dir, path, false);
 
                     const wchar_t **all = (const wchar_t **)calloc((size_t)(g_app.vis_count + 2), sizeof(wchar_t *));
                     const wchar_t *target_name = PathFindFileNameW(path);
@@ -1497,28 +2131,71 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
                     MSG qm;
                     if (PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE)) {
+                        wchar_t dummy[MAX_PATH];
+                        ximg_free(xui_fullscreen_take_last_image(dummy, MAX_PATH));
                         g_app.pending_open_path[0] = 0;
                         return 0;
                     }
                     if (!g_app.pending_open_path[0]) {
                         wchar_t last_viewed[MAX_PATH] = {0};
                         xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
+                        const wchar_t *sel_target = last_viewed[0] ? last_viewed : path;
                         const wchar_t *target_dir = g_app.current_folder[0] ? g_app.current_folder : dir;
-                        if (target_dir[0]) {
-                            navigate_to_folder(target_dir, last_viewed[0] ? last_viewed : path);
+                        bool fs_modified = xui_fullscreen_was_modified();
+
+                        wchar_t handoff_path[MAX_PATH] = {0};
+                        XImage *handoff_img = xui_fullscreen_take_last_image(handoff_path, MAX_PATH);
+
+                        if (fs_modified || _wcsicmp(g_app.current_folder, target_dir) != 0 || g_app.vis_count == 0) {
+                            if (target_dir[0]) {
+                                navigate_to_folder_ex(target_dir, sel_target, handoff_img == NULL);
+                            }
+                        } else {
+                            /* Fast path: keep all thumbnails generated while in fullscreen! */
+                            wchar_t sel_norm[MAX_PATH] = {0};
+                            normalize_folder_path(sel_target, sel_norm, MAX_PATH);
+                            const wchar_t *sel_fn = sel_norm[0] ? PathFindFileNameW(sel_norm) : NULL;
+                            int target_vis = g_app.selected_vis;
+                            for (int i = 0; i < g_app.vis_count; i++) {
+                                XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                                if (!it->is_folder &&
+                                    (_wcsicmp(it->file_path, sel_norm) == 0 ||
+                                     (sel_fn && sel_fn[0] && _wcsicmp(it->file_name, sel_fn) == 0))) {
+                                    target_vis = i;
+                                    break;
+                                }
+                            }
+                            if (target_vis >= 0 && target_vis < g_app.vis_count) {
+                                memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                                g_app.selected_flags[target_vis] = true;
+                                g_app.selected_vis = target_vis;
+                            }
                         }
+
                         if (!IsWindowVisible(hwnd)) {
                             ShowWindow(hwnd, g_app.pending_show_cmd ? g_app.pending_show_cmd : SW_SHOWNORMAL);
-                            UpdateWindow(hwnd);
                         } else if (IsIconic(hwnd)) {
                             ShowWindow(hwnd, SW_RESTORE);
                         }
-                        if (g_app.selected_vis >= 0) {
+
+                        if (g_app.selected_vis >= 0 && g_app.selected_vis < g_app.vis_count) {
                             ensure_vis_item_visible(g_app.selected_vis);
+                            XBrowserItem *sel_it = &g_app.all_items[g_app.vis_indices[g_app.selected_vis]];
+                            if (handoff_img && _wcsicmp(sel_it->file_path, handoff_path) == 0) {
+                                install_handoff_preview(handoff_img, handoff_path, g_app.selected_vis);
+                                handoff_img = NULL;
+                            } else {
+                                load_preview_for_vis_index(g_app.selected_vis, 0);
+                            }
                             InvalidateRect(g_app.thumb_grid, NULL, FALSE);
                         }
+                        UpdateWindow(hwnd);
+                        ximg_free(handoff_img);
                         SetForegroundWindow(hwnd);
                         if (g_app.thumb_grid) SetFocus(g_app.thumb_grid);
+                    } else {
+                        wchar_t dummy[MAX_PATH];
+                        ximg_free(xui_fullscreen_take_last_image(dummy, MAX_PATH));
                     }
                 }
             }
@@ -1744,7 +2421,34 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         if (!PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) && !g_app.pending_open_path[0]) {
                             wchar_t last_viewed[MAX_PATH] = {0};
                             xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
-                            navigate_to_folder(g_app.current_folder, last_viewed[0] ? last_viewed : NULL);
+                            wchar_t handoff_path[MAX_PATH] = {0};
+                            XImage *handoff_img = xui_fullscreen_take_last_image(handoff_path, MAX_PATH);
+
+                            if (xui_fullscreen_was_modified()) {
+                                navigate_to_folder_ex(g_app.current_folder, last_viewed[0] ? last_viewed : NULL, handoff_img == NULL);
+                            } else if (last_viewed[0]) {
+                                for (int i = 0; i < g_app.vis_count; i++) {
+                                    XBrowserItem *it = &g_app.all_items[g_app.vis_indices[i]];
+                                    if (!it->is_folder && _wcsicmp(it->file_path, last_viewed) == 0) {
+                                        memset(g_app.selected_flags, 0, (size_t)g_app.vis_count);
+                                        g_app.selected_flags[i] = true;
+                                        g_app.selected_vis = i;
+                                        ensure_vis_item_visible(i);
+                                        InvalidateRect(g_app.thumb_grid, NULL, FALSE);
+                                        break;
+                                    }
+                                }
+                            }
+                            if (handoff_img && g_app.selected_vis >= 0 && g_app.selected_vis < g_app.vis_count &&
+                                _wcsicmp(g_app.all_items[g_app.vis_indices[g_app.selected_vis]].file_path, handoff_path) == 0) {
+                                install_handoff_preview(handoff_img, handoff_path, g_app.selected_vis);
+                                handoff_img = NULL;
+                            }
+                            ximg_free(handoff_img);
+                            update_status_bar();
+                        } else {
+                            wchar_t dummy[MAX_PATH];
+                            ximg_free(xui_fullscreen_take_last_image(dummy, MAX_PATH));
                         }
                     } else free(files);
                     break;
@@ -1943,15 +2647,39 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 EnterCriticalSection(&g_app.thumb_cs);
                 g_app.thumb_gen++;
                 LeaveCriticalSection(&g_app.thumb_cs);
+                WakeAllConditionVariable(&g_app.thumb_cv);
             }
-            if (g_app.thumb_evt) SetEvent(g_app.thumb_evt);
-            if (g_app.thumb_thread) {
-                WaitForSingleObject(g_app.thumb_thread, 2500);
-                CloseHandle(g_app.thumb_thread);
-                g_app.thumb_thread = NULL;
+            for (int i = 0; i < g_app.thumb_worker_count; i++) {
+                if (g_app.thumb_threads[i]) {
+                    WaitForSingleObject(g_app.thumb_threads[i], 2500);
+                    CloseHandle(g_app.thumb_threads[i]);
+                    g_app.thumb_threads[i] = NULL;
+                }
             }
-            if (g_app.thumb_evt) { CloseHandle(g_app.thumb_evt); g_app.thumb_evt = NULL; }
+            g_app.thumb_worker_count = 0;
+            thumb_drain_retired_ui();
             if (g_app.thumb_cs_ready) { DeleteCriticalSection(&g_app.thumb_cs); g_app.thumb_cs_ready = false; }
+
+            if (g_app.prev_cs_ready) {
+                EnterCriticalSection(&g_app.prev_cs);
+                g_app.prev_stop = true;
+                g_app.prev_gen++;
+                LeaveCriticalSection(&g_app.prev_cs);
+                WakeAllConditionVariable(&g_app.prev_cv);
+                if (g_app.prev_thread) {
+                    WaitForSingleObject(g_app.prev_thread, 2500);
+                    CloseHandle(g_app.prev_thread);
+                    g_app.prev_thread = NULL;
+                }
+                DeleteCriticalSection(&g_app.prev_cs);
+                g_app.prev_cs_ready = false;
+            }
+
+            if (g_app.thumb_grid && g_app.thumb_repaint_timer_active) {
+                KillTimer(g_app.thumb_grid, THUMB_REPAINT_TIMER_ID);
+                g_app.thumb_repaint_timer_active = false;
+            }
+            thumb_destroy_grid_gdi();
             if (g_app.thumb_buf_dc && g_app.thumb_buf_old) SelectObject(g_app.thumb_buf_dc, g_app.thumb_buf_old);
             if (g_app.thumb_buf_bm) { DeleteObject(g_app.thumb_buf_bm); g_app.thumb_buf_bm = NULL; }
             if (g_app.thumb_buf_dc) { DeleteDC(g_app.thumb_buf_dc); g_app.thumb_buf_dc = NULL; }

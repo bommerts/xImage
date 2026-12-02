@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(xImage VERSION 1.4.4 LANGUAGES C)
+project(xImage VERSION 1.4.5 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -10,6 +10,7 @@ enable_testing()
 if(WIN32)
     set(CORE_SOURCES
         src/settings.c
+        src/thumb_cache.c
         src/theme.c
         src/img_core.c
         src/img_edit.c
@@ -97,6 +98,7 @@ elseif(APPLE)
     add_test(NAME xImageMacOSCoreTests COMMAND ximage_macos_tests)
 else()
     find_package(PkgConfig REQUIRED)
+    find_package(Threads REQUIRED)
     pkg_check_modules(GTK3 REQUIRED gtk+-3.0)
     pkg_check_modules(CURL REQUIRED libcurl)
 
@@ -108,7 +110,7 @@ else()
     target_compile_definitions(ximage PRIVATE _GNU_SOURCE)
     target_compile_options(ximage PRIVATE -Wall -O2 ${GTK3_CFLAGS_OTHER} ${CURL_CFLAGS_OTHER})
     target_link_directories(ximage PRIVATE ${GTK3_LIBRARY_DIRS} ${CURL_LIBRARY_DIRS})
-    target_link_libraries(ximage PRIVATE ${GTK3_LIBRARIES} ${CURL_LIBRARIES} m)
+    target_link_libraries(ximage PRIVATE ${GTK3_LIBRARIES} ${CURL_LIBRARIES} Threads::Threads m)
 
     add_executable(ximage_linux_tests
         src/linux/ximage_linux_core.c

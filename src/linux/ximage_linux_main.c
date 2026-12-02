@@ -5,12 +5,21 @@
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#define LINUX_MAX_THUMB_WORKERS 8
+
+typedef struct {
+    int gen;
+    int idx;
+    GdkPixbuf *pb;
+} LinuxThumbResult;
 
 typedef struct {
     XLSettings settings;
@@ -40,8 +49,22 @@ typedef struct {
     double mag_x, mag_y;
 
     char **folder_files;
+    GtkWidget **thumb_imgs;
     int file_count;
     int current_idx;
+
+    /* Background multi-threaded thumbnail worker pool */
+    pthread_mutex_t thumb_mu;
+    pthread_cond_t thumb_cv;
+    pthread_t thumb_threads[LINUX_MAX_THUMB_WORKERS];
+    int thumb_worker_count;
+    bool thumb_pool_ready;
+    bool thumb_stop;
+    int thumb_gen;
+    int thumb_next_idx;
+    char **thumb_paths;
+    int thumb_path_count;
+    int thumb_target_size;
 } AppCtx;
 
 static AppCtx g_ctx;
@@ -278,6 +301,100 @@ static int cmp_str_ci(const void *a, const void *b) {
     return strcasecmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+static gboolean on_linux_thumb_ready(gpointer data) {
+    LinuxThumbResult *res = (LinuxThumbResult *)data;
+    if (res) {
+        if (res->gen == g_ctx.thumb_gen && res->idx >= 0 && res->idx < g_ctx.file_count &&
+            g_ctx.thumb_imgs && g_ctx.thumb_imgs[res->idx] && res->pb) {
+            gtk_image_set_from_pixbuf(GTK_IMAGE(g_ctx.thumb_imgs[res->idx]), res->pb);
+        }
+        if (res->pb) g_object_unref(res->pb);
+        free(res);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void *linux_thumb_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        char path[1024] = {0};
+        int gen = 0, idx = -1, tsz = 160;
+
+        pthread_mutex_lock(&g_ctx.thumb_mu);
+        while (!g_ctx.thumb_stop && g_ctx.thumb_next_idx >= g_ctx.thumb_path_count) {
+            pthread_cond_wait(&g_ctx.thumb_cv, &g_ctx.thumb_mu);
+        }
+        if (g_ctx.thumb_stop) {
+            pthread_mutex_unlock(&g_ctx.thumb_mu);
+            break;
+        }
+        idx = g_ctx.thumb_next_idx++;
+        gen = g_ctx.thumb_gen;
+        tsz = g_ctx.thumb_target_size > 32 ? g_ctx.thumb_target_size : 160;
+        if (idx >= 0 && idx < g_ctx.thumb_path_count && g_ctx.thumb_paths[idx]) {
+            snprintf(path, sizeof(path), "%s", g_ctx.thumb_paths[idx]);
+        }
+        pthread_mutex_unlock(&g_ctx.thumb_mu);
+
+        if (!path[0]) continue;
+        GdkPixbuf *raw = gdk_pixbuf_new_from_file_at_scale(path, tsz, tsz, TRUE, NULL);
+        if (!raw) continue;
+        GdkPixbuf *pb = gdk_pixbuf_apply_embedded_orientation(raw);
+        g_object_unref(raw);
+        if (!pb) continue;
+
+        LinuxThumbResult *res = (LinuxThumbResult *)calloc(1, sizeof(LinuxThumbResult));
+        if (res) {
+            res->gen = gen;
+            res->idx = idx;
+            res->pb = pb;
+            g_idle_add(on_linux_thumb_ready, res);
+        } else {
+            g_object_unref(pb);
+        }
+    }
+    return NULL;
+}
+
+static void linux_thumb_pool_start(void) {
+    if (g_ctx.thumb_pool_ready) return;
+    pthread_mutex_init(&g_ctx.thumb_mu, NULL);
+    pthread_cond_init(&g_ctx.thumb_cv, NULL);
+    g_ctx.thumb_pool_ready = true;
+    g_ctx.thumb_stop = false;
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    int nw = (ncpu > 0) ? (int)(ncpu / 2) : 4;
+    if (nw < 2) nw = 2;
+    if (nw > LINUX_MAX_THUMB_WORKERS) nw = LINUX_MAX_THUMB_WORKERS;
+    g_ctx.thumb_worker_count = 0;
+    for (int i = 0; i < nw; i++) {
+        if (pthread_create(&g_ctx.thumb_threads[i], NULL, linux_thumb_worker, NULL) == 0) {
+            g_ctx.thumb_worker_count++;
+        }
+    }
+}
+
+static void linux_thumb_pool_stop(void) {
+    if (!g_ctx.thumb_pool_ready) return;
+    pthread_mutex_lock(&g_ctx.thumb_mu);
+    g_ctx.thumb_stop = true;
+    g_ctx.thumb_gen++;
+    pthread_cond_broadcast(&g_ctx.thumb_cv);
+    pthread_mutex_unlock(&g_ctx.thumb_mu);
+
+    for (int i = 0; i < g_ctx.thumb_worker_count; i++) {
+        pthread_join(g_ctx.thumb_threads[i], NULL);
+    }
+    g_ctx.thumb_worker_count = 0;
+    for (int i = 0; i < g_ctx.thumb_path_count; i++) free(g_ctx.thumb_paths[i]);
+    free(g_ctx.thumb_paths);
+    g_ctx.thumb_paths = NULL;
+    g_ctx.thumb_path_count = 0;
+    pthread_cond_destroy(&g_ctx.thumb_cv);
+    pthread_mutex_destroy(&g_ctx.thumb_mu);
+    g_ctx.thumb_pool_ready = false;
+}
+
 static void load_folder(const char *folder) {
     DIR *d = opendir(folder);
     if (!d) return;
@@ -291,7 +408,10 @@ static void load_folder(const char *folder) {
 
     for (int i = 0; i < g_ctx.file_count; i++) free(g_ctx.folder_files[i]);
     free(g_ctx.folder_files);
-    g_ctx.folder_files = NULL; g_ctx.file_count = 0;
+    free(g_ctx.thumb_imgs);
+    g_ctx.folder_files = NULL;
+    g_ctx.thumb_imgs = NULL;
+    g_ctx.file_count = 0;
 
     int cap = 64;
     g_ctx.folder_files = (char **)calloc((size_t)cap, sizeof(char *));
@@ -308,11 +428,16 @@ static void load_folder(const char *folder) {
 
     if (g_ctx.file_count > 1) qsort(g_ctx.folder_files, (size_t)g_ctx.file_count, sizeof(char *), cmp_str_ci);
 
+    if (g_ctx.file_count > 0) {
+        g_ctx.thumb_imgs = (GtkWidget **)calloc((size_t)g_ctx.file_count, sizeof(GtkWidget *));
+    }
+
+    int tsz = g_ctx.settings.thumb_size > 32 ? g_ctx.settings.thumb_size : 160;
     for (int i = 0; i < g_ctx.file_count; i++) {
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-        GdkPixbuf *th = gdk_pixbuf_new_from_file_at_scale(g_ctx.folder_files[i], g_ctx.settings.thumb_size, g_ctx.settings.thumb_size, TRUE, NULL);
-        GtkWidget *img = th ? gtk_image_new_from_pixbuf(th) : gtk_image_new_from_icon_name("image-x-generic", GTK_ICON_SIZE_DIALOG);
-        if (th) g_object_unref(th);
+        GtkWidget *img = gtk_image_new_from_icon_name("image-x-generic", GTK_ICON_SIZE_DIALOG);
+        gtk_widget_set_size_request(img, tsz, tsz);
+        if (g_ctx.thumb_imgs) g_ctx.thumb_imgs[i] = img;
         const char *fn = strrchr(g_ctx.folder_files[i], '/'); fn = fn ? fn + 1 : g_ctx.folder_files[i];
         GtkWidget *lbl = gtk_label_new(fn);
         gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
@@ -322,6 +447,26 @@ static void load_folder(const char *folder) {
         gtk_container_add(GTK_CONTAINER(g_ctx.thumb_flow), box);
     }
     gtk_widget_show_all(g_ctx.thumb_flow);
+
+    /* Kick off parallel background thumbnail generation for the entire folder */
+    linux_thumb_pool_start();
+    char **job_paths = g_ctx.file_count > 0 ? (char **)calloc((size_t)g_ctx.file_count, sizeof(char *)) : NULL;
+    for (int i = 0; i < g_ctx.file_count && job_paths; i++) {
+        job_paths[i] = strdup(g_ctx.folder_files[i]);
+    }
+    pthread_mutex_lock(&g_ctx.thumb_mu);
+    char **old_paths = g_ctx.thumb_paths;
+    int old_cnt = g_ctx.thumb_path_count;
+    g_ctx.thumb_gen++;
+    g_ctx.thumb_paths = job_paths;
+    g_ctx.thumb_path_count = job_paths ? g_ctx.file_count : 0;
+    g_ctx.thumb_next_idx = 0;
+    g_ctx.thumb_target_size = tsz;
+    pthread_cond_broadcast(&g_ctx.thumb_cv);
+    pthread_mutex_unlock(&g_ctx.thumb_mu);
+    for (int i = 0; i < old_cnt; i++) free(old_paths[i]);
+    free(old_paths);
+
     if (g_ctx.file_count > 0) select_file_index(0);
     else update_status();
 }
@@ -528,5 +673,9 @@ int main(int argc, char **argv) {
     }
 
     gtk_main();
+    linux_thumb_pool_stop();
+    free(g_ctx.thumb_imgs);
+    for (int i = 0; i < g_ctx.file_count; i++) free(g_ctx.folder_files[i]);
+    free(g_ctx.folder_files);
     return 0;
 }

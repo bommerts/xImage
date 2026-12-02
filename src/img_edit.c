@@ -26,6 +26,13 @@ void xsession_init(XEditSession *s, XImage *initial, const wchar_t *path) {
     s->is_dirty = false;
 }
 
+void xsession_init_take(XEditSession *s, XImage *initial_owned, const wchar_t *path) {
+    memset(s, 0, sizeof(*s));
+    s->current = initial_owned;
+    if (path) wcscpy_s(s->source_path, MAX_PATH, path);
+    s->is_dirty = false;
+}
+
 void xsession_commit(XEditSession *s, XImage *new_img) {
     if (!s || !new_img) return;
     if (s->current) {
@@ -263,17 +270,53 @@ XImage *xedit_rotate90(const XImage *src, int clockwise_steps) {
     int w = src->width, h = src->height;
     int nw = (steps == 1 || steps == 3) ? h : w;
     int nh = (steps == 1 || steps == 3) ? w : h;
-    XImage *dst = ximg_create(nw, nh);
+    XImage *dst = ximg_create_uninit(nw, nh);
     if (!dst) return NULL;
 
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            int dx, dy;
-            if (steps == 1)      { dx = h - 1 - y; dy = x; }
-            else if (steps == 2) { dx = w - 1 - x; dy = h - 1 - y; }
-            else                 { dx = y;         dy = w - 1 - x; }
-            memcpy(dst->bgra + dy * dst->stride + dx * 4,
-                   src->bgra + y * src->stride + x * 4, 4);
+    const uint32_t *spx = (const uint32_t *)src->bgra;
+    uint32_t *dpx = (uint32_t *)dst->bgra;
+
+    if (steps == 2) {
+        for (int y = 0; y < h; y++) {
+            const uint32_t *sr = spx + (size_t)y * (size_t)w;
+            uint32_t *dr = dpx + (size_t)(h - 1 - y) * (size_t)w;
+            for (int x = 0; x < w; x++) {
+                dr[w - 1 - x] = sr[x];
+            }
+        }
+        return dst;
+    }
+
+    /* Cache-friendly 32x32 tiled transpose for 90 / 270 degree rotations */
+    const int TILE = 32;
+    if (steps == 1) {
+        for (int ty = 0; ty < h; ty += TILE) {
+            int ymax = ty + TILE < h ? ty + TILE : h;
+            for (int tx = 0; tx < w; tx += TILE) {
+                int xmax = tx + TILE < w ? tx + TILE : w;
+                for (int y = ty; y < ymax; y++) {
+                    const uint32_t *sr = spx + (size_t)y * (size_t)w;
+                    int dx = h - 1 - y;
+                    for (int x = tx; x < xmax; x++) {
+                        dpx[(size_t)x * (size_t)nw + (size_t)dx] = sr[x];
+                    }
+                }
+            }
+        }
+    } else {
+        for (int ty = 0; ty < h; ty += TILE) {
+            int ymax = ty + TILE < h ? ty + TILE : h;
+            for (int tx = 0; tx < w; tx += TILE) {
+                int xmax = tx + TILE < w ? tx + TILE : w;
+                for (int y = ty; y < ymax; y++) {
+                    const uint32_t *sr = spx + (size_t)y * (size_t)w;
+                    int dx = y;
+                    for (int x = tx; x < xmax; x++) {
+                        int dy = w - 1 - x;
+                        dpx[(size_t)dy * (size_t)nw + (size_t)dx] = sr[x];
+                    }
+                }
+            }
         }
     }
     return dst;
@@ -322,13 +365,14 @@ XImage *xedit_rotate_arbitrary(const XImage *src, double degrees, COLORREF bg) {
 
 XImage *xedit_flip_h(const XImage *src) {
     if (!src) return NULL;
-    XImage *dst = ximg_create(src->width, src->height);
+    XImage *dst = ximg_create_uninit(src->width, src->height);
     if (!dst) return NULL;
+    int w = src->width;
     for (int y = 0; y < src->height; y++) {
-        const uint8_t *sr = src->bgra + y * src->stride;
-        uint8_t *dr = dst->bgra + y * dst->stride;
-        for (int x = 0; x < src->width; x++) {
-            memcpy(dr + (src->width - 1 - x) * 4, sr + x * 4, 4);
+        const uint32_t *sr = (const uint32_t *)(src->bgra + (size_t)y * (size_t)src->stride);
+        uint32_t *dr = (uint32_t *)(dst->bgra + (size_t)y * (size_t)dst->stride);
+        for (int x = 0; x < w; x++) {
+            dr[w - 1 - x] = sr[x];
         }
     }
     return dst;
@@ -336,11 +380,11 @@ XImage *xedit_flip_h(const XImage *src) {
 
 XImage *xedit_flip_v(const XImage *src) {
     if (!src) return NULL;
-    XImage *dst = ximg_create(src->width, src->height);
+    XImage *dst = ximg_create_uninit(src->width, src->height);
     if (!dst) return NULL;
     for (int y = 0; y < src->height; y++) {
-        memcpy(dst->bgra + (src->height - 1 - y) * dst->stride,
-               src->bgra + y * src->stride, (size_t)src->stride);
+        memcpy(dst->bgra + (size_t)(src->height - 1 - y) * (size_t)dst->stride,
+               src->bgra + (size_t)y * (size_t)src->stride, (size_t)src->stride);
     }
     return dst;
 }
@@ -351,11 +395,11 @@ XImage *xedit_crop(const XImage *src, int x, int y, int w, int h) {
     y = clamp_i(y, 0, src->height - 1);
     w = clamp_i(w, 1, src->width - x);
     h = clamp_i(h, 1, src->height - y);
-    XImage *dst = ximg_create(w, h);
+    XImage *dst = ximg_create_uninit(w, h);
     if (!dst) return NULL;
     for (int row = 0; row < h; row++) {
-        memcpy(dst->bgra + row * dst->stride,
-               src->bgra + (y + row) * src->stride + x * 4, (size_t)w * 4);
+        memcpy(dst->bgra + (size_t)row * (size_t)dst->stride,
+               src->bgra + (size_t)(y + row) * (size_t)src->stride + (size_t)x * 4, (size_t)w * 4);
     }
     return dst;
 }
@@ -1091,7 +1135,7 @@ void xedit_compute_histogram(const XImage *img, XHistogram *h) {
         h->blue[b]++;
         h->green[g]++;
         h->red[r]++;
-        int y = (int)(0.299 * r + 0.587 * g + 0.114 * b);
+        int y = (77 * r + 150 * g + 29 * b + 128) >> 8;
         if (y > 255) y = 255;
         h->lum[y]++;
         lum_sum += y;

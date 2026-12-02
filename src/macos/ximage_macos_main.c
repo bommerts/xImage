@@ -9,17 +9,22 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <dispatch/dispatch.h>
 #include <curl/curl.h>
 
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#define MAC_MAX_THUMB_WORKERS 8
 
 /* AppKit global string constants (linked from -framework Cocoa) */
 extern id const NSFontAttributeName;
@@ -219,7 +224,7 @@ typedef struct {
     char *path;
     char *name;
     CGImageRef thumb;
-    bool thumb_attempted;
+    int thumb_state; /* 0=none, 1=loading, 2=ready */
 } MacThumbItem;
 
 typedef struct {
@@ -260,6 +265,20 @@ typedef struct {
     MacThumbItem *items;
     int item_count;
     int current_idx;
+
+    /* Multi-threaded background thumbnail preloader */
+    pthread_mutex_t thumb_mu;
+    pthread_cond_t thumb_cv;
+    pthread_t thumb_threads[MAC_MAX_THUMB_WORKERS];
+    int thumb_worker_count;
+    bool thumb_pool_ready;
+    bool thumb_stop;
+    int thumb_gen;
+    int vis_first;
+    int vis_last;
+    int ring_down;
+    int ring_up;
+    atomic_int redraw_pending;
 } MacApp;
 
 static MacApp g_mac;
@@ -425,19 +444,175 @@ static CGImageRef load_thumb_cg(const char *path, int max_px) {
     if (!src) return NULL;
 
     CFNumberRef max_num = CFNumberCreate(NULL, kCFNumberIntType, &max_px);
-    const void *keys[4] = {
-        kCGImageSourceCreateThumbnailFromImageAlways,
+    /* Fast path: use embedded EXIF thumbnail when available and large enough */
+    const void *fast_keys[4] = {
+        kCGImageSourceCreateThumbnailFromImageIfAbsent,
         kCGImageSourceCreateThumbnailWithTransform,
         kCGImageSourceShouldCacheImmediately,
         kCGImageSourceThumbnailMaxPixelSize
     };
-    const void *vals[4] = { kCFBooleanTrue, kCFBooleanTrue, kCFBooleanTrue, max_num };
-    CFDictionaryRef opts = CFDictionaryCreate(NULL, keys, vals, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
-    CFRelease(opts);
+    const void *fast_vals[4] = { kCFBooleanTrue, kCFBooleanTrue, kCFBooleanTrue, max_num };
+    CFDictionaryRef fast_opts = CFDictionaryCreate(NULL, fast_keys, fast_vals, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, fast_opts);
+    CFRelease(fast_opts);
+
+    if (thumb && (CGImageGetWidth(thumb) < 64 || CGImageGetHeight(thumb) < 64)) {
+        CGImageRelease(thumb);
+        thumb = NULL;
+    }
+    if (!thumb) {
+        const void *keys[4] = {
+            kCGImageSourceCreateThumbnailFromImageAlways,
+            kCGImageSourceCreateThumbnailWithTransform,
+            kCGImageSourceShouldCacheImmediately,
+            kCGImageSourceThumbnailMaxPixelSize
+        };
+        const void *vals[4] = { kCFBooleanTrue, kCFBooleanTrue, kCFBooleanTrue, max_num };
+        CFDictionaryRef opts = CFDictionaryCreate(NULL, keys, vals, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
+        CFRelease(opts);
+    }
+
     CFRelease(max_num);
     CFRelease(src);
     return thumb;
+}
+
+static void mac_redraw_thumbs_main(void *ctx) {
+    (void)ctx;
+    atomic_store(&g_mac.redraw_pending, 0);
+    if (g_mac.thumb_view) {
+        msg_void_bool(g_mac.thumb_view, "setNeedsDisplay:", YES);
+    }
+}
+
+static void mac_update_vis_locked(int first, int last) {
+    if (g_mac.item_count <= 0) {
+        g_mac.vis_first = 0;
+        g_mac.vis_last = 0;
+        g_mac.ring_down = 0;
+        g_mac.ring_up = -1;
+        return;
+    }
+    if (first < 0) first = 0;
+    if (first >= g_mac.item_count) first = g_mac.item_count - 1;
+    if (last < first) last = first;
+    if (last >= g_mac.item_count) last = g_mac.item_count - 1;
+    if (g_mac.vis_first != first || g_mac.vis_last != last) {
+        g_mac.vis_first = first;
+        g_mac.vis_last = last;
+        g_mac.ring_down = last + 1;
+        g_mac.ring_up = first - 1;
+    }
+}
+
+static void *mac_thumb_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        char path[PATH_MAX] = {0};
+        int idx = -1;
+        int gen = 0;
+        int tsz = 160;
+
+        pthread_mutex_lock(&g_mac.thumb_mu);
+        for (;;) {
+            if (g_mac.thumb_stop) break;
+            gen = g_mac.thumb_gen;
+            tsz = g_mac.settings.thumb_size > 32 ? g_mac.settings.thumb_size : 160;
+            int first = g_mac.vis_first;
+            int last = g_mac.vis_last;
+            if (first < 0) first = 0;
+            if (last >= g_mac.item_count) last = g_mac.item_count - 1;
+
+            /* 1. Visible viewport first */
+            for (int i = first; i <= last && i < g_mac.item_count; i++) {
+                if (g_mac.items[i].thumb_state == 0) { idx = i; break; }
+            }
+            /* 2. Outward expanding ring around viewport for instant scroll */
+            if (idx < 0) {
+                while (g_mac.ring_down < g_mac.item_count || g_mac.ring_up >= 0) {
+                    if (g_mac.ring_down < g_mac.item_count) {
+                        int c = g_mac.ring_down++;
+                        if (g_mac.items[c].thumb_state == 0) { idx = c; break; }
+                    }
+                    if (g_mac.ring_up >= 0) {
+                        int c = g_mac.ring_up--;
+                        if (g_mac.items[c].thumb_state == 0) { idx = c; break; }
+                    }
+                }
+            }
+
+            if (idx >= 0) {
+                g_mac.items[idx].thumb_state = 1;
+                snprintf(path, sizeof(path), "%s", g_mac.items[idx].path ? g_mac.items[idx].path : "");
+                break;
+            }
+            pthread_cond_wait(&g_mac.thumb_cv, &g_mac.thumb_mu);
+        }
+        bool stopping = g_mac.thumb_stop;
+        pthread_mutex_unlock(&g_mac.thumb_mu);
+        if (stopping || idx < 0) break;
+
+        CGImageRef cg = path[0] ? load_thumb_cg(path, tsz) : NULL;
+
+        bool stored = false;
+        bool visible_now = false;
+        pthread_mutex_lock(&g_mac.thumb_mu);
+        if (!g_mac.thumb_stop && gen == g_mac.thumb_gen && idx < g_mac.item_count) {
+            if (g_mac.items[idx].thumb) CGImageRelease(g_mac.items[idx].thumb);
+            g_mac.items[idx].thumb = cg;
+            g_mac.items[idx].thumb_state = 2;
+            stored = true;
+            visible_now = (idx >= g_mac.vis_first && idx <= g_mac.vis_last);
+        }
+        pthread_mutex_unlock(&g_mac.thumb_mu);
+
+        if (!stored && cg) {
+            CGImageRelease(cg);
+        } else if (stored && visible_now) {
+            int expected = 0;
+            if (atomic_compare_exchange_strong(&g_mac.redraw_pending, &expected, 1)) {
+                dispatch_async_f(dispatch_get_main_queue(), NULL, mac_redraw_thumbs_main);
+            }
+        }
+    }
+    return NULL;
+}
+
+static void mac_thumb_pool_start(void) {
+    if (g_mac.thumb_pool_ready) return;
+    pthread_mutex_init(&g_mac.thumb_mu, NULL);
+    pthread_cond_init(&g_mac.thumb_cv, NULL);
+    g_mac.thumb_pool_ready = true;
+    g_mac.thumb_stop = false;
+    atomic_store(&g_mac.redraw_pending, 0);
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    int nw = (ncpu > 0) ? (int)(ncpu / 2) : 4;
+    if (nw < 2) nw = 2;
+    if (nw > MAC_MAX_THUMB_WORKERS) nw = MAC_MAX_THUMB_WORKERS;
+    g_mac.thumb_worker_count = 0;
+    for (int i = 0; i < nw; i++) {
+        if (pthread_create(&g_mac.thumb_threads[i], NULL, mac_thumb_worker, NULL) == 0) {
+            g_mac.thumb_worker_count++;
+        }
+    }
+}
+
+static void mac_thumb_pool_stop(void) {
+    if (!g_mac.thumb_pool_ready) return;
+    pthread_mutex_lock(&g_mac.thumb_mu);
+    g_mac.thumb_stop = true;
+    g_mac.thumb_gen++;
+    pthread_cond_broadcast(&g_mac.thumb_cv);
+    pthread_mutex_unlock(&g_mac.thumb_mu);
+
+    for (int i = 0; i < g_mac.thumb_worker_count; i++) {
+        pthread_join(g_mac.thumb_threads[i], NULL);
+    }
+    g_mac.thumb_worker_count = 0;
+    pthread_cond_destroy(&g_mac.thumb_cv);
+    pthread_mutex_destroy(&g_mac.thumb_mu);
+    g_mac.thumb_pool_ready = false;
 }
 
 static bool save_file_mac(const XLImage *im, const char *path) {
@@ -593,15 +768,27 @@ static int cmp_thumb_item(const void *a, const void *b) {
 }
 
 static void free_folder_items(void) {
-    for (int i = 0; i < g_mac.item_count; i++) {
-        free(g_mac.items[i].path);
-        free(g_mac.items[i].name);
-        if (g_mac.items[i].thumb) CGImageRelease(g_mac.items[i].thumb);
-    }
-    free(g_mac.items);
+    MacThumbItem *old_items = NULL;
+    int old_count = 0;
+    if (g_mac.thumb_pool_ready) pthread_mutex_lock(&g_mac.thumb_mu);
+    g_mac.thumb_gen++;
+    old_items = g_mac.items;
+    old_count = g_mac.item_count;
     g_mac.items = NULL;
     g_mac.item_count = 0;
     g_mac.current_idx = -1;
+    g_mac.vis_first = 0;
+    g_mac.vis_last = 0;
+    g_mac.ring_down = 0;
+    g_mac.ring_up = -1;
+    if (g_mac.thumb_pool_ready) pthread_mutex_unlock(&g_mac.thumb_mu);
+
+    for (int i = 0; i < old_count; i++) {
+        free(old_items[i].path);
+        free(old_items[i].name);
+        if (old_items[i].thumb) CGImageRelease(old_items[i].thumb);
+    }
+    free(old_items);
 }
 
 static void load_folder(const char *folder, const char *select_file) {
@@ -617,10 +804,9 @@ static void load_folder(const char *folder, const char *select_file) {
     xl_settings_save(&g_mac.settings, NULL);
     if (g_mac.addr_field) msg_void_id(g_mac.addr_field, "setStringValue:", ns_str(dir_path));
 
-    free_folder_items();
-
     int cap = 64;
-    g_mac.items = (MacThumbItem *)calloc((size_t)cap, sizeof(MacThumbItem));
+    int new_count = 0;
+    MacThumbItem *new_items = (MacThumbItem *)calloc((size_t)cap, sizeof(MacThumbItem));
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
@@ -632,22 +818,20 @@ static void load_folder(const char *folder, const char *select_file) {
         if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) continue;
         if (!xl_is_supported_ext(full)) continue;
 
-        if (g_mac.item_count >= cap) {
+        if (new_count >= cap) {
             cap *= 2;
-            g_mac.items = (MacThumbItem *)realloc(g_mac.items, sizeof(MacThumbItem) * (size_t)cap);
+            new_items = (MacThumbItem *)realloc(new_items, sizeof(MacThumbItem) * (size_t)cap);
         }
-        MacThumbItem *it = &g_mac.items[g_mac.item_count++];
+        MacThumbItem *it = &new_items[new_count++];
         memset(it, 0, sizeof(*it));
         it->path = strdup(full);
         it->name = strdup(ent->d_name);
     }
     closedir(d);
 
-    if (g_mac.item_count > 1) {
-        qsort(g_mac.items, (size_t)g_mac.item_count, sizeof(MacThumbItem), cmp_thumb_item);
+    if (new_count > 1) {
+        qsort(new_items, (size_t)new_count, sizeof(MacThumbItem), cmp_thumb_item);
     }
-
-    update_thumb_doc_size();
 
     int target = -1;
     if (select_file && select_file[0]) {
@@ -655,14 +839,40 @@ static void load_folder(const char *folder, const char *select_file) {
         const char *sel_p = realpath(select_file, sel_real) ? sel_real : select_file;
         const char *sel_base = strrchr(sel_p, '/');
         sel_base = sel_base ? sel_base + 1 : sel_p;
-        for (int i = 0; i < g_mac.item_count; i++) {
-            if (strcmp(g_mac.items[i].path, sel_p) == 0 || strcasecmp(g_mac.items[i].name, sel_base) == 0) {
+        for (int i = 0; i < new_count; i++) {
+            if (strcmp(new_items[i].path, sel_p) == 0 || strcasecmp(new_items[i].name, sel_base) == 0) {
                 target = i;
                 break;
             }
         }
     }
-    if (target < 0 && g_mac.item_count > 0) target = 0;
+    if (target < 0 && new_count > 0) target = 0;
+
+    mac_thumb_pool_start();
+    MacThumbItem *old_items = NULL;
+    int old_count = 0;
+    pthread_mutex_lock(&g_mac.thumb_mu);
+    g_mac.thumb_gen++;
+    old_items = g_mac.items;
+    old_count = g_mac.item_count;
+    g_mac.items = new_items;
+    g_mac.item_count = new_count;
+    int pri_lo = target >= 0 ? target - 24 : 0;
+    int pri_hi = target >= 0 ? target + 40 : 48;
+    g_mac.vis_first = -1;
+    g_mac.vis_last = -1;
+    mac_update_vis_locked(pri_lo, pri_hi);
+    pthread_cond_broadcast(&g_mac.thumb_cv);
+    pthread_mutex_unlock(&g_mac.thumb_mu);
+
+    for (int i = 0; i < old_count; i++) {
+        free(old_items[i].path);
+        free(old_items[i].name);
+        if (old_items[i].thumb) CGImageRelease(old_items[i].thumb);
+    }
+    free(old_items);
+
+    update_thumb_doc_size();
 
     if (target >= 0) {
         select_file_index(target);
@@ -962,15 +1172,25 @@ static void thumb_draw_rect(id self, SEL _cmd, CGRect dirty) {
     int max_row = (g_mac.item_count + cols - 1) / cols - 1;
     if (last_row > max_row) last_row = max_row;
 
-    int tsz = g_mac.settings.thumb_size > 0 ? g_mac.settings.thumb_size : 160;
+    if (g_mac.thumb_pool_ready) {
+        pthread_mutex_lock(&g_mac.thumb_mu);
+        mac_update_vis_locked(first_row * cols, (last_row + 1) * cols - 1);
+        pthread_cond_broadcast(&g_mac.thumb_cv);
+        pthread_mutex_unlock(&g_mac.thumb_mu);
+    }
+
     for (int r = first_row; r <= last_row; r++) {
         for (int c = 0; c < cols; c++) {
             int idx = r * cols + c;
             if (idx >= g_mac.item_count) break;
             MacThumbItem *it = &g_mac.items[idx];
-            if (!it->thumb_attempted) {
-                it->thumb_attempted = true;
-                it->thumb = load_thumb_cg(it->path, tsz);
+            CGImageRef thumb_cg = NULL;
+            if (g_mac.thumb_pool_ready) {
+                pthread_mutex_lock(&g_mac.thumb_mu);
+                if (it->thumb) thumb_cg = CGImageRetain(it->thumb);
+                pthread_mutex_unlock(&g_mac.thumb_mu);
+            } else if (it->thumb) {
+                thumb_cg = CGImageRetain(it->thumb);
             }
 
             CGFloat cx = 8.0 + c * cw;
@@ -1002,9 +1222,9 @@ static void thumb_draw_rect(id self, SEL _cmd, CGRect dirty) {
             else CGContextSetRGBFillColor(cr, 0.92, 0.93, 0.95, 1.0);
             CGContextFillRect(cr, ibox);
 
-            if (it->thumb) {
-                size_t tw = CGImageGetWidth(it->thumb);
-                size_t th = CGImageGetHeight(it->thumb);
+            if (thumb_cg) {
+                size_t tw = CGImageGetWidth(thumb_cg);
+                size_t th = CGImageGetHeight(thumb_cg);
                 if (tw > 0 && th > 0) {
                     double sc = fmin((ibox.size.width - 4.0) / tw, (ibox.size.height - 4.0) / th);
                     CGFloat dw = (CGFloat)(tw * sc);
@@ -1016,9 +1236,10 @@ static void thumb_draw_rect(id self, SEL _cmd, CGRect dirty) {
                     CGContextSaveGState(cr);
                     CGContextTranslateCTM(cr, dx, dy + dh);
                     CGContextScaleCTM(cr, 1.0, -1.0);
-                    CGContextDrawImage(cr, CGRectMake(0, 0, dw, dh), it->thumb);
+                    CGContextDrawImage(cr, CGRectMake(0, 0, dw, dh), thumb_cg);
                     CGContextRestoreGState(cr);
                 }
+                CGImageRelease(thumb_cg);
             }
 
             CGRect lbl_rc = CGRectMake(card.origin.x + 6, ibox.origin.y + ibox.size.height + 4, card.size.width - 12, 18);
@@ -1559,6 +1780,7 @@ int main(int argc, char **argv) {
 
     msg_void(g_mac.app, "run");
 
+    mac_thumb_pool_stop();
     if (g_mac.current_cg) CGImageRelease(g_mac.current_cg);
     xl_img_free(g_mac.current);
     for (int i = 0; i < g_mac.undo_count; i++) xl_img_free(g_mac.undo_stack[i]);

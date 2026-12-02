@@ -4,12 +4,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 
 XSettings g_settings;
 
 static XFileMeta *g_meta_items = NULL;
 static int g_meta_count = 0;
 static int g_meta_cap = 0;
+static int32_t *g_meta_ht = NULL;
+static int g_meta_ht_cap = 0;
 static wchar_t g_db_path[MAX_PATH] = {0};
 static wchar_t g_thumb_dir[MAX_PATH] = {0};
 
@@ -258,78 +261,135 @@ void xsettings_load(XSettings *s, const wchar_t *override_data_dir) {
     }
 }
 
-static void write_ini_int(const wchar_t *sec, const wchar_t *key, int val, const wchar_t *ini) {
-    wchar_t buf[32];
-    _snwprintf_s(buf, 32, _TRUNCATE, L"%d", val);
-    WritePrivateProfileStringW(sec, key, buf, ini);
+typedef struct {
+    wchar_t *data;
+    size_t len;
+    size_t cap;
+} WBuf;
+
+static void wbuf_append(WBuf *b, const wchar_t *s) {
+    if (!b || !s) return;
+    size_t slen = wcslen(s);
+    if (b->len + slen + 1 > b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 4096;
+        while (ncap < b->len + slen + 1) ncap *= 2;
+        wchar_t *nd = (wchar_t *)realloc(b->data, ncap * sizeof(wchar_t));
+        if (!nd) return;
+        b->data = nd;
+        b->cap = ncap;
+    }
+    memcpy(b->data + b->len, s, slen * sizeof(wchar_t));
+    b->len += slen;
+    b->data[b->len] = 0;
+}
+
+static void wbuf_kv_str(WBuf *b, const wchar_t *k, const wchar_t *v) {
+    wbuf_append(b, k);
+    wbuf_append(b, L"=");
+    wbuf_append(b, v ? v : L"");
+    wbuf_append(b, L"\r\n");
+}
+
+static void wbuf_kv_int(WBuf *b, const wchar_t *k, int val) {
+    wchar_t tmp[64];
+    _snwprintf_s(tmp, 64, _TRUNCATE, L"%s=%d\r\n", k, val);
+    wbuf_append(b, tmp);
 }
 
 void xsettings_save(const XSettings *s, const wchar_t *override_data_dir) {
     wchar_t ini[MAX_PATH];
     get_ini_path(ini, MAX_PATH, override_data_dir);
 
-    write_ini_int(L"General", L"ThemeMode", (int)s->theme_mode, ini);
-    write_ini_int(L"General", L"AutoUpdateEnabled", s->auto_update_enabled ? 1 : 0, ini);
-    WritePrivateProfileStringW(L"General", L"GitHubOwner", s->github_owner, ini);
-    WritePrivateProfileStringW(L"General", L"GitHubRepo", s->github_repo, ini);
-    write_ini_int(L"General", L"UpdateIntervalHours", s->update_check_interval_hours, ini);
+    WBuf wb = {0};
+    wbuf_append(&wb, L"[General]\r\n");
+    wbuf_kv_int(&wb, L"ThemeMode", (int)s->theme_mode);
+    wbuf_kv_int(&wb, L"AutoUpdateEnabled", s->auto_update_enabled ? 1 : 0);
+    wbuf_kv_str(&wb, L"GitHubOwner", s->github_owner);
+    wbuf_kv_str(&wb, L"GitHubRepo", s->github_repo);
+    wbuf_kv_int(&wb, L"UpdateIntervalHours", s->update_check_interval_hours);
+    {
+        wchar_t buf[64];
+        _snwprintf_s(buf, 64, _TRUNCATE, L"%lld", (long long)s->last_update_check_unix);
+        wbuf_kv_str(&wb, L"LastUpdateCheck", buf);
+    }
 
-    wchar_t buf[64];
-    _snwprintf_s(buf, 64, _TRUNCATE, L"%lld", (long long)s->last_update_check_unix);
-    WritePrivateProfileStringW(L"General", L"LastUpdateCheck", buf, ini);
+    wbuf_append(&wb, L"\r\n[Browser]\r\n");
+    wbuf_kv_int(&wb, L"ThumbSize", s->thumb_size);
+    wbuf_kv_int(&wb, L"ShowFolders", s->show_folders ? 1 : 0);
+    wbuf_kv_int(&wb, L"ShowHidden", s->show_hidden ? 1 : 0);
+    wbuf_kv_int(&wb, L"SortField", (int)s->sort_field);
+    wbuf_kv_int(&wb, L"SortDesc", s->sort_desc ? 1 : 0);
+    wbuf_kv_str(&wb, L"LastFolder", s->last_folder);
 
-    write_ini_int(L"Browser", L"ThumbSize", s->thumb_size, ini);
-    write_ini_int(L"Browser", L"ShowFolders", s->show_folders ? 1 : 0, ini);
-    write_ini_int(L"Browser", L"ShowHidden", s->show_hidden ? 1 : 0, ini);
-    write_ini_int(L"Browser", L"SortField", (int)s->sort_field, ini);
-    write_ini_int(L"Browser", L"SortDesc", s->sort_desc ? 1 : 0, ini);
-    WritePrivateProfileStringW(L"Browser", L"LastFolder", s->last_folder, ini);
+    wbuf_append(&wb, L"\r\n[Viewer]\r\n");
+    wbuf_kv_int(&wb, L"WheelAction", (int)s->wheel_action);
+    wbuf_kv_int(&wb, L"SingleClickActual", s->single_click_actual_size ? 1 : 0);
+    wbuf_kv_int(&wb, L"AutoRotateExif", s->auto_rotate_exif ? 1 : 0);
+    wbuf_kv_int(&wb, L"SmoothScaling", s->smooth_scaling ? 1 : 0);
+    wbuf_kv_int(&wb, L"FsShowFilename", s->fs_show_filename ? 1 : 0);
+    wbuf_kv_int(&wb, L"WrapNav", s->wrap_navigation ? 1 : 0);
 
-    write_ini_int(L"Viewer", L"WheelAction", (int)s->wheel_action, ini);
-    write_ini_int(L"Viewer", L"SingleClickActual", s->single_click_actual_size ? 1 : 0, ini);
-    write_ini_int(L"Viewer", L"AutoRotateExif", s->auto_rotate_exif ? 1 : 0, ini);
-    write_ini_int(L"Viewer", L"SmoothScaling", s->smooth_scaling ? 1 : 0, ini);
-    write_ini_int(L"Viewer", L"FsShowFilename", s->fs_show_filename ? 1 : 0, ini);
-    write_ini_int(L"Viewer", L"WrapNav", s->wrap_navigation ? 1 : 0, ini);
+    wbuf_append(&wb, L"\r\n[Magnifier]\r\n");
+    wbuf_kv_int(&wb, L"Enabled", s->magnifier_enabled ? 1 : 0);
+    wbuf_kv_int(&wb, L"Size", s->magnifier_size);
+    {
+        wchar_t buf[64];
+        _snwprintf_s(buf, 64, _TRUNCATE, L"%.2f", s->magnifier_zoom);
+        wbuf_kv_str(&wb, L"Zoom", buf);
+    }
+    wbuf_kv_int(&wb, L"Shape", (int)s->magnifier_shape);
 
-    write_ini_int(L"Magnifier", L"Enabled", s->magnifier_enabled ? 1 : 0, ini);
-    write_ini_int(L"Magnifier", L"Size", s->magnifier_size, ini);
-    _snwprintf_s(buf, 64, _TRUNCATE, L"%.2f", s->magnifier_zoom);
-    WritePrivateProfileStringW(L"Magnifier", L"Zoom", buf, ini);
-    write_ini_int(L"Magnifier", L"Shape", (int)s->magnifier_shape, ini);
+    wbuf_append(&wb, L"\r\n[Advanced]\r\n");
+    wbuf_kv_int(&wb, L"DualMonitor", s->dual_monitor_preview ? 1 : 0);
+    wbuf_kv_int(&wb, L"DualInstances", s->allow_dual_instances ? 1 : 0);
+    wbuf_kv_int(&wb, L"JpegQuality", s->default_jpeg_quality);
+    wbuf_kv_int(&wb, L"PreserveExif", s->preserve_exif ? 1 : 0);
+    wbuf_kv_int(&wb, L"DefaultResample", (int)s->default_resample);
 
-    write_ini_int(L"Advanced", L"DualMonitor", s->dual_monitor_preview ? 1 : 0, ini);
-    write_ini_int(L"Advanced", L"DualInstances", s->allow_dual_instances ? 1 : 0, ini);
-    write_ini_int(L"Advanced", L"JpegQuality", s->default_jpeg_quality, ini);
-    write_ini_int(L"Advanced", L"PreserveExif", s->preserve_exif ? 1 : 0, ini);
-    write_ini_int(L"Advanced", L"DefaultResample", (int)s->default_resample, ini);
-
-    write_ini_int(L"Favorites", L"Count", s->fav_count, ini);
+    wbuf_append(&wb, L"\r\n[Favorites]\r\n");
+    wbuf_kv_int(&wb, L"Count", s->fav_count);
     for (int i = 0; i < s->fav_count; i++) {
         wchar_t key[32];
         _snwprintf_s(key, 32, _TRUNCATE, L"Fav%d", i);
-        WritePrivateProfileStringW(L"Favorites", key, s->favorites[i], ini);
+        wbuf_kv_str(&wb, key, s->favorites[i]);
     }
 
-    write_ini_int(L"Editors", L"Count", s->editor_count, ini);
+    wbuf_append(&wb, L"\r\n[Editors]\r\n");
+    wbuf_kv_int(&wb, L"Count", s->editor_count);
     for (int i = 0; i < s->editor_count; i++) {
         wchar_t k1[32], k2[32], k3[32];
         _snwprintf_s(k1, 32, _TRUNCATE, L"Name%d", i);
         _snwprintf_s(k2, 32, _TRUNCATE, L"Exe%d", i);
         _snwprintf_s(k3, 32, _TRUNCATE, L"Args%d", i);
-        WritePrivateProfileStringW(L"Editors", k1, s->editors[i].name, ini);
-        WritePrivateProfileStringW(L"Editors", k2, s->editors[i].exe_path, ini);
-        WritePrivateProfileStringW(L"Editors", k3, s->editors[i].args, ini);
+        wbuf_kv_str(&wb, k1, s->editors[i].name);
+        wbuf_kv_str(&wb, k2, s->editors[i].exe_path);
+        wbuf_kv_str(&wb, k3, s->editors[i].args);
     }
 
-    write_ini_int(L"Window", L"HasPlacement", s->has_win_placement ? 1 : 0, ini);
+    wbuf_append(&wb, L"\r\n[Window]\r\n");
+    wbuf_kv_int(&wb, L"HasPlacement", s->has_win_placement ? 1 : 0);
     if (s->has_win_placement) {
-        write_ini_int(L"Window", L"X", s->win_x, ini);
-        write_ini_int(L"Window", L"Y", s->win_y, ini);
-        write_ini_int(L"Window", L"Width", s->win_w, ini);
-        write_ini_int(L"Window", L"Height", s->win_h, ini);
-        write_ini_int(L"Window", L"Maximized", s->win_maximized ? 1 : 0, ini);
+        wbuf_kv_int(&wb, L"X", s->win_x);
+        wbuf_kv_int(&wb, L"Y", s->win_y);
+        wbuf_kv_int(&wb, L"Width", s->win_w);
+        wbuf_kv_int(&wb, L"Height", s->win_h);
+        wbuf_kv_int(&wb, L"Maximized", s->win_maximized ? 1 : 0);
     }
+
+    /* Flush Win32 INI cache, then write UTF-16LE with BOM in one single I/O call */
+    WritePrivateProfileStringW(NULL, NULL, NULL, ini);
+    HANDLE hf = CreateFileW(ini, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hf != INVALID_HANDLE_VALUE) {
+        uint16_t bom = 0xFEFF;
+        DWORD wr = 0;
+        WriteFile(hf, &bom, sizeof(bom), &wr, NULL);
+        if (wb.data && wb.len > 0) {
+            WriteFile(hf, wb.data, (DWORD)(wb.len * sizeof(wchar_t)), &wr, NULL);
+        }
+        CloseHandle(hf);
+    }
+    WritePrivateProfileStringW(NULL, NULL, NULL, ini);
+    free(wb.data);
 }
 
 void xsettings_set_portable(XSettings *s, bool enabled, const wchar_t *override_app_dir) {
@@ -357,6 +417,37 @@ void xsettings_set_portable(XSettings *s, bool enabled, const wchar_t *override_
 
 /* ==================== File Metadata Database (Tags, Ratings, Order) ==================== */
 
+static uint32_t xdb_hash_path(const wchar_t *p) {
+    uint32_t h = 2166136261u;
+    if (p) {
+        for (; *p; p++) {
+            wchar_t c = (wchar_t)towlower((wint_t)*p);
+            h ^= (uint32_t)(c & 0xFFu);
+            h *= 16777619u;
+            h ^= (uint32_t)((c >> 8) & 0xFFu);
+            h *= 16777619u;
+        }
+    }
+    return h;
+}
+
+static void xdb_ht_rebuild(void) {
+    int want = 128;
+    while (want < g_meta_count * 2 + 32) want <<= 1;
+    int32_t *ht = (int32_t *)malloc(sizeof(int32_t) * (size_t)want);
+    if (!ht) return;
+    for (int i = 0; i < want; i++) ht[i] = -1;
+    uint32_t mask = (uint32_t)(want - 1);
+    for (int i = 0; i < g_meta_count; i++) {
+        uint32_t slot = xdb_hash_path(g_meta_items[i].file_path) & mask;
+        while (ht[slot] != -1) slot = (slot + 1u) & mask;
+        ht[slot] = i;
+    }
+    free(g_meta_ht);
+    g_meta_ht = ht;
+    g_meta_ht_cap = want;
+}
+
 static void xdb_save_file(void) {
     if (!g_db_path[0]) return;
     FILE *f = _wfopen(g_db_path, L"wb");
@@ -379,6 +470,7 @@ void xdb_init(const wchar_t *data_dir) {
     _snwprintf_s(g_db_path, MAX_PATH, _TRUNCATE, L"%s\\xImage_meta.db", data_dir);
     _snwprintf_s(g_thumb_dir, MAX_PATH, _TRUNCATE, L"%s\\thumbcache", data_dir);
     CreateDirectoryW(g_thumb_dir, NULL);
+    xthumb_cache_init(g_thumb_dir);
 
     FILE *f = _wfopen(g_db_path, L"rb");
     if (!f) return;
@@ -390,19 +482,36 @@ void xdb_init(const wchar_t *data_dir) {
         if (g_meta_items) {
             g_meta_cap = (int)cnt + 16;
             g_meta_count = (int)fread(g_meta_items, sizeof(XFileMeta), cnt, f);
+            xdb_ht_rebuild();
         }
     }
     fclose(f);
 }
 
 void xdb_shutdown(void) {
+    xthumb_cache_shutdown();
     free(g_meta_items);
+    free(g_meta_ht);
     g_meta_items = NULL;
+    g_meta_ht = NULL;
     g_meta_count = 0;
     g_meta_cap = 0;
+    g_meta_ht_cap = 0;
 }
 
 static int xdb_find_index(const wchar_t *file_path) {
+    if (g_meta_count == 0) return -1;
+    if (g_meta_ht && g_meta_ht_cap > 0) {
+        uint32_t mask = (uint32_t)(g_meta_ht_cap - 1);
+        uint32_t slot = xdb_hash_path(file_path) & mask;
+        for (int step = 0; step < g_meta_ht_cap; step++) {
+            int32_t idx = g_meta_ht[slot];
+            if (idx < 0) return -1;
+            if (_wcsicmp(g_meta_items[idx].file_path, file_path) == 0) return idx;
+            slot = (slot + 1u) & mask;
+        }
+        return -1;
+    }
     for (int i = 0; i < g_meta_count; i++) {
         if (_wcsicmp(g_meta_items[i].file_path, file_path) == 0) return i;
     }
@@ -437,6 +546,14 @@ void xdb_set_meta(const wchar_t *file_path, bool is_tagged, int rating, int cust
         idx = g_meta_count++;
         memset(&g_meta_items[idx], 0, sizeof(XFileMeta));
         wcscpy_s(g_meta_items[idx].file_path, MAX_PATH, file_path);
+        if (!g_meta_ht || g_meta_count * 2 >= g_meta_ht_cap) {
+            xdb_ht_rebuild();
+        } else {
+            uint32_t mask = (uint32_t)(g_meta_ht_cap - 1);
+            uint32_t slot = xdb_hash_path(file_path) & mask;
+            while (g_meta_ht[slot] != -1) slot = (slot + 1u) & mask;
+            g_meta_ht[slot] = idx;
+        }
     }
     g_meta_items[idx].is_tagged = is_tagged;
     g_meta_items[idx].rating = rating;
@@ -448,26 +565,13 @@ void xdb_rename_entry(const wchar_t *old_path, const wchar_t *new_path) {
     int idx = xdb_find_index(old_path);
     if (idx >= 0) {
         wcscpy_s(g_meta_items[idx].file_path, MAX_PATH, new_path);
+        xdb_ht_rebuild();
         xdb_save_file();
     }
 }
 
 void xdb_clear_thumb_cache(void) {
-    if (!g_thumb_dir[0]) return;
-    wchar_t pattern[MAX_PATH];
-    _snwprintf_s(pattern, MAX_PATH, _TRUNCATE, L"%s\\*", g_thumb_dir);
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                wchar_t fp[MAX_PATH];
-                _snwprintf_s(fp, MAX_PATH, _TRUNCATE, L"%s\\%s", g_thumb_dir, fd.cFileName);
-                DeleteFileW(fp);
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
+    xthumb_cache_clear();
 }
 
 /* ==================== Windows File Associations (Open With / Default Apps) ==================== */

@@ -106,5 +106,6 @@
 #define WM_APP_VIEW_SYNC        (WM_APP + 15)
 #define WM_APP_THUMB_LOADED     (WM_APP + 16)
 #define WM_APP_OPEN_PENDING     (WM_APP + 17)
+#define WM_APP_PREVIEW_READY    (WM_APP + 18)
 
 #endif

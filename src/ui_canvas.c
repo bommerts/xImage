@@ -102,18 +102,17 @@ static void canvas_rebuild_mip(CanvasState *st) {
     double sc = 768.0 / (double)(st->img->width > st->img->height ? st->img->width : st->img->height);
     int mw = (int)(st->img->width * sc); if (mw < 1) mw = 1;
     int mh = (int)(st->img->height * sc); if (mh < 1) mh = 1;
-    /* Fast nearest/box downsample once when image is selected */
-    XImage *mip = ximg_create(mw, mh);
+    XImage *mip = ximg_create_uninit(mw, mh);
     if (!mip) return;
+    int sw = st->img->width, sh = st->img->height;
+    uint32_t x_step = (uint32_t)(((uint64_t)sw << 16) / (uint64_t)mw);
     for (int y = 0; y < mh; y++) {
-        int sy = (int)((int64_t)y * st->img->height / mh);
-        const uint8_t *srow = st->img->bgra + sy * st->img->stride;
-        uint8_t *drow = mip->bgra + y * mip->stride;
-        for (int x = 0; x < mw; x++) {
-            int sx = (int)((int64_t)x * st->img->width / mw);
-            const uint8_t *sp = srow + sx * 4;
-            uint8_t *dp = drow + x * 4;
-            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
+        int sy = (int)((int64_t)y * sh / mh);
+        const uint32_t *srow = (const uint32_t *)(st->img->bgra + (size_t)sy * (size_t)st->img->stride);
+        uint32_t *drow = (uint32_t *)(mip->bgra + (size_t)y * (size_t)mip->stride);
+        uint32_t sx_fp = 0;
+        for (int x = 0; x < mw; x++, sx_fp += x_step) {
+            drow[x] = srow[sx_fp >> 16];
         }
     }
     st->fast_mip = mip;
