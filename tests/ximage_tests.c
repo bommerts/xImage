@@ -191,15 +191,23 @@ int main(void) {
         "{\"tag_name\":\"v2.3.4\",\"name\":\"xImage 2.3.4\",\"body\":\"Lightning-fast C release\",\"html_url\":\"https://github.com/bommerts/xImage/releases/tag/v2.3.4\","
         "\"assets\":["
         "{\"name\":\"xImage-2.3.4-macos-universal.dmg\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-macos-universal.dmg\"},"
-        "{\"name\":\"xImage-2.3.4-portable-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-portable-win-x64.zip\"},"
+        "{\"name\":\"xImage-2.3.4-x86_64.AppImage\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-x86_64.AppImage\"},"
+        "{\"name\":\"xImage-ARM64-2.3.4-win.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-ARM64-2.3.4-win.zip\"},"
+        "{\"name\":\"xImage-Portable-2.3.4-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Portable-2.3.4-win-x64.zip\"},"
         "{\"name\":\"xImage-2.3.4-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-win-x64.zip\"},"
+        "{\"name\":\"xImage-Setup-2.3.4-arm64.exe\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4-arm64.exe\"},"
         "{\"name\":\"xImage-Setup-2.3.4.exe\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4.exe\"},"
+        "{\"name\":\"ximage-2.3.4-1.x86_64.rpm\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage-2.3.4-1.x86_64.rpm\"},"
         "{\"name\":\"ximage_2.3.4_amd64.deb\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage_2.3.4_amd64.deb\"}"
         "]}";
     XUpdateRelease rel;
     CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel), "Parse GitHub release JSON");
     CHECK(rel.update_available && rel.major == 2 && rel.minor == 3 && rel.patch == 4, "Detect newer SemVer");
-    CHECK(strcmp(rel.asset_name, "xImage-2.3.4-win-x64.zip") == 0, "Updater prefers standard Windows ZIP over portable/macOS/deb");
+#if defined(_M_ARM64) || defined(__aarch64__)
+    CHECK(strcmp(rel.asset_name, "xImage-ARM64-2.3.4-win.zip") == 0, "Updater prefers ARM64 Windows ZIP on ARM64");
+#else
+    CHECK(strcmp(rel.asset_name, "xImage-2.3.4-win-x64.zip") == 0, "Updater prefers standard x64 Windows ZIP over ARM64/portable/macOS/Linux");
+#endif
 
     /* 9b. Path Normalization & Parent Folder Extraction (including in-place aliasing) */
     {

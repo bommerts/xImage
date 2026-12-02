@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(xImage VERSION 1.4.3 LANGUAGES C)
+project(xImage VERSION 1.4.4 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)

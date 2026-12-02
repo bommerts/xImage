@@ -73,9 +73,14 @@ bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int 
     json_extract_string(json, "body", out_rel->notes, sizeof(out_rel->notes));
     json_extract_string(json, "html_url", out_rel->html_url, sizeof(out_rel->html_url));
 
-    /* Prefer the standard Windows .zip (non-portable), falling back to Windows .exe or any .zip */
+    /* Prefer matching-arch standard Windows .zip (non-portable), falling back to matching .exe */
     const char *assets = strstr(json, "\"assets\"");
     if (assets) {
+#if defined(_M_ARM64) || defined(__aarch64__)
+        const bool want_arm64 = true;
+#else
+        const bool want_arm64 = false;
+#endif
         int best_rank = -1;
         const char *scan = assets;
         while ((scan = strstr(scan, "\"browser_download_url\"")) != NULL) {
@@ -87,6 +92,12 @@ bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int 
                 bool is_exe = ends_with_ci(url, ".exe");
                 bool is_win = contains_ci(name, "win") || is_exe;
                 bool is_portable = contains_ci(name, "portable");
+                bool is_arm64 = contains_ci(name, "arm64");
+
+                if (want_arm64 != is_arm64) {
+                    scan += 22;
+                    continue;
+                }
 
                 int rank = -1;
                 if (is_zip && is_win && !is_portable) rank = 4;

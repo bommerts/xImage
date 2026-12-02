@@ -417,6 +417,12 @@ static gboolean on_win_delete(GtkWidget *w, GdkEvent *ev, gpointer d) {
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
+            printf("xImage %s\n", XIMAGE_VERSION_STR);
+            return 0;
+        }
+    }
     gtk_init(&argc, &argv);
     memset(&g_ctx, 0, sizeof(g_ctx));
     xl_settings_data_dir(g_ctx.data_dir, sizeof(g_ctx.data_dir), NULL);

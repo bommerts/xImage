@@ -1454,6 +1454,12 @@ static id make_button(id parent, const char *title, const char *action_sel, CGFl
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
+            printf("xImage %s\n", XIMAGE_VERSION_STR);
+            return 0;
+        }
+    }
     id pool = pool_push();
     memset(&g_mac, 0, sizeof(g_mac));
     g_mac.current_idx = -1;
