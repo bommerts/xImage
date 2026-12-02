@@ -519,25 +519,29 @@ static void *mac_thumb_worker(void *arg) {
             if (g_mac.thumb_stop) break;
             gen = g_mac.thumb_gen;
             tsz = g_mac.settings.thumb_size > 32 ? g_mac.settings.thumb_size : 160;
-            int first = g_mac.vis_first;
-            int last = g_mac.vis_last;
-            if (first < 0) first = 0;
-            if (last >= g_mac.item_count) last = g_mac.item_count - 1;
+            if (g_mac.item_count > 0 && g_mac.items) {
+                int first = g_mac.vis_first;
+                int last = g_mac.vis_last;
+                if (first < 0) first = 0;
+                if (last >= g_mac.item_count) last = g_mac.item_count - 1;
 
-            /* 1. Visible viewport first */
-            for (int i = first; i <= last && i < g_mac.item_count; i++) {
-                if (g_mac.items[i].thumb_state == 0) { idx = i; break; }
-            }
-            /* 2. Outward expanding ring around viewport for instant scroll */
-            if (idx < 0) {
-                while (g_mac.ring_down < g_mac.item_count || g_mac.ring_up >= 0) {
-                    if (g_mac.ring_down < g_mac.item_count) {
-                        int c = g_mac.ring_down++;
-                        if (g_mac.items[c].thumb_state == 0) { idx = c; break; }
-                    }
-                    if (g_mac.ring_up >= 0) {
-                        int c = g_mac.ring_up--;
-                        if (g_mac.items[c].thumb_state == 0) { idx = c; break; }
+                /* 1. Visible viewport first */
+                for (int i = first; i <= last && i < g_mac.item_count; i++) {
+                    if (g_mac.items[i].thumb_state == 0) { idx = i; break; }
+                }
+                /* 2. Outward expanding ring around viewport for instant scroll */
+                if (idx < 0) {
+                    if (g_mac.ring_up >= g_mac.item_count) g_mac.ring_up = g_mac.item_count - 1;
+                    if (g_mac.ring_down < 0) g_mac.ring_down = 0;
+                    while (g_mac.ring_down < g_mac.item_count || g_mac.ring_up >= 0) {
+                        if (g_mac.ring_down < g_mac.item_count) {
+                            int c = g_mac.ring_down++;
+                            if (g_mac.items[c].thumb_state == 0) { idx = c; break; }
+                        }
+                        if (g_mac.ring_up >= 0) {
+                            int c = g_mac.ring_up--;
+                            if (c < g_mac.item_count && g_mac.items[c].thumb_state == 0) { idx = c; break; }
+                        }
                     }
                 }
             }
@@ -585,6 +589,8 @@ static void mac_thumb_pool_start(void) {
     pthread_cond_init(&g_mac.thumb_cv, NULL);
     g_mac.thumb_pool_ready = true;
     g_mac.thumb_stop = false;
+    g_mac.ring_down = 0;
+    g_mac.ring_up = -1;
     atomic_store(&g_mac.redraw_pending, 0);
     long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
     int nw = (ncpu > 0) ? (int)(ncpu / 2) : 4;

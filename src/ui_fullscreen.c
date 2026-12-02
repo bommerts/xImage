@@ -141,6 +141,10 @@ static DWORD WINAPI fs_prefetch_thread_fn(LPVOID param) {
 
         EnterCriticalSection(&st->pf_cs);
         while (!st->pf_stop) {
+            if (st->count <= 1 || !st->paths) {
+                SleepConditionVariableCS(&st->pf_cv, &st->pf_cs, INFINITE);
+                continue;
+            }
             int want[2];
             int dir = st->pf_dir >= 0 ? 1 : -1;
             want[0] = fs_wrap_index(st->count, st->pf_center_idx + dir);

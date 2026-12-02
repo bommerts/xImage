@@ -181,7 +181,8 @@ static void thumb_evict_distant_ui(void) {
 
     uint64_t target = (XTHUMB_MEM_BUDGET_BYTES * 3ULL) / 4ULL;
     EnterCriticalSection(&g_app.thumb_cs);
-    if (g_app.thumb_mem_bytes > XTHUMB_MEM_BUDGET_BYTES && g_app.vis_count > 0) {
+    if (g_app.thumb_mem_bytes > XTHUMB_MEM_BUDGET_BYTES &&
+        g_app.vis_count > 0 && g_app.vis_indices && g_app.all_items) {
         int first = (int)g_app.vis_first_hint;
         int last = (int)g_app.vis_last_hint;
         int keep_lo = first - 64;
@@ -316,46 +317,52 @@ static DWORD WINAPI thumb_worker_thread(LPVOID param) {
             bh = bw - 14;
             if (bh < 48) bh = 48;
 
-            int first = (int)g_app.vis_first_hint;
-            int last  = (int)g_app.vis_last_hint;
-            if (first < 0) first = 0;
-            if (last >= g_app.vis_count) last = g_app.vis_count - 1;
+            if (g_app.vis_count > 0 && g_app.vis_indices && g_app.all_items && g_app.all_count > 0) {
+                int first = (int)g_app.vis_first_hint;
+                int last  = (int)g_app.vis_last_hint;
+                if (first < 0) first = 0;
+                if (last >= g_app.vis_count) last = g_app.vis_count - 1;
 
-            /* Priority 1: Visible viewport items (always load immediately) */
-            for (int vi = first; vi <= last && vi < g_app.vis_count; vi++) {
-                int ai = g_app.vis_indices[vi];
-                if (ai >= 0 && ai < g_app.all_count &&
-                    !g_app.all_items[ai].is_folder &&
-                    g_app.all_items[ai].thumb_state == THUMB_NONE) {
-                    item_idx = ai;
-                    vis_idx = vi;
-                    break;
-                }
-            }
-
-            /* Priority 2: Outward expanding ring around viewport (scroll-ready preload of entire folder) */
-            if (item_idx < 0 && g_app.thumb_mem_bytes < XTHUMB_MEM_BUDGET_BYTES) {
-                while (g_app.ring_down < g_app.vis_count || g_app.ring_up >= 0) {
-                    if (g_app.ring_down < g_app.vis_count) {
-                        int vi = g_app.ring_down++;
-                        int ai = g_app.vis_indices[vi];
-                        if (ai >= 0 && ai < g_app.all_count &&
-                            !g_app.all_items[ai].is_folder &&
-                            g_app.all_items[ai].thumb_state == THUMB_NONE) {
-                            item_idx = ai;
-                            vis_idx = vi;
-                            break;
-                        }
+                /* Priority 1: Visible viewport items (always load immediately) */
+                for (int vi = first; vi <= last && vi < g_app.vis_count; vi++) {
+                    int ai = g_app.vis_indices[vi];
+                    if (ai >= 0 && ai < g_app.all_count &&
+                        !g_app.all_items[ai].is_folder &&
+                        g_app.all_items[ai].thumb_state == THUMB_NONE) {
+                        item_idx = ai;
+                        vis_idx = vi;
+                        break;
                     }
-                    if (g_app.ring_up >= 0) {
-                        int vi = g_app.ring_up--;
-                        int ai = g_app.vis_indices[vi];
-                        if (ai >= 0 && ai < g_app.all_count &&
-                            !g_app.all_items[ai].is_folder &&
-                            g_app.all_items[ai].thumb_state == THUMB_NONE) {
-                            item_idx = ai;
-                            vis_idx = vi;
-                            break;
+                }
+
+                /* Priority 2: Outward expanding ring around viewport (scroll-ready preload of entire folder) */
+                if (item_idx < 0 && g_app.thumb_mem_bytes < XTHUMB_MEM_BUDGET_BYTES) {
+                    if (g_app.ring_up >= g_app.vis_count) g_app.ring_up = g_app.vis_count - 1;
+                    if (g_app.ring_down < 0) g_app.ring_down = 0;
+                    while (g_app.ring_down < g_app.vis_count || g_app.ring_up >= 0) {
+                        if (g_app.ring_down < g_app.vis_count) {
+                            int vi = g_app.ring_down++;
+                            int ai = g_app.vis_indices[vi];
+                            if (ai >= 0 && ai < g_app.all_count &&
+                                !g_app.all_items[ai].is_folder &&
+                                g_app.all_items[ai].thumb_state == THUMB_NONE) {
+                                item_idx = ai;
+                                vis_idx = vi;
+                                break;
+                            }
+                        }
+                        if (g_app.ring_up >= 0) {
+                            int vi = g_app.ring_up--;
+                            if (vi < g_app.vis_count) {
+                                int ai = g_app.vis_indices[vi];
+                                if (ai >= 0 && ai < g_app.all_count &&
+                                    !g_app.all_items[ai].is_folder &&
+                                    g_app.all_items[ai].thumb_state == THUMB_NONE) {
+                                    item_idx = ai;
+                                    vis_idx = vi;
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
@@ -1379,12 +1386,14 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
             if (g_app.thumb_cs_ready) EnterCriticalSection(&g_app.thumb_cs);
             thumb_update_viewport_hints_locked(first_row * cols, (last_row + 1) * cols - 1);
-            if (snaps) {
+            if (snaps && g_app.vis_count > 0 && g_app.vis_indices && g_app.all_items) {
                 for (int r = first_row; r <= last_row; r++) {
                     for (int c = 0; c < cols; c++) {
                         int vi = r * cols + c;
                         if (vi < 0 || vi >= g_app.vis_count) continue;
-                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[vi]];
+                        int ai = g_app.vis_indices[vi];
+                        if (ai < 0 || ai >= g_app.all_count) continue;
+                        XBrowserItem *it = &g_app.all_items[ai];
                         ThumbPaintSnap *s = &snaps[snap_count++];
                         s->vi = vi;
                         s->row = r;
@@ -1777,6 +1786,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                                               0, 0, 100, 24, hwnd, (HMENU)IDC_STATUSBAR, hi, NULL);
 
             DragAcceptFiles(hwnd, TRUE);
+            g_app.selected_vis = -1;
+            g_app.ring_down = 0;
+            g_app.ring_up = -1;
             InitializeCriticalSection(&g_app.thumb_cs);
             InitializeConditionVariable(&g_app.thumb_cv);
             g_app.thumb_cs_ready = true;
@@ -2784,6 +2796,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
 
     memset(&g_app, 0, sizeof(g_app));
     g_app.hInst = hInst;
+    g_app.selected_vis = -1;
+    g_app.ring_up = -1;
 
     xsettings_load(&g_settings, NULL);
     xtheme_init(g_settings.theme_mode);

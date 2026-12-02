@@ -321,7 +321,7 @@ static void *linux_thumb_worker(void *arg) {
         int gen = 0, idx = -1, tsz = 160;
 
         pthread_mutex_lock(&g_ctx.thumb_mu);
-        while (!g_ctx.thumb_stop && g_ctx.thumb_next_idx >= g_ctx.thumb_path_count) {
+        while (!g_ctx.thumb_stop && (!g_ctx.thumb_paths || g_ctx.thumb_next_idx >= g_ctx.thumb_path_count)) {
             pthread_cond_wait(&g_ctx.thumb_cv, &g_ctx.thumb_mu);
         }
         if (g_ctx.thumb_stop) {
