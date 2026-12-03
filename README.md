@@ -6,6 +6,8 @@
 
 A lightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio inspired by **FastStone Image Viewer**, with native **Windows**, **macOS**, and **Debian / Ubuntu Linux** installers.
 
+![xImage 3-pane browser showing folder tree, image preview, live RGB histogram, and thumbnail grid in dark mode](docs/screenshot.png)
+
 - **Written in C for Speed**: compiled directly to native machine code (`xImage.exe` on Windows using Win32, WIC, DWM, WinHTTP, WIA, WinMM, and GDI; `xImage.app` on macOS using Cocoa, CoreGraphics, ImageIO, and libcurl; `ximage` on Linux using GTK3, Cairo, GdkPixbuf, and libcurl) for instant startup, low memory usage, and fast image browsing and editing with zero heavy runtime overhead.
 - **Light, Dark, and Follow System Themes**: follows your system theme by default (`AppsUseLightTheme` + live `WM_SETTINGCHANGE` + DWM dark chrome on Windows; native `NSAppearance` on macOS; GNOME/GTK dark theme preference on Linux).
 - **Remembers Window Size & Position**: automatically restores window dimensions, position, and maximized state across launches.
