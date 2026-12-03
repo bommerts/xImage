@@ -7,8 +7,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 7
-#define XIMAGE_VERSION_STR   "1.4.7"
+#define XIMAGE_VERSION_PATCH 8
+#define XIMAGE_VERSION_STR   "1.4.8"
 #define XIMAGE_MAX_HISTORY   25
 
 typedef enum {
@@ -71,6 +71,7 @@ typedef struct {
     int magnifier_size;
     double magnifier_zoom;
     bool single_click_actual;
+    bool esc_to_exit;
     int default_jpeg_quality;
     char external_editor[256];
     bool portable_mode;

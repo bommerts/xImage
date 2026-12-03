@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 7
-#define XIMAGE_VERSION_STR   L"1.4.7"
+#define XIMAGE_VERSION_PATCH 8
+#define XIMAGE_VERSION_STR   L"1.4.8"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -250,6 +250,7 @@ typedef struct {
 
     bool dual_monitor_preview;
     bool allow_dual_instances;
+    bool esc_to_exit;
     int default_jpeg_quality;
     bool preserve_exif;
     XResampleAlg default_resample;

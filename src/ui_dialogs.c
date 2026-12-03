@@ -1478,7 +1478,7 @@ void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
 typedef struct {
     bool saved;
     XThemeMode prev_theme;
-    HWND cmb_theme, chk_upd, ed_owner, ed_repo, chk_port, chk_dual;
+    HWND cmb_theme, chk_upd, ed_owner, ed_repo, chk_port, chk_dual, chk_esc_exit;
     HWND cmb_wheel, chk_click, chk_rot, chk_smooth, chk_mag, ed_msz, ed_mzm, cmb_mshp;
     HWND ed_ext_exe;
 } SetDlgState;
@@ -1526,6 +1526,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             GetWindowTextW(st->ed_owner, g_settings.github_owner, 64);
             GetWindowTextW(st->ed_repo, g_settings.github_repo, 64);
             g_settings.allow_dual_instances = dlg_chk_is_checked(st->chk_dual);
+            g_settings.esc_to_exit = dlg_chk_is_checked(st->chk_esc_exit);
             g_settings.wheel_action = (XWheelAction)SendMessageW(st->cmb_wheel, CB_GETCURSEL, 0, 0);
             g_settings.single_click_actual_size = dlg_chk_is_checked(st->chk_click);
             g_settings.auto_rotate_exif = dlg_chk_is_checked(st->chk_rot);
@@ -1559,8 +1560,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 bool xui_dlg_settings(HWND owner) {
     register_dlg_class(L"xImgSetDlg", settings_proc);
-    int x, y; center_rect(owner, 560, 534, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 534, owner, NULL, NULL, NULL);
+    int x, y; center_rect(owner, 560, 560, &x, &y);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 560, owner, NULL, NULL, NULL);
     SetDlgState st; memset(&st, 0, sizeof(st));
     st.prev_theme = g_settings.theme_mode;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
@@ -1578,37 +1579,38 @@ bool xui_dlg_settings(HWND owner) {
 
     st.chk_port = add_chk(dlg, L"Portable Mode (store settings & DB in app folder for USB)", 105, 16, 112, 460, 22, g_settings.portable_mode);
     st.chk_dual = add_chk(dlg, L"Allow Dual / Multiple Instances", 106, 16, 138, 300, 22, g_settings.allow_dual_instances);
+    st.chk_esc_exit = add_chk(dlg, L"Press Esc key to exit xImage", 117, 16, 164, 300, 22, g_settings.esc_to_exit);
 
-    add_lbl(dlg, L"Mouse Wheel Action:", 16, 174, 130, 20);
-    st.cmb_wheel = add_cmb(dlg, 107, 155, 171, 210, 120);
+    add_lbl(dlg, L"Mouse Wheel Action:", 16, 200, 130, 20);
+    st.cmb_wheel = add_cmb(dlg, 107, 155, 197, 210, 120);
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Zoom In / Out");
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Next / Previous Image");
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Scroll Vertically");
     SendMessageW(st.cmb_wheel, CB_SETCURSEL, (WPARAM)g_settings.wheel_action, 0);
 
-    st.chk_click = add_chk(dlg, L"Single-click toggles Best Fit / Actual Size (100%)", 108, 16, 204, 380, 22, g_settings.single_click_actual_size);
-    st.chk_rot = add_chk(dlg, L"Auto-rotate images by EXIF orientation", 109, 16, 228, 320, 22, g_settings.auto_rotate_exif);
-    st.chk_smooth = add_chk(dlg, L"Smooth high-quality scaling", 110, 16, 252, 260, 22, g_settings.smooth_scaling);
+    st.chk_click = add_chk(dlg, L"Single-click toggles Best Fit / Actual Size (100%)", 108, 16, 230, 380, 22, g_settings.single_click_actual_size);
+    st.chk_rot = add_chk(dlg, L"Auto-rotate images by EXIF orientation", 109, 16, 254, 320, 22, g_settings.auto_rotate_exif);
+    st.chk_smooth = add_chk(dlg, L"Smooth high-quality scaling", 110, 16, 278, 260, 22, g_settings.smooth_scaling);
 
-    st.chk_mag = add_chk(dlg, L"Enable One-Click Magnifier (hold Left click)", 111, 16, 286, 360, 22, g_settings.magnifier_enabled);
+    st.chk_mag = add_chk(dlg, L"Enable One-Click Magnifier (hold Left click)", 111, 16, 312, 360, 22, g_settings.magnifier_enabled);
     wchar_t ms[16], mz[16];
     _snwprintf_s(ms, 16, _TRUNCATE, L"%d", g_settings.magnifier_size);
     _snwprintf_s(mz, 16, _TRUNCATE, L"%.1f", g_settings.magnifier_zoom);
-    add_lbl(dlg, L"Mag Size:", 16, 318, 65, 20); st.ed_msz = add_edit(dlg, ms, 112, 84, 315, 60, 24, ES_NUMBER);
-    add_lbl(dlg, L"Zoom:", 158, 318, 45, 20); st.ed_mzm = add_edit(dlg, mz, 113, 208, 315, 55, 24, 0);
-    st.cmb_mshp = add_cmb(dlg, 114, 280, 315, 110, 100);
+    add_lbl(dlg, L"Mag Size:", 16, 344, 65, 20); st.ed_msz = add_edit(dlg, ms, 112, 84, 341, 60, 24, ES_NUMBER);
+    add_lbl(dlg, L"Zoom:", 158, 344, 45, 20); st.ed_mzm = add_edit(dlg, mz, 113, 208, 341, 55, 24, 0);
+    st.cmb_mshp = add_cmb(dlg, 114, 280, 341, 110, 100);
     SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Square");
     SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Circle");
     SendMessageW(st.cmb_mshp, CB_SETCURSEL, (WPARAM)g_settings.magnifier_shape, 0);
 
-    add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 358, 250, 20);
-    st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 380, 510, 24, 0);
+    add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 384, 250, 20);
+    st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 406, 510, 24, 0);
 
-    add_lbl(dlg, L"Windows File Associations:", 16, 414, 190, 20);
-    add_btn(dlg, L"Register && Set as Default App...", 116, 16, 436, 235, 28);
+    add_lbl(dlg, L"Windows File Associations:", 16, 440, 190, 20);
+    add_btn(dlg, L"Register && Set as Default App...", 116, 16, 462, 235, 28);
 
-    add_btn(dlg, L"Save Settings", IDOK, 320, 464, 115, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, 444, 464, 82, 28);
+    add_btn(dlg, L"Save Settings", IDOK, 320, 490, 115, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 490, 82, 28);
     run_modal(owner, dlg);
     return st.saved;
 }

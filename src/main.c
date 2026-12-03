@@ -2997,17 +2997,40 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static bool handle_global_keydown(HWND hwnd, WPARAM vk) {
+static bool handle_global_keydown(HWND hwnd, WPARAM vk, LPARAM lp) {
     HWND foc = GetFocus();
+    bool is_repeat = ((lp & (1L << 30)) != 0);
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+
     if (foc == g_app.addr_edit || foc == g_app.filter_edit) {
         if (foc == g_app.addr_edit && vk == VK_RETURN) {
             SendMessageW(hwnd, WM_COMMAND, IDC_ADDR_GO, 0);
             return true;
         }
+        if (vk == VK_ESCAPE && !ctrl && !shift && !alt) {
+            if (is_repeat) return true;
+            if (foc == g_app.addr_edit) {
+                wchar_t cur_txt[MAX_PATH] = {0};
+                GetWindowTextW(g_app.addr_edit, cur_txt, MAX_PATH);
+                if (g_app.current_folder[0] && _wcsicmp(cur_txt, g_app.current_folder) != 0) {
+                    SetWindowTextW(g_app.addr_edit, g_app.current_folder);
+                    if (g_app.thumb_grid) SetFocus(g_app.thumb_grid);
+                    return true;
+                }
+            } else if (foc == g_app.filter_edit && GetWindowTextLengthW(g_app.filter_edit) > 0) {
+                SetWindowTextW(g_app.filter_edit, L"");
+                if (g_app.thumb_grid) SetFocus(g_app.thumb_grid);
+                return true;
+            }
+            if (g_settings.esc_to_exit) {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                return true;
+            }
+        }
         return false;
     }
-    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     if (ctrl && vk == 'Z') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_UNDO, 0); return true; }
     if (ctrl && vk == 'Y') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_REDO, 0); return true; }
     if (ctrl && shift && vk == 'S') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE_AS, 0); return true; }
@@ -3051,6 +3074,16 @@ static bool handle_global_keydown(HWND hwnd, WPARAM vk) {
     }
 
     switch (vk) {
+        case VK_ESCAPE:
+            if (!shift && !alt && !is_repeat && g_settings.esc_to_exit) {
+                if ((foc == g_app.cmb_rating || foc == g_app.cmb_sort) &&
+                    SendMessageW(foc, CB_GETDROPPEDSTATE, 0, 0)) {
+                    return false;
+                }
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                return true;
+            }
+            return false;
         case VK_RETURN: case VK_F11: SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0); return true;
         case VK_F2:     SendMessageW(hwnd, WM_COMMAND, IDM_FILE_RENAME, 0); return true;
         case VK_F3:     SendMessageW(hwnd, WM_COMMAND, IDM_TOOLS_BATCH, 0); return true;
@@ -3232,7 +3265,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {
         if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
-            if (handle_global_keydown(hwnd, msg.wParam)) continue;
+            if (handle_global_keydown(hwnd, msg.wParam, msg.lParam)) continue;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

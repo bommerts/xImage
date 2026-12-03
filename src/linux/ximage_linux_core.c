@@ -669,6 +669,7 @@ void xl_settings_defaults(XLSettings *s) {
     s->magnifier_size = 280;
     s->magnifier_zoom = 2.5;
     s->single_click_actual = true;
+    s->esc_to_exit = true;
     s->default_jpeg_quality = 90;
     snprintf(s->external_editor, sizeof(s->external_editor), "gimp");
     const char *home = getenv("HOME");
@@ -729,6 +730,7 @@ void xl_settings_load(XLSettings *s, const char *override_data_dir) {
         else if (strcmp(k, "WinW") == 0) s->win_w = clampi(atoi(v), 640, 7680);
         else if (strcmp(k, "WinH") == 0) s->win_h = clampi(atoi(v), 420, 4320);
         else if (strcmp(k, "WinMax") == 0) s->win_maximized = atoi(v) != 0;
+        else if (strcmp(k, "EscToExit") == 0) s->esc_to_exit = atoi(v) != 0;
         else if (strcmp(k, "ExtEditor") == 0) snprintf(s->external_editor, sizeof(s->external_editor), "%s", v);
     }
     fclose(f);
@@ -743,8 +745,9 @@ void xl_settings_save(const XLSettings *s, const char *override_data_dir) {
     fprintf(f, "ThemeMode=%d\nAutoUpdate=%d\nGitHubOwner=%s\nGitHubRepo=%s\nThumbSize=%d\nShowFolders=%d\nLastFolder=%s\n",
             (int)s->theme_mode, s->auto_update_enabled ? 1 : 0, s->github_owner, s->github_repo,
             s->thumb_size, s->show_folders ? 1 : 0, s->last_folder);
-    fprintf(f, "HasWinPlacement=%d\nWinX=%d\nWinY=%d\nWinW=%d\nWinH=%d\nWinMax=%d\nExtEditor=%s\n",
-            s->has_win_placement ? 1 : 0, s->win_x, s->win_y, s->win_w, s->win_h, s->win_maximized ? 1 : 0, s->external_editor);
+    fprintf(f, "HasWinPlacement=%d\nWinX=%d\nWinY=%d\nWinW=%d\nWinH=%d\nWinMax=%d\nEscToExit=%d\nExtEditor=%s\n",
+            s->has_win_placement ? 1 : 0, s->win_x, s->win_y, s->win_w, s->win_h, s->win_maximized ? 1 : 0,
+            s->esc_to_exit ? 1 : 0, s->external_editor);
     fclose(f);
 }
 

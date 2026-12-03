@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "ximage_linux_core.h"
 #include <gtk/gtk.h>
+#include <gdk/gdkkeysyms.h>
 #include <curl/curl.h>
 #include <dirent.h>
 #include <limits.h>
@@ -45,6 +46,7 @@ typedef struct {
 
     double zoom;
     bool fit_mode;
+    bool is_fullscreen;
     bool magnifying;
     double mag_x, mag_y;
 
@@ -542,9 +544,33 @@ static void on_open_folder(GtkWidget *w, gpointer d) {
 }
 static void on_fullscreen(GtkWidget *w, gpointer d) {
     (void)w; (void)d;
-    static bool fs = false; fs = !fs;
-    if (fs) gtk_window_fullscreen(GTK_WINDOW(g_ctx.win));
+    g_ctx.is_fullscreen = !g_ctx.is_fullscreen;
+    if (g_ctx.is_fullscreen) gtk_window_fullscreen(GTK_WINDOW(g_ctx.win));
     else gtk_window_unfullscreen(GTK_WINDOW(g_ctx.win));
+}
+static gboolean on_win_key_press(GtkWidget *w, GdkEventKey *ev, gpointer d) {
+    (void)d;
+    if (!ev || ev->keyval != GDK_KEY_Escape) return FALSE;
+    if (ev->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK)) return FALSE;
+    if (g_ctx.is_fullscreen) {
+        g_ctx.is_fullscreen = false;
+        gtk_window_unfullscreen(GTK_WINDOW(w));
+        return TRUE;
+    }
+    GtkWidget *foc = gtk_window_get_focus(GTK_WINDOW(w));
+    if (foc && GTK_IS_EDITABLE(foc)) {
+        if (foc == g_ctx.addr_entry && g_ctx.current_folder[0] &&
+            strcmp(gtk_entry_get_text(GTK_ENTRY(g_ctx.addr_entry)), g_ctx.current_folder) != 0) {
+            gtk_entry_set_text(GTK_ENTRY(g_ctx.addr_entry), g_ctx.current_folder);
+            gtk_window_set_focus(GTK_WINDOW(w), g_ctx.thumb_flow);
+            return TRUE;
+        }
+    }
+    if (g_ctx.settings.esc_to_exit) {
+        gtk_window_close(GTK_WINDOW(w));
+        return TRUE;
+    }
+    return FALSE;
 }
 static void on_addr_enter(GtkEntry *e, gpointer d) { (void)d; load_folder(gtk_entry_get_text(e)); }
 
@@ -584,6 +610,7 @@ int main(int argc, char **argv) {
     if (g_ctx.settings.has_win_placement) gtk_window_move(GTK_WINDOW(g_ctx.win), g_ctx.settings.win_x, g_ctx.settings.win_y);
     if (g_ctx.settings.win_maximized) gtk_window_maximize(GTK_WINDOW(g_ctx.win));
     g_signal_connect(g_ctx.win, "delete-event", G_CALLBACK(on_win_delete), NULL);
+    g_signal_connect(g_ctx.win, "key-press-event", G_CALLBACK(on_win_key_press), NULL);
     g_signal_connect(g_ctx.win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

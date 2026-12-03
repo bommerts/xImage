@@ -11,15 +11,17 @@ int main(void) {
     xl_settings_defaults(&s);
     CHECK(s.theme_mode == XTHEME_SYSTEM, "Linux defaults to Follow System theme");
     CHECK(s.auto_update_enabled, "Linux defaults to Auto-Update enabled");
+    CHECK(s.esc_to_exit, "Linux defaults to Esc-to-exit enabled");
 
     const char *dir = "/tmp/ximage_linux_test_cfg";
     s.theme_mode = XTHEME_DARK;
+    s.esc_to_exit = false;
     s.has_win_placement = true;
     s.win_x = 100; s.win_y = 60; s.win_w = 1440; s.win_h = 900; s.win_maximized = true;
     xl_settings_save(&s, dir);
     XLSettings r;
     xl_settings_load(&r, dir);
-    CHECK(r.theme_mode == XTHEME_DARK && r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
+    CHECK(r.theme_mode == XTHEME_DARK && !r.esc_to_exit && r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
           "Linux settings & window placement persist cleanly");
 
     XLImage *im = xl_img_create(80, 60);

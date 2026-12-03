@@ -119,6 +119,7 @@ void xsettings_init_defaults(XSettings *s) {
 
     s->dual_monitor_preview = false;
     s->allow_dual_instances = true;
+    s->esc_to_exit = true;
     s->default_jpeg_quality = 90;
     s->preserve_exif = true;
     s->default_resample = RESAMPLE_LANCZOS3;
@@ -222,6 +223,7 @@ void xsettings_load(XSettings *s, const wchar_t *override_data_dir) {
 
     s->dual_monitor_preview = GetPrivateProfileIntW(L"Advanced", L"DualMonitor", 0, ini) != 0;
     s->allow_dual_instances = GetPrivateProfileIntW(L"Advanced", L"DualInstances", 1, ini) != 0;
+    s->esc_to_exit = GetPrivateProfileIntW(L"General", L"EscToExit", 1, ini) != 0;
     s->default_jpeg_quality = GetPrivateProfileIntW(L"Advanced", L"JpegQuality", 90, ini);
     s->preserve_exif = GetPrivateProfileIntW(L"Advanced", L"PreserveExif", 1, ini) != 0;
     s->default_resample = (XResampleAlg)GetPrivateProfileIntW(L"Advanced", L"DefaultResample", RESAMPLE_LANCZOS3, ini);
@@ -304,6 +306,7 @@ void xsettings_save(const XSettings *s, const wchar_t *override_data_dir) {
     wbuf_append(&wb, L"[General]\r\n");
     wbuf_kv_int(&wb, L"ThemeMode", (int)s->theme_mode);
     wbuf_kv_int(&wb, L"AutoUpdateEnabled", s->auto_update_enabled ? 1 : 0);
+    wbuf_kv_int(&wb, L"EscToExit", s->esc_to_exit ? 1 : 0);
     wbuf_kv_str(&wb, L"GitHubOwner", s->github_owner);
     wbuf_kv_str(&wb, L"GitHubRepo", s->github_repo);
     wbuf_kv_int(&wb, L"UpdateIntervalHours", s->update_check_interval_hours);

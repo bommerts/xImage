@@ -46,6 +46,7 @@ int main(void) {
     xsettings_init_defaults(&s);
     CHECK(s.theme_mode == THEME_SYSTEM, "Default theme must be Follow System");
     CHECK(s.auto_update_enabled == true, "Auto-update should default to enabled");
+    CHECK(s.esc_to_exit == true, "Esc key to exit should default to enabled");
     CHECK(wcscmp(s.github_owner, L"bommerts") == 0, "GitHub owner is bommerts");
     CHECK(wcscmp(s.github_repo, L"xImage") == 0, "GitHub repo is xImage");
 
@@ -65,12 +66,14 @@ int main(void) {
     wchar_t pdata[MAX_PATH];
     xsettings_get_data_dir(pdata, MAX_PATH, dir);
     s.theme_mode = THEME_DARK;
+    s.esc_to_exit = false;
     s.has_win_placement = true;
     s.win_x = 120; s.win_y = 80; s.win_w = 1520; s.win_h = 910; s.win_maximized = true;
     xsettings_save(&s, pdata);
     XSettings reloaded;
     xsettings_load(&reloaded, pdata);
     CHECK(reloaded.theme_mode == THEME_DARK, "Persisted theme reloaded cleanly");
+    CHECK(reloaded.esc_to_exit == false, "Persisted esc_to_exit=false reloaded cleanly");
     CHECK(reloaded.has_win_placement && reloaded.win_x == 120 && reloaded.win_y == 80 &&
           reloaded.win_w == 1520 && reloaded.win_h == 910 && reloaded.win_maximized,
           "Persisted window size, position, and maximized state reloaded cleanly");

@@ -149,6 +149,9 @@ static inline void msg_void_size(id o, const char *s, CGSize sz) {
     ((void (*)(id, SEL, CGSize))objc_msgSend)(o, sel(s), sz);
 }
 
+static inline BOOL msg_bool(id o, const char *s) {
+    return ((BOOL (*)(id, SEL))objc_msgSend)(o, sel(s));
+}
 static inline BOOL msg_bool_id(id o, const char *s, id a) {
     return ((BOOL (*)(id, SEL, id))objc_msgSend)(o, sel(s), a);
 }
@@ -1293,6 +1296,10 @@ static void win_key_down(id self, SEL _cmd, id ev) {
 
     if (kc == X_VK_ESCAPE) {
         if (g_mac.fullscreen_mode) { set_fullscreen_mode(false); return; }
+        if (g_mac.settings.esc_to_exit && !msg_bool(ev, "isARepeat") && g_mac.window) {
+            msg_void_id(g_mac.window, "performClose:", nil);
+            return;
+        }
     } else if (kc == X_VK_RETURN || kc == X_VK_KP_ENTER || kc == X_VK_F11) {
         set_fullscreen_mode(!g_mac.fullscreen_mode);
         return;
