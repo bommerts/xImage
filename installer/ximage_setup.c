@@ -17,7 +17,7 @@
 #include <string.h>
 #include "../src/ximage_assoc.h"
 
-#define SETUP_VERSION_STR   L"1.4.8"
+#define SETUP_VERSION_STR   L"1.4.9"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
@@ -381,6 +381,86 @@ static LRESULT CALLBACK setup_msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+typedef UINT (WINAPI *PFN_SetupGetDpiForWindow)(HWND);
+typedef BOOL (WINAPI *PFN_SetupAdjustWindowRectExForDpi)(LPRECT, DWORD, BOOL, DWORD, UINT);
+
+static void setup_center_clamp(HWND owner, int w, int h, int *ox, int *oy) {
+    POINT origin = { 0, 0 };
+    HMONITOR mon = (owner && IsWindow(owner))
+        ? MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    RECT work = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    if (mon && GetMonitorInfoW(mon, &mi)) work = mi.rcWork;
+
+    RECT orc;
+    int x = work.left + (work.right - work.left - w) / 2;
+    int y = work.top + (work.bottom - work.top - h) / 2;
+    if (owner && IsWindow(owner) && IsWindowVisible(owner) && GetWindowRect(owner, &orc)) {
+        x = orc.left + (orc.right - orc.left - w) / 2;
+        y = orc.top + (orc.bottom - orc.top - h) / 2;
+    }
+    if (x + w > work.right)  x = work.right - w;
+    if (y + h > work.bottom) y = work.bottom - h;
+    if (x < work.left) x = work.left;
+    if (y < work.top)  y = work.top;
+    *ox = x;
+    *oy = y;
+}
+
+static HWND setup_create_window(HINSTANCE hi, HWND owner, const wchar_t *cls, const wchar_t *title,
+                                DWORD style, DWORD ex_style, int client_w, int client_h) {
+    UINT dpi = 96;
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser && owner && IsWindow(owner)) {
+        PFN_SetupGetDpiForWindow fnDpi = (PFN_SetupGetDpiForWindow)(void *)GetProcAddress(hUser, "GetDpiForWindow");
+        if (fnDpi) {
+            UINT d = fnDpi(owner);
+            if (d >= 96) dpi = d;
+        }
+    }
+    if (dpi == 96) {
+        HDC sdc = GetDC(NULL);
+        if (sdc) {
+            UINT d = (UINT)GetDeviceCaps(sdc, LOGPIXELSY);
+            if (d >= 96) dpi = d;
+            ReleaseDC(NULL, sdc);
+        }
+    }
+
+    RECT wr = { 0, 0, client_w, client_h };
+    bool adjusted = false;
+    if (hUser) {
+        PFN_SetupAdjustWindowRectExForDpi fnAdj =
+            (PFN_SetupAdjustWindowRectExForDpi)(void *)GetProcAddress(hUser, "AdjustWindowRectExForDpi");
+        if (fnAdj && fnAdj(&wr, style, FALSE, ex_style, dpi)) adjusted = true;
+    }
+    if (!adjusted) AdjustWindowRectEx(&wr, style, FALSE, ex_style);
+
+    int ww = wr.right - wr.left;
+    int wh = wr.bottom - wr.top;
+    int x, y;
+    setup_center_clamp(owner, ww, wh, &x, &y);
+
+    HWND wnd = CreateWindowExW(ex_style, cls, title, style, x, y, ww, wh, owner, NULL, hi, NULL);
+    if (!wnd) return NULL;
+
+    RECT cr, awr;
+    if (GetClientRect(wnd, &cr) && GetWindowRect(wnd, &awr)) {
+        int dw = client_w - cr.right;
+        int dh = client_h - cr.bottom;
+        if (dw != 0 || dh != 0) {
+            int nw = (awr.right - awr.left) + dw;
+            int nh = (awr.bottom - awr.top) + dh;
+            setup_center_clamp(owner, nw, nh, &x, &y);
+            SetWindowPos(wnd, NULL, x, y, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    return wnd;
+}
+
 static int setup_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags) {
     HINSTANCE hi = GetModuleHandleW(NULL);
     WNDCLASSEXW wc; memset(&wc, 0, sizeof(wc));
@@ -399,19 +479,8 @@ static int setup_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, U
 
     int bh = calc.bottom - calc.top; if (bh < 36) bh = 36;
     int cw = 410, fy = 20 + bh + 22, ch = fy + 50;
-    RECT wr = { 0, 0, cw, ch };
-    AdjustWindowRectEx(&wr, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
-    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
-    int x = (GetSystemMetrics(SM_CXSCREEN) - ww) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - wh) / 2;
-    if (owner) {
-        RECT orc; if (GetWindowRect(owner, &orc)) {
-            x = orc.left + (orc.right - orc.left - ww) / 2;
-            y = orc.top + (orc.bottom - orc.top - wh) / 2;
-        }
-    }
-
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImageSetupMsgBox", title ? title : L"xImage Setup",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, ww, wh, owner, NULL, hi, NULL);
+    HWND dlg = setup_create_window(hi, owner, L"xImageSetupMsgBox", title ? title : L"xImage Setup",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME, cw, ch);
     BOOL dark = g_ui.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(dlg, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 
@@ -602,13 +671,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     wc.lpszClassName = SETUP_CLASS;
     RegisterClassExW(&wc);
 
-    int w = 540, h = 392;
-    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-
-    HWND hwnd = CreateWindowExW(0, SETUP_CLASS, L"xImage " SETUP_VERSION_STR L" Setup",
-                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                                x, y, w, h, NULL, NULL, hInst, NULL);
+    HWND hwnd = setup_create_window(hInst, NULL, SETUP_CLASS, L"xImage " SETUP_VERSION_STR L" Setup",
+                                    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 0,
+                                    528, 356);
     BOOL dark = g_ui.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 

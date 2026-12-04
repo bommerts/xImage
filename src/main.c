@@ -2433,6 +2433,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         wchar_t dummy[MAX_PATH];
                         ximg_free(xui_fullscreen_take_last_image(dummy, MAX_PATH));
                         g_app.pending_open_path[0] = 0;
+                        if (IsWindowVisible(hwnd)) save_window_placement(hwnd);
+                        DestroyWindow(hwnd);
                         return 0;
                     }
                     if (!g_app.pending_open_path[0]) {
@@ -2718,7 +2720,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         if (n > 0) xui_fullscreen_open(hwnd, all, n, start, g_app.current_folder, NULL);
                         free(all);
                         MSG qm;
-                        if (!PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) && !g_app.pending_open_path[0]) {
+                        bool quit_req = PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) != FALSE;
+                        if (!quit_req && !g_app.pending_open_path[0]) {
                             wchar_t last_viewed[MAX_PATH] = {0};
                             xui_fullscreen_get_last_path(last_viewed, MAX_PATH);
                             wchar_t handoff_path[MAX_PATH] = {0};
@@ -2749,6 +2752,11 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                         } else {
                             wchar_t dummy[MAX_PATH];
                             ximg_free(xui_fullscreen_take_last_image(dummy, MAX_PATH));
+                            if (quit_req) {
+                                if (IsWindowVisible(hwnd)) save_window_placement(hwnd);
+                                DestroyWindow(hwnd);
+                                return 0;
+                            }
                         }
                     } else free(files);
                     break;
@@ -3084,7 +3092,9 @@ static bool handle_global_keydown(HWND hwnd, WPARAM vk, LPARAM lp) {
                 return true;
             }
             return false;
-        case VK_RETURN: case VK_F11: SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0); return true;
+        case VK_RETURN: case VK_F11:
+            if (!is_repeat) SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0);
+            return true;
         case VK_F2:     SendMessageW(hwnd, WM_COMMAND, IDM_FILE_RENAME, 0); return true;
         case VK_F3:     SendMessageW(hwnd, WM_COMMAND, IDM_TOOLS_BATCH, 0); return true;
         case VK_F5:     SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_REFRESH, 0); return true;
@@ -3244,7 +3254,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         }
     }
     if (start_file[0]) {
-        /* Opened directly from Explorer/CLI: jump straight into the image viewer, then return to browser on Esc */
+        /* Opened directly from Explorer/CLI: jump straight into full screen (Enter returns to browser, Esc exits app) */
         wcscpy_s(g_app.pending_open_path, MAX_PATH, start_file);
         PostMessageW(hwnd, WM_APP_OPEN_PENDING, 0, 0);
     } else {
@@ -3271,6 +3281,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         DispatchMessageW(&msg);
     }
 
+    if (IsWindow(hwnd)) DestroyWindow(hwnd);
     xtheme_cleanup();
     xdb_shutdown();
     if (single_mutex) CloseHandle(single_mutex);

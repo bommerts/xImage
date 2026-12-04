@@ -272,9 +272,12 @@ static void fs_refresh_view(HWND hwnd, FsState *st) {
     if (st->hud_label && g_settings.fs_show_filename) {
         wchar_t buf[512];
         const wchar_t *fn = PathFindFileNameW(st->session.source_path);
-        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Arrows: Prev/Next  |  Screen edges: Fly-Out Panels  |  Esc: Exit",
+        const wchar_t *key_hint = g_settings.esc_to_exit
+            ? L"Enter: Browser  |  Esc: Exit App"
+            : L"Enter/Esc: Browser";
+        _snwprintf_s(buf, 512, _TRUNCATE, L"[%d/%d] %s%s  (%dx%d)  |  Arrows: Prev/Next  |  Screen edges: Fly-Out Panels  |  %s",
                      st->idx + 1, st->count > 0 ? st->count : 1, fn, st->session.is_dirty ? L"*" : L"",
-                     st->session.current->width, st->session.current->height);
+                     st->session.current->width, st->session.current->height, key_hint);
         SetWindowTextW(st->hud_label, buf);
     }
     if (st->canvas) UpdateWindow(st->canvas);
@@ -431,8 +434,12 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
 
                 /* LEFT FLY-OUT: Quick Editing & Retouching */
+                int left_h = 494;
+                int left_y = 112;
+                if (left_y + left_h > h - 54) left_y = h - 54 - left_h;
+                if (left_y < 8) left_y = 8;
                 st->left_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
-                                               0, 112, 182, 500, hwnd, NULL, cs->hInstance, NULL);
+                                               0, left_y, 184, left_h, hwnd, NULL, cs->hInstance, NULL);
                 const struct { const wchar_t *t; int id; } lbtns[] = {
                     {L"Save Edits (Ctrl+S)", FS_BTN_SAVE}, {L"Save As (Quality)...", FS_BTN_SAVEAS},
                     {L"Undo (Ctrl+Z)", FS_BTN_UNDO},       {L"Resize (11 Filters)...", FS_BTN_RESIZE},
@@ -448,8 +455,12 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
 
                 /* RIGHT FLY-OUT: EXIF, Histogram, JPEG Comment */
+                int right_h = 468;
+                int right_y = 112;
+                if (right_y + right_h > h - 54) right_y = h - 54 - right_h;
+                if (right_y < 8) right_y = 8;
                 st->right_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
-                                                w - 285, 112, 285, 470, hwnd, NULL, cs->hInstance, NULL);
+                                                w - 287, right_y, 287, right_h, hwnd, NULL, cs->hInstance, NULL);
                 st->right_exif = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
                                                10, 8, 265, 155, st->right_panel, NULL, cs->hInstance, NULL);
                 SendMessageW(st->right_exif, WM_SETFONT, (WPARAM)g_theme.font_small, TRUE);
@@ -462,14 +473,21 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 mk_btn(st->right_panel, L"Save JPEG Comment (Lossless)", FS_BTN_SAVECOM, 10, 428, 265, 28);
 
                 /* BOTTOM FLY-OUT: Navigation & Controls */
-                st->bottom_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
-                                                 (w - 860) / 2, h - 48, 860, 42, hwnd, NULL, cs->hInstance, NULL);
+                const wchar_t *quit_lbl = g_settings.esc_to_exit ? L"Quit App (Esc)" : L"Quit App";
                 const struct { const wchar_t *t; int id; int w; } bbtns[] = {
                     {L"|<", FS_BTN_FIRST, 36}, {L"< Prev", FS_BTN_PREV, 60}, {L"Next >", FS_BTN_NEXT, 60}, {L">|", FS_BTN_LAST, 36},
                     {L"Fit", FS_BTN_FIT, 42},  {L"100%", FS_BTN_100, 48},    {L"-", FS_BTN_ZOUT, 32},      {L"+", FS_BTN_ZIN, 32},
                     {L"Tag", FS_BTN_TAG, 48},  {L"Slideshow", FS_BTN_SLIDE, 76}, {L"Delete", FS_BTN_DEL, 60},
-                    {L"Exit Full Screen (Esc)", FS_BTN_EXIT, 145}, {L"Quit App", FS_BTN_QUIT, 76}
+                    {L"Exit Full Screen (Enter)", FS_BTN_EXIT, 154}, {quit_lbl, FS_BTN_QUIT, 102}
                 };
+                int bot_w = 18; /* 8px left + 8px right + 2px WS_BORDER */
+                for (int i = 0; i < 13; i++) {
+                    bot_w += bbtns[i].w + (i > 0 ? 5 : 0);
+                }
+                int bot_x = (w - bot_w) / 2;
+                if (bot_x < 0) bot_x = 0;
+                st->bottom_panel = CreateWindowW(L"xImageFsFlyout", L"", WS_CHILD | WS_BORDER,
+                                                 bot_x, h - 50, bot_w, 44, hwnd, NULL, cs->hInstance, NULL);
                 int bx = 8;
                 for (int i = 0; i < 13; i++) {
                     mk_btn(st->bottom_panel, bbtns[i].t, bbtns[i].id, bx, 7, bbtns[i].w, 28);
@@ -524,7 +542,23 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_KEYDOWN:
             if (!st) break;
-            if (wp == VK_ESCAPE || wp == VK_RETURN || wp == VK_F11) { DestroyWindow(hwnd); return 0; }
+            if (wp == VK_ESCAPE) {
+                bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                bool is_repeat = ((lp & (1L << 30)) != 0);
+                if (ctrl || shift || alt || is_repeat) return 0;
+                if (g_settings.esc_to_exit) {
+                    PostQuitMessage(0);
+                }
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (wp == VK_RETURN || wp == VK_F11) {
+                if ((lp & (1L << 30)) != 0) return 0;
+                DestroyWindow(hwnd);
+                return 0;
+            }
             if (wp == VK_RIGHT || wp == VK_DOWN || wp == VK_SPACE || wp == VK_NEXT) {
                 if ((GetKeyState(VK_CONTROL) & 0x8000) && st->frame_cnt > 1) fs_load_index(hwnd, st, st->idx, st->frame_idx + 1);
                 else fs_load_index(hwnd, st, st->idx + 1, 0);
@@ -761,9 +795,11 @@ void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start
         DispatchMessageW(&msg);
     }
     if (g_active_fs == hwnd) g_active_fs = NULL;
+    MSG qm;
+    bool quitting = PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) != FALSE;
     if (owner) {
         EnableWindow(owner, TRUE);
-        if (IsWindowVisible(owner)) SetForegroundWindow(owner);
+        if (!quitting && IsWindowVisible(owner)) SetForegroundWindow(owner);
     }
 }
 

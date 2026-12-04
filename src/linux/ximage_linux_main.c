@@ -550,9 +550,29 @@ static void on_fullscreen(GtkWidget *w, gpointer d) {
 }
 static gboolean on_win_key_press(GtkWidget *w, GdkEventKey *ev, gpointer d) {
     (void)d;
-    if (!ev || ev->keyval != GDK_KEY_Escape) return FALSE;
+    if (!ev) return FALSE;
     if (ev->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK)) return FALSE;
+    if (ev->keyval == GDK_KEY_Return || ev->keyval == GDK_KEY_KP_Enter || ev->keyval == GDK_KEY_F11) {
+        GtkWidget *foc = gtk_window_get_focus(GTK_WINDOW(w));
+        if (foc && GTK_IS_EDITABLE(foc) && ev->keyval != GDK_KEY_F11) return FALSE;
+        if (g_ctx.is_fullscreen) {
+            g_ctx.is_fullscreen = false;
+            gtk_window_unfullscreen(GTK_WINDOW(w));
+            return TRUE;
+        }
+        if (ev->keyval == GDK_KEY_F11) {
+            g_ctx.is_fullscreen = true;
+            gtk_window_fullscreen(GTK_WINDOW(w));
+            return TRUE;
+        }
+        return FALSE;
+    }
+    if (ev->keyval != GDK_KEY_Escape) return FALSE;
     if (g_ctx.is_fullscreen) {
+        if (g_ctx.settings.esc_to_exit) {
+            gtk_window_close(GTK_WINDOW(w));
+            return TRUE;
+        }
         g_ctx.is_fullscreen = false;
         gtk_window_unfullscreen(GTK_WINDOW(w));
         return TRUE;
@@ -576,14 +596,16 @@ static void on_addr_enter(GtkEntry *e, gpointer d) { (void)d; load_folder(gtk_en
 
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *ev, gpointer d) {
     (void)ev; (void)d;
-    gint x, y, ww, hh;
-    gtk_window_get_position(GTK_WINDOW(w), &x, &y);
-    gtk_window_get_size(GTK_WINDOW(w), &ww, &hh);
-    g_ctx.settings.has_win_placement = true;
-    g_ctx.settings.win_x = x; g_ctx.settings.win_y = y;
-    g_ctx.settings.win_w = ww; g_ctx.settings.win_h = hh;
-    g_ctx.settings.win_maximized = gtk_window_is_maximized(GTK_WINDOW(w)) != FALSE;
-    xl_settings_save(&g_ctx.settings, NULL);
+    if (!g_ctx.is_fullscreen) {
+        gint x, y, ww, hh;
+        gtk_window_get_position(GTK_WINDOW(w), &x, &y);
+        gtk_window_get_size(GTK_WINDOW(w), &ww, &hh);
+        g_ctx.settings.has_win_placement = true;
+        g_ctx.settings.win_x = x; g_ctx.settings.win_y = y;
+        g_ctx.settings.win_w = ww; g_ctx.settings.win_h = hh;
+        g_ctx.settings.win_maximized = gtk_window_is_maximized(GTK_WINDOW(w)) != FALSE;
+        xl_settings_save(&g_ctx.settings, NULL);
+    }
     return FALSE;
 }
 

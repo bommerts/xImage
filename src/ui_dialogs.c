@@ -153,15 +153,117 @@ static void register_dlg_class(const wchar_t *cls, WNDPROC proc) {
     RegisterClassExW(&wc);
 }
 
-static void center_rect(HWND owner, int w, int h, int *ox, int *oy) {
-    RECT rc;
-    if (owner && GetWindowRect(owner, &rc)) {
-        *ox = rc.left + (rc.right - rc.left - w) / 2;
-        *oy = rc.top + (rc.bottom - rc.top - h) / 2;
-    } else {
-        *ox = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-        *oy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+typedef UINT (WINAPI *PFN_GetDpiForWindow)(HWND);
+typedef BOOL (WINAPI *PFN_AdjustWindowRectExForDpi)(LPRECT, DWORD, BOOL, DWORD, UINT);
+
+static UINT dlg_get_dpi(HWND ref_wnd) {
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser && ref_wnd && IsWindow(ref_wnd)) {
+        PFN_GetDpiForWindow fn = (PFN_GetDpiForWindow)(void *)GetProcAddress(hUser, "GetDpiForWindow");
+        if (fn) {
+            UINT dpi = fn(ref_wnd);
+            if (dpi >= 96) return dpi;
+        }
     }
+    HDC dc = GetDC(NULL);
+    UINT dpi = dc ? (UINT)GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    if (dc) ReleaseDC(NULL, dc);
+    return dpi >= 96 ? dpi : 96;
+}
+
+static void dlg_adjust_window_rect(RECT *rc, DWORD style, DWORD ex_style, UINT dpi) {
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser) {
+        PFN_AdjustWindowRectExForDpi fn =
+            (PFN_AdjustWindowRectExForDpi)(void *)GetProcAddress(hUser, "AdjustWindowRectExForDpi");
+        if (fn && fn(rc, style, FALSE, ex_style, dpi)) return;
+    }
+    AdjustWindowRectEx(rc, style, FALSE, ex_style);
+}
+
+static void get_work_area(HWND owner, RECT *out_work) {
+    POINT origin = { 0, 0 };
+    HMONITOR mon = (owner && IsWindow(owner))
+        ? MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        *out_work = mi.rcWork;
+        return;
+    }
+    out_work->left = 0;
+    out_work->top = 0;
+    out_work->right = GetSystemMetrics(SM_CXSCREEN);
+    out_work->bottom = GetSystemMetrics(SM_CYSCREEN);
+}
+
+static void center_rect(HWND owner, int w, int h, int *ox, int *oy) {
+    RECT work;
+    get_work_area(owner, &work);
+    RECT rc;
+    int x, y;
+    if (owner && IsWindow(owner) && IsWindowVisible(owner) && !IsIconic(owner) && GetWindowRect(owner, &rc)) {
+        x = rc.left + (rc.right - rc.left - w) / 2;
+        y = rc.top + (rc.bottom - rc.top - h) / 2;
+    } else {
+        x = work.left + (work.right - work.left - w) / 2;
+        y = work.top + (work.bottom - work.top - h) / 2;
+    }
+    if (x + w > work.right)  x = work.right - w;
+    if (y + h > work.bottom) y = work.bottom - h;
+    if (x < work.left) x = work.left;
+    if (y < work.top)  y = work.top;
+    *ox = x;
+    *oy = y;
+}
+
+static HWND create_modal_window(HWND owner, const wchar_t *cls, const wchar_t *title,
+                                DWORD style, DWORD ex_style,
+                                int client_w, int client_h,
+                                int min_client_w, int min_client_h,
+                                bool clamp_to_work) {
+    UINT dpi = dlg_get_dpi(owner);
+    RECT wr = { 0, 0, client_w, client_h };
+    dlg_adjust_window_rect(&wr, style, ex_style, dpi);
+    int nc_w = (wr.right - wr.left) - client_w;
+    int nc_h = (wr.bottom - wr.top) - client_h;
+
+    int target_cw = client_w;
+    int target_ch = client_h;
+    if (clamp_to_work) {
+        RECT work;
+        get_work_area(owner, &work);
+        int max_cw = (work.right - work.left) - nc_w - 24;
+        int max_ch = (work.bottom - work.top) - nc_h - 24;
+        if (max_cw > 0 && target_cw > max_cw) target_cw = max_cw;
+        if (max_ch > 0 && target_ch > max_ch) target_ch = max_ch;
+        if (min_client_w > 0 && target_cw < min_client_w) target_cw = min_client_w;
+        if (min_client_h > 0 && target_ch < min_client_h) target_ch = min_client_h;
+    }
+
+    int win_w = target_cw + nc_w;
+    int win_h = target_ch + nc_h;
+    int x, y;
+    center_rect(owner, win_w, win_h, &x, &y);
+
+    HWND dlg = CreateWindowExW(ex_style, cls, title, style, x, y, win_w, win_h, owner, NULL, NULL, NULL);
+    if (!dlg) return NULL;
+
+    /* Verify actual client area on the window's monitor (handles PerMonitorV2 non-client scaling) */
+    RECT cr, actual_wr;
+    if (GetClientRect(dlg, &cr) && GetWindowRect(dlg, &actual_wr)) {
+        int dw = target_cw - cr.right;
+        int dh = target_ch - cr.bottom;
+        if (dw != 0 || dh != 0) {
+            int new_w = (actual_wr.right - actual_wr.left) + dw;
+            int new_h = (actual_wr.bottom - actual_wr.top) + dh;
+            center_rect(owner, new_w, new_h, &x, &y);
+            SetWindowPos(dlg, NULL, x, y, new_w, new_h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    return dlg;
 }
 
 /* ==================== 1. Simple Input Dialog ==================== */
@@ -182,8 +284,8 @@ static LRESULT CALLBACK input_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt, wchar_t *buf, size_t cap) {
     register_dlg_class(L"xImgInputDlg", input_proc);
-    int x, y; center_rect(owner, 420, 155, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgInputDlg", title, WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 420, 155, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgInputDlg", title, WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                   WS_EX_DLGMODALFRAME, 408, 124, 0, 0, false);
     InputState st = { buf, cap, false, NULL };
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
     add_lbl(dlg, prompt, 14, 14, 380, 20);
@@ -316,15 +418,8 @@ int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     DWORD ex_style = WS_EX_DLGMODALFRAME;
-    RECT wr = { 0, 0, client_w, client_h };
-    AdjustWindowRectEx(&wr, style, FALSE, ex_style);
-    int win_w = wr.right - wr.left;
-    int win_h = wr.bottom - wr.top;
-    int x, y;
-    center_rect(owner, win_w, win_h, &x, &y);
-
-    HWND dlg = CreateWindowExW(ex_style, L"xImgMsgBoxDlg", title ? title : L"xImage",
-                               style, x, y, win_w, win_h, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgMsgBoxDlg", title ? title : L"xImage",
+                                   style, ex_style, client_w, client_h, 0, 0, false);
     MsgBoxState st;
     memset(&st, 0, sizeof(st));
     st.text = text;
@@ -407,8 +502,9 @@ static LRESULT CALLBACK resize_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 XImage *xui_dlg_resize(HWND owner, const XImage *src) {
     register_dlg_class(L"xImgResizeDlg", resize_proc);
-    int x, y; center_rect(owner, 430, 260, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgResizeDlg", L"Resize / Resample (11 Algorithms)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 430, 260, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgResizeDlg", L"Resize / Resample (11 Algorithms)",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   412, 228, 0, 0, false);
     ResizeState st; memset(&st, 0, sizeof(st)); st.src = src;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -426,7 +522,7 @@ XImage *xui_dlg_resize(HWND owner, const XImage *src) {
     SendMessageW(st.cmbAlg, CB_SETCURSEL, (WPARAM)g_settings.default_resample, 0);
 
     add_btn(dlg, L"Apply Resize", IDOK, 200, 182, 105, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, 315, 182, 80, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 316, 182, 80, 28);
     run_modal(owner, dlg);
     return st.result;
 }
@@ -523,8 +619,9 @@ static LRESULT CALLBACK crop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 XImage *xui_dlg_crop(HWND owner, const XImage *src) {
     register_dlg_class(L"xImgCropDlg", crop_proc);
-    int x, y; center_rect(owner, 920, 660, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgCropDlg", L"Crop Board (Drag to select region)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 920, 660, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgCropDlg", L"Crop Board (Drag to select region)",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   900, 620, 480, 320, true);
     CropState st; memset(&st, 0, sizeof(st)); st.src = src;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -648,8 +745,9 @@ static LRESULT CALLBACK draw_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 XImage *xui_dlg_draw(HWND owner, const XImage *src) {
     register_dlg_class(L"xImgDrawDlg", draw_proc);
-    int x, y; center_rect(owner, 980, 680, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgDrawDlg", L"Draw Board - Annotate Image", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 980, 680, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgDrawDlg", L"Draw Board - Annotate Image",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   960, 640, 710, 360, true);
     DrawBoardState st; memset(&st, 0, sizeof(st)); st.src = src;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -666,12 +764,12 @@ XImage *xui_dlg_draw(HWND owner, const XImage *src) {
 
     add_lbl(dlg, L"Text:", 244, 11, 36, 20);
     st.ed_text = add_edit(dlg, L"Annotation", 203, 282, 8, 170, 24, 0);
-    st.chk_shadow = add_chk(dlg, L"Shadow", 204, 464, 9, 75, 22, true);
-    add_btn(dlg, L"Undo", 301, 550, 7, 65, 26);
-    add_btn(dlg, L"Clear", 302, 622, 7, 65, 26);
+    st.chk_shadow = add_chk(dlg, L"Shadow", 204, 464, 9, 82, 22, true);
+    add_btn(dlg, L"Undo", 301, 554, 7, 65, 26);
+    add_btn(dlg, L"Clear", 302, 626, 7, 65, 26);
 
-    add_btn(dlg, L"Apply Annotations", IDOK, rc.right - 230, rc.bottom - 38, 130, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    add_btn(dlg, L"Apply Annotations", IDOK, rc.right - 230, rc.bottom - 40, 130, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 40, 80, 28);
     run_modal(owner, dlg);
     for (int i = 0; i < st.count; i++) free(st.annots[i].pts);
     ximg_free(st.preview);
@@ -759,7 +857,9 @@ static LRESULT CALLBACK adjust_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         FillRect(mem, &rc, g_theme.br_win_bg);
 
         /* Side-by-side Original vs Live Preview */
-        int px = 270, pw = (rc.right - 290) / 2, ph = rc.bottom - 70;
+        int px = 312, pw = (rc.right - 332) / 2, ph = rc.bottom - 76;
+        if (pw < 40) pw = 40;
+        if (ph < 40) ph = 40;
         const XImage *imgs[2] = { st->prev_src, st->prev_out ? st->prev_out : st->prev_src };
         const wchar_t *titles[2] = { L"Original", L"Live Preview" };
         for (int k = 0; k < 2; k++) {
@@ -808,8 +908,9 @@ static LRESULT CALLBACK adjust_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 XImage *xui_dlg_adjust_effects(HWND owner, const XImage *src, int initial_tab, XSpecialEffect initial_fx) {
     register_dlg_class(L"xImgAdjustDlg", adjust_proc);
-    int x, y; center_rect(owner, 1020, 620, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgAdjustDlg", L"Adjustments & Special Effects", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 1020, 620, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgAdjustDlg", L"Adjustments & Special Effects",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   1040, 580, 640, 544, true);
     AdjustState st; memset(&st, 0, sizeof(st));
     st.full_src = src; st.mode = initial_tab; st.fx = initial_fx;
     st.prev_src = (src->width > 480 || src->height > 480)
@@ -818,14 +919,14 @@ XImage *xui_dlg_adjust_effects(HWND owner, const XImage *src, int initial_tab, X
         : ximg_clone(src);
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
-    add_lbl(dlg, L"Adjustment Mode:", 12, 10, 240, 20);
-    st.cmb_mode = add_cmb(dlg, 201, 12, 32, 240, 200);
+    add_lbl(dlg, L"Adjustment Mode:", 12, 10, 286, 20);
+    st.cmb_mode = add_cmb(dlg, 201, 12, 32, 286, 200);
     const wchar_t *mn[] = { L"Lighting (Shadows/Highlights)", L"Colors (Bright/Contrast/Gamma/RGB)", L"Levels (Black/Mid/White)", L"Curves (5-Point Tone)", L"Sharpen / Gaussian Blur", L"Special Effects (6 Effects)" };
     for (int i = 0; i < 6; i++) SendMessageW(st.cmb_mode, CB_ADDSTRING, 0, (LPARAM)mn[i]);
     SendMessageW(st.cmb_mode, CB_SETCURSEL, initial_tab, 0);
 
-    add_lbl(dlg, L"Special Effect:", 12, 66, 240, 20);
-    st.cmb_fx = add_cmb(dlg, 202, 12, 88, 240, 200);
+    add_lbl(dlg, L"Special Effect:", 12, 66, 286, 20);
+    st.cmb_fx = add_cmb(dlg, 202, 12, 88, 286, 200);
     const wchar_t *fn[] = { L"Drop Shadow", L"Framing / Mat Border", L"Bump Map (Relief)", L"Pencil Sketch", L"Oil Painting", L"Lens / Spherize" };
     for (int i = 0; i < 6; i++) SendMessageW(st.cmb_fx, CB_ADDSTRING, 0, (LPARAM)fn[i]);
     SendMessageW(st.cmb_fx, CB_SETCURSEL, (WPARAM)initial_fx, 0);
@@ -834,16 +935,16 @@ XImage *xui_dlg_adjust_effects(HWND owner, const XImage *src, int initial_tab, X
                                   L"Param 3 (Contrast / Gamma / White / Mid):", L"Param 4 (Saturation / Red / OutBlk / Hi):",
                                   L"Param 5 (Green / OutWht / Whites):", L"Param 6 (Blue Channel):" };
     for (int i = 0; i < 6; i++) {
-        add_lbl(dlg, sl_lbls[i], 12, 128 + i * 62, 245, 18);
-        st.sl[i] = add_slider(dlg, 400 + i, 12, 148 + i * 62, 240, 28, 0, 200, 100);
+        add_lbl(dlg, sl_lbls[i], 12, 128 + i * 62, 290, 20);
+        st.sl[i] = add_slider(dlg, 400 + i, 12, 148 + i * 62, 286, 28, 0, 200, 100);
     }
     adjust_reset_sliders(&st);
     st.prev_out = adjust_apply_to(&st, st.prev_src);
 
     RECT rc; GetClientRect(dlg, &rc);
-    add_btn(dlg, L"Reset", 301, 12, rc.bottom - 38, 80, 28);
-    add_btn(dlg, L"Apply Changes", IDOK, rc.right - 220, rc.bottom - 38, 120, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    add_btn(dlg, L"Reset", 301, 12, rc.bottom - 40, 80, 28);
+    add_btn(dlg, L"Apply Changes", IDOK, rc.right - 220, rc.bottom - 40, 120, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 40, 80, 28);
     run_modal(owner, dlg);
     ximg_free(st.prev_src); ximg_free(st.prev_out);
     return st.result;
@@ -939,11 +1040,13 @@ static LRESULT CALLBACK saveas_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool xui_dlg_save_as_compare(HWND owner, const XImage *src, const wchar_t *src_path, wchar_t *out_saved_path) {
     register_dlg_class(L"xImgSaveAsDlg", saveas_proc);
-    int x, y; center_rect(owner, 960, 620, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSaveAsDlg", L"Save As - Quality & File Size Compare", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 960, 620, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgSaveAsDlg", L"Save As - Quality & File Size Compare",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   944, 580, 640, 360, true);
     SaveAsState st; memset(&st, 0, sizeof(st)); st.src = src; st.src_path = src_path; st.out_saved = out_saved_path;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
+    RECT rc; GetClientRect(dlg, &rc);
     add_lbl(dlg, L"Format:", 12, 14, 52, 20);
     st.cmb_fmt = add_cmb(dlg, 201, 68, 11, 80, 200);
     const wchar_t *fmts[] = { L"JPG", L"PNG", L"BMP", L"TIFF", L"GIF", L"TGA", L"PDF" };
@@ -952,11 +1055,12 @@ bool xui_dlg_save_as_compare(HWND owner, const XImage *src, const wchar_t *src_p
 
     add_lbl(dlg, L"Quality:", 162, 14, 52, 20);
     st.sl_qual = add_slider(dlg, 202, 218, 11, 160, 26, 5, 100, g_settings.default_jpeg_quality);
-    st.lbl_size = add_lbl(dlg, L"Calculating...", 390, 14, 540, 20);
+    int sz_w = rc.right - 402;
+    if (sz_w < 180) sz_w = 180;
+    st.lbl_size = add_lbl(dlg, L"Calculating...", 390, 14, sz_w, 20);
 
-    RECT rc; GetClientRect(dlg, &rc);
-    add_btn(dlg, L"Save File...", IDOK, rc.right - 205, rc.bottom - 38, 105, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 38, 80, 28);
+    add_btn(dlg, L"Save File...", IDOK, rc.right - 205, rc.bottom - 40, 105, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, rc.right - 92, rc.bottom - 40, 80, 28);
     saveas_recompute(&st);
     run_modal(owner, dlg);
     free(st.encoded); ximg_free(st.comp_prev);
@@ -965,13 +1069,36 @@ bool xui_dlg_save_as_compare(HWND owner, const XImage *src, const wchar_t *src_p
 
 /* ==================== 7. Compare Side-by-Side (up to 4 images) ==================== */
 
-typedef struct { HWND canvases[4]; int count; HWND chk_sync; bool syncing; const wchar_t *paths[4]; } CompareState;
+typedef struct { HWND canvases[4]; HWND labels[4]; HWND del_btns[4]; int count; HWND chk_sync; bool syncing; const wchar_t *paths[4]; } CompareState;
+
+static void compare_layout(HWND hwnd, CompareState *st) {
+    if (!st || st->count <= 0) return;
+    RECT rc; GetClientRect(hwnd, &rc);
+    int cols = st->count <= 1 ? 1 : 2, rows = st->count <= 2 ? 1 : 2;
+    int cw = (rc.right - 16) / cols;
+    int ch = (rc.bottom - 52) / rows;
+    if (cw < 120) cw = 120;
+    if (ch < 80) ch = 80;
+    for (int i = 0; i < st->count; i++) {
+        int c = i % cols, r = i / cols;
+        int px = 8 + c * cw, py = 44 + r * ch;
+        int lw = cw - 88;
+        if (lw < 20) lw = 20;
+        if (st->labels[i]) MoveWindow(st->labels[i], px + 4, py, lw, 20, TRUE);
+        if (st->del_btns[i]) MoveWindow(st->del_btns[i], px + cw - 76, py - 2, 68, 22, TRUE);
+        if (st->canvases[i]) MoveWindow(st->canvases[i], px + 4, py + 24, cw - 12, ch - 32, TRUE);
+    }
+}
 
 static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CompareState *st = (CompareState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     LRESULT cc = 0;
     if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
     if (msg == WM_ERASEBKGND) { RECT rc; GetClientRect(hwnd, &rc); FillRect((HDC)wp, &rc, g_theme.br_win_bg); return 1; }
+    if (msg == WM_SIZE && st) {
+        compare_layout(hwnd, st);
+        return 0;
+    }
     if (msg == WM_APP_VIEW_SYNC && st && !st->syncing && dlg_chk_is_checked(st->chk_sync)) {
         st->syncing = true;
         double z, ox, oy;
@@ -1006,31 +1133,29 @@ static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 void xui_dlg_compare(HWND owner, const wchar_t **paths, int count) {
     if (count > 4) count = 4;
     register_dlg_class(L"xImgCompareDlg", compare_proc);
-    int x, y; center_rect(owner, 1240, 760, &x, &y);
-    HWND dlg = CreateWindowExW(0, L"xImgCompareDlg", L"Compare Images Side-by-Side (Synchronized Zoom & Pan)",
-                               WS_OVERLAPPEDWINDOW, x, y, 1240, 760, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgCompareDlg",
+                                   L"Compare Images Side-by-Side (Synchronized Zoom & Pan)",
+                                   WS_OVERLAPPEDWINDOW, 0,
+                                   1220, 720, 520, 360, true);
     CompareState st; memset(&st, 0, sizeof(st)); st.count = count;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
-    st.chk_sync = add_chk(dlg, L"Synchronize Zoom & Pan", 300, 12, 8, 180, 24, true);
+    st.chk_sync = add_chk(dlg, L"Synchronize Zoom && Pan", 300, 12, 8, 180, 24, true);
     add_btn(dlg, L"Fit All", 301, 200, 7, 65, 26);
     add_btn(dlg, L"100% All", 302, 272, 7, 72, 26);
     add_btn(dlg, L"Zoom +", 303, 352, 7, 65, 26);
     add_btn(dlg, L"Zoom -", 304, 424, 7, 65, 26);
 
-    RECT rc; GetClientRect(dlg, &rc);
-    int cols = count <= 1 ? 1 : 2, rows = count <= 2 ? 1 : 2;
-    int cw = (rc.right - 20) / cols, ch = (rc.bottom - 52) / rows;
     HINSTANCE hi = GetModuleHandleW(NULL);
 
     for (int i = 0; i < count; i++) {
         st.paths[i] = paths[i];
-        int c = i % cols, r = i / cols;
-        int px = 8 + c * cw, py = 44 + r * ch;
-        add_lbl(dlg, PathFindFileNameW(paths[i]), px + 4, py, cw - 90, 20);
-        add_btn(dlg, L"Delete", 500 + i, px + cw - 76, py - 2, 68, 22);
+        st.labels[i] = add_lbl(dlg, PathFindFileNameW(paths[i]), 0, 0, 100, 20);
+        st.del_btns[i] = add_btn(dlg, L"Delete", 500 + i, 0, 0, 68, 22);
         st.canvases[i] = xui_canvas_create(dlg, hi, 600 + i);
-        MoveWindow(st.canvases[i], px + 4, py + 24, cw - 12, ch - 32, FALSE);
+    }
+    compare_layout(dlg, &st);
+    for (int i = 0; i < count; i++) {
         XImage *im = ximg_load(paths[i], 0, g_settings.auto_rotate_exif);
         if (im) { xui_canvas_set_image(st.canvases[i], im, true); ximg_free(im); }
     }
@@ -1205,8 +1330,9 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void xui_dlg_slideshow(HWND owner, const wchar_t **paths, int count) {
     register_dlg_class(L"xImgSlideDlg", slide_proc);
-    int x, y; center_rect(owner, 560, 290, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSlideDlg", L"Musical Slideshow (156 Transition Effects)", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 290, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgSlideDlg", L"Musical Slideshow (156 Transition Effects)",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   542, 240, 0, 0, false);
     SlideState st; memset(&st, 0, sizeof(st)); st.paths = paths; st.count = count;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -1229,8 +1355,8 @@ void xui_dlg_slideshow(HWND owner, const wchar_t **paths, int count) {
     st.ed_music = add_edit(dlg, L"", 204, 16, 138, 415, 24, 0);
     add_btn(dlg, L"Browse...", 301, 440, 137, 86, 26);
 
-    add_btn(dlg, L"Start Slideshow", IDOK, 310, 206, 125, 30);
-    add_btn(dlg, L"Cancel", IDCANCEL, 445, 206, 82, 30);
+    add_btn(dlg, L"Start Slideshow", IDOK, 310, 192, 125, 30);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 192, 82, 30);
     run_modal(owner, dlg);
 }
 
@@ -1294,8 +1420,9 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void xui_dlg_batch(HWND owner, const wchar_t **paths, int count, const wchar_t *default_dir) {
     register_dlg_class(L"xImgBatchDlg", batch_proc);
-    int x, y; center_rect(owner, 620, 480, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgBatchDlg", L"Batch Convert & Batch Rename", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 620, 480, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgBatchDlg", L"Batch Convert & Batch Rename",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   604, 398, 0, 0, false);
     BatchDlgState st; memset(&st, 0, sizeof(st)); st.files = paths; st.count = count;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -1311,10 +1438,10 @@ void xui_dlg_batch(HWND owner, const wchar_t **paths, int count, const wchar_t *
     add_lbl(dlg, L"Quality:", 172, 70, 52, 20); st.ed_q = add_edit(dlg, L"90", 203, 226, 67, 50, 24, ES_NUMBER);
     st.chk_gray = add_chk(dlg, L"Grayscale", 204, 294, 68, 95, 22, false);
 
-    st.chk_res = add_chk(dlg, L"Resize W/H:", 205, 16, 102, 95, 22, false);
-    st.ed_w = add_edit(dlg, L"1920", 206, 115, 100, 62, 24, ES_NUMBER);
-    st.ed_h = add_edit(dlg, L"1080", 207, 184, 100, 62, 24, ES_NUMBER);
-    st.cmb_alg = add_cmb(dlg, 208, 256, 100, 195, 220);
+    st.chk_res = add_chk(dlg, L"Resize W/H:", 205, 16, 102, 104, 22, false);
+    st.ed_w = add_edit(dlg, L"1920", 206, 124, 100, 62, 24, ES_NUMBER);
+    st.ed_h = add_edit(dlg, L"1080", 207, 194, 100, 62, 24, ES_NUMBER);
+    st.cmb_alg = add_cmb(dlg, 208, 266, 100, 195, 220);
     for (int i = 0; i < RESAMPLE_COUNT; i++) SendMessageW(st.cmb_alg, CB_ADDSTRING, 0, (LPARAM)xedit_resample_name((XResampleAlg)i));
     SendMessageW(st.cmb_alg, CB_SETCURSEL, 0, 0);
 
@@ -1333,7 +1460,7 @@ void xui_dlg_batch(HWND owner, const wchar_t **paths, int count, const wchar_t *
     SendMessageW(st.cmb_case, CB_SETCURSEL, 0, 0);
     add_btn(dlg, L"Rename All", 302, 465, 282, 122, 28);
 
-    add_btn(dlg, L"Close", IDCANCEL, 505, 402, 82, 28);
+    add_btn(dlg, L"Close", IDCANCEL, 505, 352, 82, 28);
     run_modal(owner, dlg);
 }
 
@@ -1449,8 +1576,9 @@ static LRESULT CALLBACK exif_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
     register_dlg_class(L"xImgExifDlg", exif_proc);
-    int x, y; center_rect(owner, 520, 390, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgExifDlg", L"EXIF Metadata & Lossless JPEG Comment", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 520, 390, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgExifDlg", L"EXIF Metadata & Lossless JPEG Comment",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   508, 352, 0, 0, false);
     ExifDlgState st = { file_path, NULL };
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
 
@@ -1461,7 +1589,7 @@ void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
         L"Camera: %s %s\r\nDate Taken: %s\r\nExposure: %s   Aperture: %s   ISO: %s   Focal: %s",
         PathFindFileNameW(file_path), m.format, m.width, m.height, (long long)m.file_size,
         m.camera_make, m.camera_model, m.date_taken, m.exposure, m.fnumber, m.iso, m.focal_length);
-    add_lbl(dlg, info, 16, 14, 480, 130);
+    add_lbl(dlg, info, 16, 14, 476, 130);
     add_lbl(dlg, L"JPEG Comment (Lossless COM marker):", 16, 154, 360, 20);
     wchar_t wcom[1024] = {0}; MultiByteToWideChar(CP_UTF8, 0, m.jpeg_comment, -1, wcom, 1024);
     st.ed_com = add_edit(dlg, wcom, 101, 16, 178, 476, 110, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN);
@@ -1560,8 +1688,9 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 bool xui_dlg_settings(HWND owner) {
     register_dlg_class(L"xImgSetDlg", settings_proc);
-    int x, y; center_rect(owner, 560, 560, &x, &y);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"xImgSetDlg", L"xImage Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, 560, 560, owner, NULL, NULL, NULL);
+    HWND dlg = create_modal_window(owner, L"xImgSetDlg", L"xImage Settings",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
+                                   542, 554, 0, 0, false);
     SetDlgState st; memset(&st, 0, sizeof(st));
     st.prev_theme = g_settings.theme_mode;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
@@ -1577,7 +1706,7 @@ bool xui_dlg_settings(HWND owner) {
     add_lbl(dlg, L"GitHub Owner:", 16, 80, 95, 20); st.ed_owner = add_edit(dlg, g_settings.github_owner, 103, 115, 77, 140, 24, 0);
     add_lbl(dlg, L"Repo:", 270, 80, 45, 20); st.ed_repo = add_edit(dlg, g_settings.github_repo, 104, 320, 77, 150, 24, 0);
 
-    st.chk_port = add_chk(dlg, L"Portable Mode (store settings & DB in app folder for USB)", 105, 16, 112, 460, 22, g_settings.portable_mode);
+    st.chk_port = add_chk(dlg, L"Portable Mode (store settings && DB in app folder for USB)", 105, 16, 112, 460, 22, g_settings.portable_mode);
     st.chk_dual = add_chk(dlg, L"Allow Dual / Multiple Instances", 106, 16, 138, 300, 22, g_settings.allow_dual_instances);
     st.chk_esc_exit = add_chk(dlg, L"Press Esc key to exit xImage", 117, 16, 164, 300, 22, g_settings.esc_to_exit);
 
@@ -1609,8 +1738,8 @@ bool xui_dlg_settings(HWND owner) {
     add_lbl(dlg, L"Windows File Associations:", 16, 440, 190, 20);
     add_btn(dlg, L"Register && Set as Default App...", 116, 16, 462, 235, 28);
 
-    add_btn(dlg, L"Save Settings", IDOK, 320, 490, 115, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, 444, 490, 82, 28);
+    add_btn(dlg, L"Save Settings", IDOK, 320, 508, 115, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 508, 82, 28);
     run_modal(owner, dlg);
     return st.saved;
 }

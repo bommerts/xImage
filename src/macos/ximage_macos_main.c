@@ -1295,13 +1295,18 @@ static void win_key_down(id self, SEL _cmd, id ev) {
     }
 
     if (kc == X_VK_ESCAPE) {
-        if (g_mac.fullscreen_mode) { set_fullscreen_mode(false); return; }
-        if (g_mac.settings.esc_to_exit && !msg_bool(ev, "isARepeat") && g_mac.window) {
-            msg_void_id(g_mac.window, "performClose:", nil);
+        if (msg_bool(ev, "isARepeat")) return;
+        if (g_mac.settings.esc_to_exit && g_mac.window) {
+            if (g_mac.fullscreen_mode) {
+                msg_void_id(g_mac.app, "terminate:", nil);
+            } else {
+                msg_void_id(g_mac.window, "performClose:", nil);
+            }
             return;
         }
+        if (g_mac.fullscreen_mode) { set_fullscreen_mode(false); return; }
     } else if (kc == X_VK_RETURN || kc == X_VK_KP_ENTER || kc == X_VK_F11) {
-        set_fullscreen_mode(!g_mac.fullscreen_mode);
+        if (!msg_bool(ev, "isARepeat")) set_fullscreen_mode(!g_mac.fullscreen_mode);
         return;
     } else if (kc == X_VK_RIGHT || kc == X_VK_DOWN || kc == X_VK_SPACE || kc == X_VK_PAGEDOWN) {
         select_file_index(g_mac.current_idx + 1);
