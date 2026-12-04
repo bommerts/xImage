@@ -7,8 +7,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 9
-#define XIMAGE_VERSION_STR   "1.4.9"
+#define XIMAGE_VERSION_PATCH 10
+#define XIMAGE_VERSION_STR   "1.4.10"
 #define XIMAGE_MAX_HISTORY   25
 
 typedef enum {
@@ -60,6 +60,8 @@ typedef struct {
 typedef struct {
     XThemeMode theme_mode;
     bool auto_update_enabled;
+    int update_check_interval_hours;
+    int64_t last_update_check_unix;
     char github_owner[64];
     char github_repo[64];
     int thumb_size;
@@ -135,7 +137,8 @@ void xl_expand_rename_template(const char *tmpl, const char *file_path, int seq,
 int  xl_transition_count(void);
 const char *xl_transition_name(int idx);
 
-/* GitHub release update parser */
+/* GitHub release update parser & schedule */
+bool xl_update_should_check(bool enabled, int interval_hours, int64_t last_check_unix, int64_t now_unix, bool is_startup);
 bool xl_parse_github_release(const char *json, int cur_maj, int cur_min, int cur_pat, XLUpdateRelease *out);
 
 #endif

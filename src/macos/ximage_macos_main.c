@@ -22,6 +22,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAC_MAX_THUMB_WORKERS 8
@@ -137,6 +138,10 @@ static inline void msg_void_ulong(id o, const char *s, unsigned long a) {
     ((void (*)(id, SEL, unsigned long))objc_msgSend)(o, sel(s), a);
 }
 
+static inline void msg_void_long(id o, const char *s, long a) {
+    ((void (*)(id, SEL, long))objc_msgSend)(o, sel(s), a);
+}
+
 static inline void msg_void_rect(id o, const char *s, CGRect r) {
     ((void (*)(id, SEL, CGRect))objc_msgSend)(o, sel(s), r);
 }
@@ -245,6 +250,11 @@ typedef struct {
     id toolbar_view;
     id addr_field;
     id theme_btn;
+    id auto_upd_menu_item;
+    id upd_freq_items[7];
+    bool update_check_inflight;
+    bool update_prompt_open;
+    dispatch_source_t update_timer;
     id preview_view;
     id hist_view;
     id scroll_view;
@@ -1383,12 +1393,23 @@ static void show_alert(const char *title, const char *body, const char *open_url
     }
 }
 
-static void check_github_updates(void) {
+static const int k_mac_upd_hours[7] = { 0, 1, 6, 12, 24, 168, 720 };
+static const char *k_mac_upd_labels[7] = {
+    "Every Launch",
+    "Every Hour",
+    "Every 6 Hours",
+    "Every 12 Hours",
+    "Daily (Default)",
+    "Weekly",
+    "Monthly"
+};
+
+static bool fetch_github_release_mac(const char *owner, const char *repo, XLUpdateRelease *out_rel) {
+    if (!owner || !owner[0] || !repo || !repo[0] || !out_rel) return false;
     CURL *c = curl_easy_init();
-    if (!c) return;
+    if (!c) return false;
     char url[256];
-    snprintf(url, sizeof(url), "https://api.github.com/repos/%s/%s/releases/latest",
-             g_mac.settings.github_owner, g_mac.settings.github_repo);
+    snprintf(url, sizeof(url), "https://api.github.com/repos/%s/%s/releases/latest", owner, repo);
     CurlBuf buf = {0};
     struct curl_slist *hdrs = curl_slist_append(NULL, "Accept: application/vnd.github+json");
     curl_easy_setopt(c, CURLOPT_URL, url);
@@ -1402,15 +1423,31 @@ static void check_github_updates(void) {
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(c);
 
+    bool ok = (res == CURLE_OK && buf.data &&
+               xl_parse_github_release(buf.data, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH, out_rel));
+    free(buf.data);
+    return ok;
+}
+
+static void show_mac_update_alert(const XLUpdateRelease *rel) {
+    if (!rel || !rel->update_available || g_mac.update_prompt_open) return;
+    g_mac.update_prompt_open = true;
+    char msg[512];
+    const char *dl = rel->dmg_url[0] ? rel->dmg_url : rel->html_url;
+    snprintf(msg, sizeof(msg),
+             "xImage %s is available on GitHub (installed: v%s).\n\nOpen the download link in your browser?",
+             rel->tag_name, XIMAGE_VERSION_STR);
+    show_alert("xImage Update Available", msg, dl);
+    g_mac.update_prompt_open = false;
+}
+
+static void check_github_updates(void) {
     XLUpdateRelease rel;
-    if (res == CURLE_OK && buf.data &&
-        xl_parse_github_release(buf.data, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH, &rel)) {
+    if (fetch_github_release_mac(g_mac.settings.github_owner, g_mac.settings.github_repo, &rel)) {
+        g_mac.settings.last_update_check_unix = (int64_t)time(NULL);
+        xl_settings_save(&g_mac.settings, NULL);
         if (rel.update_available) {
-            char msg[512];
-            const char *dl = rel.dmg_url[0] ? rel.dmg_url : rel.html_url;
-            snprintf(msg, sizeof(msg), "xImage %s is available on GitHub (current: v%s).\n\nOpen the download link in your browser?",
-                     rel.tag_name, XIMAGE_VERSION_STR);
-            show_alert("Update Available", msg, dl);
+            show_mac_update_alert(&rel);
         } else {
             char msg[256];
             snprintf(msg, sizeof(msg), "xImage v%s is up to date (latest: %s).", XIMAGE_VERSION_STR, rel.tag_name);
@@ -1419,7 +1456,80 @@ static void check_github_updates(void) {
     } else {
         show_alert("Check for Updates", "Could not reach GitHub Releases right now.", NULL);
     }
-    free(buf.data);
+}
+
+typedef struct {
+    char owner[64];
+    char repo[64];
+} MacUpdReq;
+
+typedef struct {
+    bool ok;
+    XLUpdateRelease rel;
+} MacUpdRes;
+
+static void mac_update_done_main(void *ctx) {
+    MacUpdRes *res = (MacUpdRes *)ctx;
+    g_mac.update_check_inflight = false;
+    if (res && res->ok) {
+        g_mac.settings.last_update_check_unix = (int64_t)time(NULL);
+        xl_settings_save(&g_mac.settings, NULL);
+        if (res->rel.update_available && !g_mac.update_prompt_open) {
+            show_mac_update_alert(&res->rel);
+        }
+    }
+    free(res);
+}
+
+static void *mac_update_worker(void *arg) {
+    MacUpdReq *req = (MacUpdReq *)arg;
+    MacUpdRes *res = (MacUpdRes *)calloc(1, sizeof(MacUpdRes));
+    if (req && res) {
+        res->ok = fetch_github_release_mac(req->owner, req->repo, &res->rel);
+    }
+    free(req);
+    if (res) dispatch_async_f(dispatch_get_main_queue(), res, mac_update_done_main);
+    return NULL;
+}
+
+static void mac_maybe_start_auto_update(bool is_startup) {
+    if (g_mac.update_check_inflight || g_mac.update_prompt_open) return;
+    if (!xl_update_should_check(g_mac.settings.auto_update_enabled,
+                                g_mac.settings.update_check_interval_hours,
+                                g_mac.settings.last_update_check_unix,
+                                (int64_t)time(NULL),
+                                is_startup)) {
+        return;
+    }
+    MacUpdReq *req = (MacUpdReq *)calloc(1, sizeof(MacUpdReq));
+    if (!req) return;
+    snprintf(req->owner, sizeof(req->owner), "%s", g_mac.settings.github_owner);
+    snprintf(req->repo, sizeof(req->repo), "%s", g_mac.settings.github_repo);
+    g_mac.update_check_inflight = true;
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, mac_update_worker, req) == 0) {
+        pthread_detach(tid);
+    } else {
+        g_mac.update_check_inflight = false;
+        free(req);
+    }
+}
+
+static void mac_update_timer_cb(void *ctx) {
+    (void)ctx;
+    mac_maybe_start_auto_update(false);
+}
+
+static void sync_update_menu_state(void) {
+    if (g_mac.auto_upd_menu_item) {
+        msg_void_long(g_mac.auto_upd_menu_item, "setState:", g_mac.settings.auto_update_enabled ? 1L : 0L);
+    }
+    for (int i = 0; i < 7; i++) {
+        if (g_mac.upd_freq_items[i]) {
+            long st = (g_mac.settings.update_check_interval_hours == k_mac_upd_hours[i]) ? 1L : 0L;
+            msg_void_long(g_mac.upd_freq_items[i], "setState:", st);
+        }
+    }
 }
 
 /* ==================== App Delegate & Actions ==================== */
@@ -1474,6 +1584,26 @@ static void act_theme(id self, SEL _cmd, id sender) {
 static void act_update(id self, SEL _cmd, id sender) {
     (void)self; (void)_cmd; (void)sender;
     check_github_updates();
+}
+
+static void act_toggle_auto_update(id self, SEL _cmd, id sender) {
+    (void)self; (void)_cmd; (void)sender;
+    g_mac.settings.auto_update_enabled = !g_mac.settings.auto_update_enabled;
+    xl_settings_save(&g_mac.settings, NULL);
+    sync_update_menu_state();
+    mac_maybe_start_auto_update(false);
+}
+
+static void act_set_update_freq(id self, SEL _cmd, id sender) {
+    (void)self; (void)_cmd;
+    if (!sender) return;
+    long idx = msg_long(sender, "tag");
+    if (idx >= 0 && idx < 7) {
+        g_mac.settings.update_check_interval_hours = k_mac_upd_hours[idx];
+        xl_settings_save(&g_mac.settings, NULL);
+        sync_update_menu_state();
+        mac_maybe_start_auto_update(false);
+    }
 }
 
 static void act_about(id self, SEL _cmd, id sender) {
@@ -1539,6 +1669,15 @@ static void del_did_finish_launching(id self, SEL _cmd, id note) {
         msg_void_id(g_mac.window, "makeKeyAndOrderFront:", nil);
         msg_void_bool(g_mac.app, "activateIgnoringOtherApps:", YES);
     }
+    mac_maybe_start_auto_update(true);
+    g_mac.update_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (g_mac.update_timer) {
+        uint64_t interval_ns = 300ULL * NSEC_PER_SEC;
+        dispatch_source_set_timer(g_mac.update_timer,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval_ns), interval_ns, 10ULL * NSEC_PER_SEC);
+        dispatch_source_set_event_handler_f(g_mac.update_timer, mac_update_timer_cb);
+        dispatch_resume(g_mac.update_timer);
+    }
 }
 
 static BOOL del_terminate_after_last_win(id self, SEL _cmd, id app) {
@@ -1597,6 +1736,8 @@ static void register_cocoa_classes(void) {
     class_addMethod(del_cls, sel("actSave:"), (IMP)act_save, "v@:@");
     class_addMethod(del_cls, sel("actTheme:"), (IMP)act_theme, "v@:@");
     class_addMethod(del_cls, sel("actUpdate:"), (IMP)act_update, "v@:@");
+    class_addMethod(del_cls, sel("actToggleAutoUpdate:"), (IMP)act_toggle_auto_update, "v@:@");
+    class_addMethod(del_cls, sel("actSetUpdateFreq:"), (IMP)act_set_update_freq, "v@:@");
     class_addMethod(del_cls, sel("actAbout:"), (IMP)act_about, "v@:@");
     class_addMethod(del_cls, sel("actAddrEnter:"), (IMP)act_addr_enter, "v@:@");
     objc_registerClassPair(del_cls);
@@ -1641,6 +1782,20 @@ static void build_menu_bar(void) {
     id app_menu = msg_id_id(msg_id(cls_id("NSMenu"), "alloc"), "initWithTitle:", ns_str("xImage"));
     msg_void_id(app_menu, "addItem:", make_menu_item("About xImage", "actAbout:", "", g_mac.delegate));
     msg_void_id(app_menu, "addItem:", make_menu_item("Check for Updates...", "actUpdate:", "", g_mac.delegate));
+    g_mac.auto_upd_menu_item = make_menu_item("Automatically Check for Updates", "actToggleAutoUpdate:", "", g_mac.delegate);
+    msg_void_id(app_menu, "addItem:", g_mac.auto_upd_menu_item);
+    id freq_item = msg_id(msg_id(cls_id("NSMenuItem"), "alloc"), "init");
+    id freq_menu = msg_id_id(msg_id(cls_id("NSMenu"), "alloc"), "initWithTitle:", ns_str("Update Check Frequency"));
+    msg_void_id(freq_item, "setTitle:", ns_str("Update Check Frequency"));
+    for (int i = 0; i < 7; i++) {
+        id mi = make_menu_item(k_mac_upd_labels[i], "actSetUpdateFreq:", "", g_mac.delegate);
+        msg_void_long(mi, "setTag:", (long)i);
+        g_mac.upd_freq_items[i] = mi;
+        msg_void_id(freq_menu, "addItem:", mi);
+    }
+    msg_void_id(freq_item, "setSubmenu:", freq_menu);
+    msg_void_id(app_menu, "addItem:", freq_item);
+    sync_update_menu_state();
     msg_void_id(app_menu, "addItem:", msg_id(cls_id("NSMenuItem"), "separatorItem"));
     msg_void_id(app_menu, "addItem:", make_menu_item("Quit xImage", "terminate:", "q", g_mac.app));
     msg_void_id(app_item, "setSubmenu:", app_menu);
@@ -1798,6 +1953,11 @@ int main(int argc, char **argv) {
 
     msg_void(g_mac.app, "run");
 
+    if (g_mac.update_timer) {
+        dispatch_source_cancel(g_mac.update_timer);
+        dispatch_release(g_mac.update_timer);
+        g_mac.update_timer = NULL;
+    }
     mac_thumb_pool_stop();
     if (g_mac.current_cg) CGImageRelease(g_mac.current_cg);
     xl_img_free(g_mac.current);

@@ -661,6 +661,8 @@ void xl_settings_defaults(XLSettings *s) {
     memset(s, 0, sizeof(*s));
     s->theme_mode = XTHEME_SYSTEM;
     s->auto_update_enabled = true;
+    s->update_check_interval_hours = 24;
+    s->last_update_check_unix = 0;
     snprintf(s->github_owner, sizeof(s->github_owner), "bommerts");
     snprintf(s->github_repo, sizeof(s->github_repo), "xImage");
     s->thumb_size = 160;
@@ -719,6 +721,13 @@ void xl_settings_load(XLSettings *s, const char *override_data_dir) {
         size_t vl = strlen(v); while (vl > 0 && (v[vl-1] == '\n' || v[vl-1] == '\r')) v[--vl] = 0;
         if (strcmp(k, "ThemeMode") == 0) s->theme_mode = (XThemeMode)atoi(v);
         else if (strcmp(k, "AutoUpdate") == 0) s->auto_update_enabled = atoi(v) != 0;
+        else if (strcmp(k, "UpdateIntervalHours") == 0) {
+            int ih = atoi(v);
+            if (ih < 0) ih = 24;
+            if (ih > 8760) ih = 8760;
+            s->update_check_interval_hours = ih;
+        }
+        else if (strcmp(k, "LastUpdateCheck") == 0) s->last_update_check_unix = (int64_t)strtoll(v, NULL, 10);
         else if (strcmp(k, "GitHubOwner") == 0) snprintf(s->github_owner, sizeof(s->github_owner), "%s", v);
         else if (strcmp(k, "GitHubRepo") == 0) snprintf(s->github_repo, sizeof(s->github_repo), "%s", v);
         else if (strcmp(k, "ThumbSize") == 0) s->thumb_size = clampi(atoi(v), 96, 280);
@@ -742,8 +751,9 @@ void xl_settings_save(const XLSettings *s, const char *override_data_dir) {
     else xl_settings_data_dir(dir, sizeof(dir), NULL);
     snprintf(ini, sizeof(ini), "%s/xImage.ini", dir);
     FILE *f = fopen(ini, "w"); if (!f) return;
-    fprintf(f, "ThemeMode=%d\nAutoUpdate=%d\nGitHubOwner=%s\nGitHubRepo=%s\nThumbSize=%d\nShowFolders=%d\nLastFolder=%s\n",
-            (int)s->theme_mode, s->auto_update_enabled ? 1 : 0, s->github_owner, s->github_repo,
+    fprintf(f, "ThemeMode=%d\nAutoUpdate=%d\nUpdateIntervalHours=%d\nLastUpdateCheck=%lld\nGitHubOwner=%s\nGitHubRepo=%s\nThumbSize=%d\nShowFolders=%d\nLastFolder=%s\n",
+            (int)s->theme_mode, s->auto_update_enabled ? 1 : 0, s->update_check_interval_hours,
+            (long long)s->last_update_check_unix, s->github_owner, s->github_repo,
             s->thumb_size, s->show_folders ? 1 : 0, s->last_folder);
     fprintf(f, "HasWinPlacement=%d\nWinX=%d\nWinY=%d\nWinW=%d\nWinH=%d\nWinMax=%d\nEscToExit=%d\nExtEditor=%s\n",
             s->has_win_placement ? 1 : 0, s->win_x, s->win_y, s->win_w, s->win_h, s->win_maximized ? 1 : 0,
@@ -817,6 +827,14 @@ static bool jstr(const char *json, const char *key, char *out, size_t cap) {
     while (*p && *p != '"' && n + 1 < cap) { if (*p == '\\' && p[1]) p++; out[n++] = *p++; }
     out[n] = 0;
     return true;
+}
+
+bool xl_update_should_check(bool enabled, int interval_hours, int64_t last_check_unix, int64_t now_unix, bool is_startup) {
+    if (!enabled) return false;
+    if (interval_hours <= 0) return is_startup; /* 0 = check on every launch */
+    if (last_check_unix <= 0) return true;      /* never checked yet */
+    if (now_unix < last_check_unix) return true; /* system clock moved backward */
+    return (now_unix - last_check_unix) >= (int64_t)interval_hours * 3600;
 }
 
 bool xl_parse_github_release(const char *json, int cur_maj, int cur_min, int cur_pat, XLUpdateRelease *out) {

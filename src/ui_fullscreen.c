@@ -67,6 +67,10 @@ void xui_fullscreen_close_active(void) {
     }
 }
 
+HWND xui_fullscreen_get_active(void) {
+    return (g_active_fs && IsWindow(g_active_fs)) ? g_active_fs : NULL;
+}
+
 void xui_fullscreen_get_last_path(wchar_t *out, size_t cap) {
     if (!out || cap == 0) return;
     wcscpy_s(out, cap, g_last_fs_path);

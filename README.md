@@ -22,33 +22,33 @@ A lightning-fast desktop image browser, full-screen viewer, editor, batch conver
 - **Complete Image Editor**: Multi-level Undo/Redo, **all 11 resampling algorithms** (Lanczos3, Lanczos2, Mitchell, Catmull-Rom, Bicubic, B-Spline, Bilinear, Hermite, Bell, Box, Nearest Neighbor), Crop Board with aspect/paper ratios, Rotate/Flip, Lighting, Colors (RGB/HSL/Brightness/Contrast/Gamma), Levels, 5-point Curves, Sharpen/Blur, Grayscale/Sepia/Negative/Auto Color/Auto Contrast, 6 Special Effects (Drop Shadow, Framing, Bump Map, Pencil Sketch, Oil Painting, Lens/Spherize), Clone Stamp, Healing Brush, Red-Eye Removal, Draw Board (Arrow, Line, Rect, Oval, Highlight, Text, Callout, Freehand), and side-by-side Save As quality & file-size comparison.
 - **Compare, Slideshow, Batch & Hardware Tools**: Side-by-side comparison of up to 4 images with synchronized zoom/pan, Musical Slideshow with **156 transition effects** and MP3/WMA/WAV music playback, Batch Convert & Batch Rename, Contact Sheet Builder (PNG/JPG/PDF), Artistic Photo Montage ("Wallpaper Anywhere" + Desktop Wallpaper setter), Email exporter, Page-Layout Print, WIA Scanner batch acquisition, Versatile Screen Capture (Full Screen, All Monitors, Active Window, Rectangular, Freehand Polygon), and External Editors (`E`).
 
-## Download & Install (v1.4.9)
+## Download & Install (v1.4.10)
 
 Grab the latest release from [GitHub Releases](https://github.com/bommerts/xImage/releases):
 
 ### Windows (x64 & ARM64)
-- **`xImage-Setup-1.4.9.exe`** / **`xImage-Setup-1.4.9-arm64.exe`**: Native Windows Installer (creates Start Menu & Desktop shortcuts, registers image file associations for Explorer "Open with" & Windows Default Apps, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
-- **`xImage-1.4.9-win-x64.zip`** / **`xImage-ARM64-1.4.9-win.zip`**: Standalone executable archives.
-- **`xImage-Portable-1.4.9-win-x64.zip`**: Portable USB edition (pre-configured with `portable.txt`).
+- **`xImage-Setup-1.4.10.exe`** / **`xImage-Setup-1.4.10-arm64.exe`**: Native Windows Installer (creates Start Menu & Desktop shortcuts, registers image file associations for Explorer "Open with" & Windows Default Apps, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
+- **`xImage-1.4.10-win-x64.zip`** / **`xImage-ARM64-1.4.10-win.zip`**: Standalone executable archives.
+- **`xImage-Portable-1.4.10-win-x64.zip`**: Portable USB edition (pre-configured with `portable.txt`).
 - **`bommerts.xImage.winget.yaml`**: WinGet manifest (supports x64 and ARM64): `winget install --manifest bommerts.xImage.winget.yaml`.
 
 ### macOS (Apple Silicon & Intel)
-- **`xImage-1.4.9-macos-universal.dmg`**: Universal 2 macOS disk image (`arm64` + `x86_64`). Open the `.dmg` and drag `xImage.app` into `Applications`.
+- **`xImage-1.4.10-macos-universal.dmg`**: Universal 2 macOS disk image (`arm64` + `x86_64`). Open the `.dmg` and drag `xImage.app` into `Applications`.
 - **`ximage.rb`**: Homebrew Cask manifest: `brew install --cask ./ximage.rb`.
 
 ### Linux (Debian/Ubuntu, Fedora/RHEL/openSUSE, Universal AppImage)
-- **Debian / Ubuntu x64 & ARM64 (`ximage_1.4.9_amd64.deb`, `ximage_1.4.9_arm64.deb`)**:
+- **Debian / Ubuntu x64 & ARM64 (`ximage_1.4.10_amd64.deb`, `ximage_1.4.10_arm64.deb`)**:
 ```bash
-sudo apt install ./ximage_1.4.9_amd64.deb
+sudo apt install ./ximage_1.4.10_amd64.deb
 ```
-- **Fedora / RHEL / openSUSE (`ximage-1.4.9-1.x86_64.rpm`)**:
+- **Fedora / RHEL / openSUSE (`ximage-1.4.10-1.x86_64.rpm`)**:
 ```bash
-sudo dnf install ./ximage-1.4.9-1.x86_64.rpm
+sudo dnf install ./ximage-1.4.10-1.x86_64.rpm
 ```
-- **Universal Linux (`xImage-1.4.9-x86_64.AppImage`)** (Arch, SteamOS, Mint, Fedora, Ubuntu, etc.):
+- **Universal Linux (`xImage-1.4.10-x86_64.AppImage`)** (Arch, SteamOS, Mint, Fedora, Ubuntu, etc.):
 ```bash
-chmod +x xImage-1.4.9-x86_64.AppImage
-./xImage-1.4.9-x86_64.AppImage
+chmod +x xImage-1.4.10-x86_64.AppImage
+./xImage-1.4.10-x86_64.AppImage
 ```
 
 ## Building from Source
@@ -71,7 +71,7 @@ cmake --build build --config Release
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
 cmake --build build -j
 ./build/ximage_macos_tests
-bash packaging/macos/build_dmg.sh 1.4.9 build/xImage dist
+bash packaging/macos/build_dmg.sh 1.4.10 build/xImage dist
 ```
 
 ### Linux
@@ -80,6 +80,6 @@ sudo apt-get install -y build-essential cmake pkg-config libgtk-3-dev libcurl4-o
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/ximage_linux_tests
-bash packaging/debian/build_deb.sh 1.4.9 build/ximage amd64 dist
-bash packaging/appimage/build_appimage.sh 1.4.9 build/ximage x86_64 dist
+bash packaging/debian/build_deb.sh 1.4.10 build/ximage amd64 dist
+bash packaging/appimage/build_appimage.sh 1.4.10 build/ximage x86_64 dist
 ```

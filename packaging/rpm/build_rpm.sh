@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.4.9}"
+VERSION="${1:-1.4.10}"
 BINARY_PATH="${2:-build/ximage}"
 OUT_DIR="${3:-dist}"
 

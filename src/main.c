@@ -18,6 +18,9 @@
 #define XIMAGE_COPYDATA_OPEN_PATH 0x58494D47u
 #define MAX_THUMB_WORKERS 12
 #define THUMB_REPAINT_TIMER_ID 88
+#define UPDATE_CHECK_TIMER_ID  89
+#define UPDATE_DEFER_TIMER_ID  90
+#define UPDATE_POLL_INTERVAL_MS (5U * 60U * 1000U)
 #define XTHUMB_MEM_BUDGET_BYTES (256ULL * 1024ULL * 1024ULL)
 
 typedef struct {
@@ -68,6 +71,10 @@ typedef struct {
 
     XUpdateRelease pending_update;
     bool has_pending_update;
+    bool update_check_inflight;
+    bool update_prompt_open;
+    XUpdateRelease deferred_update;
+    bool has_deferred_update;
     wchar_t status_parts[4][256];
 
     /* Multi-threaded background thumbnail worker pool */
@@ -1871,18 +1878,73 @@ static int collect_selected_files(const wchar_t ***out_list, bool fallback_all) 
 
 /* ==================== Background Auto-Update Thread ==================== */
 
+typedef struct {
+    HWND target;
+    wchar_t owner[64];
+    wchar_t repo[64];
+} UpdateCheckReq;
+
+static void save_window_placement(HWND hwnd);
+
+static void open_url_utf8(const char *url) {
+    if (!url || !url[0]) return;
+    wchar_t wurl[512] = {0};
+    MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 512);
+    if (wurl[0]) ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+}
+
 static DWORD WINAPI update_check_thread(LPVOID param) {
-    HWND target = (HWND)param;
+    UpdateCheckReq *req = (UpdateCheckReq *)param;
+    if (!req) return 0;
     XUpdateRelease *rel = (XUpdateRelease *)calloc(1, sizeof(XUpdateRelease));
-    if (xupdate_check_github(g_settings.github_owner, g_settings.github_repo, rel)) {
-        PostMessageW(target, WM_APP_UPDATE_READY, 1, (LPARAM)rel);
+    bool ok = rel && xupdate_check_github(req->owner, req->repo, rel);
+    if (ok) {
+        if (!IsWindow(req->target) || !PostMessageW(req->target, WM_APP_UPDATE_READY, 1, (LPARAM)rel)) {
+            free(rel);
+        }
     } else {
         free(rel);
+        if (IsWindow(req->target)) {
+            PostMessageW(req->target, WM_APP_UPDATE_READY, 0, 0);
+        }
     }
+    free(req);
     return 0;
 }
 
-static void handle_update_prompt(const XUpdateRelease *rel, bool show_uptodate_msg) {
+static void maybe_start_auto_update_check(HWND hwnd, bool is_startup) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    if (g_app.update_check_inflight || g_app.update_prompt_open) return;
+    if (!xupdate_should_check(g_settings.auto_update_enabled,
+                              g_settings.update_check_interval_hours,
+                              g_settings.last_update_check_unix,
+                              (int64_t)time(NULL),
+                              is_startup)) {
+        return;
+    }
+    UpdateCheckReq *req = (UpdateCheckReq *)calloc(1, sizeof(UpdateCheckReq));
+    if (!req) return;
+    req->target = hwnd;
+    wcscpy_s(req->owner, 64, g_settings.github_owner);
+    wcscpy_s(req->repo, 64, g_settings.github_repo);
+    g_app.update_check_inflight = true;
+    HANDLE th = CreateThread(NULL, 0, update_check_thread, req, 0, NULL);
+    if (th) {
+        CloseHandle(th);
+    } else {
+        g_app.update_check_inflight = false;
+        free(req);
+    }
+}
+
+static HWND pick_update_prompt_owner(void) {
+    HWND fs = xui_fullscreen_get_active();
+    if (fs && IsWindowVisible(fs)) return fs;
+    if (g_app.hwnd && IsWindowVisible(g_app.hwnd)) return g_app.hwnd;
+    return NULL;
+}
+
+static void handle_update_prompt(HWND owner, const XUpdateRelease *rel, bool show_uptodate_msg) {
     if (!rel) return;
     g_settings.last_update_check_unix = (int64_t)time(NULL);
     xsettings_save(&g_settings, NULL);
@@ -1892,32 +1954,32 @@ static void handle_update_prompt(const XUpdateRelease *rel, bool show_uptodate_m
         g_app.has_pending_update = true;
         update_status_bar();
 
-        wchar_t msg[1024], wtag[64];
-        MultiByteToWideChar(CP_UTF8, 0, rel->tag_name, -1, wtag, 64);
-        _snwprintf_s(msg, 1024, _TRUNCATE,
-            L"A new version of xImage (%s) is available on GitHub!\n\nCurrent: v%s\nLatest: %s\n\nDownload and auto-update now?",
-            wtag, XIMAGE_VERSION_STR, wtag);
-        if (xui_msgbox(g_app.hwnd, msg, L"xImage Auto-Update", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-            if (rel->asset_url[0]) {
-                wchar_t local_asset[MAX_PATH] = {0};
-                if (xupdate_download_asset(rel, local_asset, MAX_PATH) && xupdate_launch_installer(local_asset)) {
+        g_app.update_prompt_open = true;
+        int act = xui_dlg_update_available(owner, rel);
+        g_app.update_prompt_open = false;
+
+        if (act == XUPD_ACT_DOWNLOAD && rel->asset_url[0]) {
+            wchar_t local_asset[MAX_PATH] = {0};
+            if (xupdate_download_asset(rel, local_asset, MAX_PATH) && xupdate_launch_installer(local_asset)) {
+                HWND active_fs = xui_fullscreen_get_active();
+                if (active_fs) {
                     PostQuitMessage(0);
-                } else {
-                    xui_msgbox(g_app.hwnd, L"Download failed. Opening GitHub release page instead.", L"Auto-Update", MB_OK | MB_ICONWARNING);
-                    wchar_t wurl[256];
-                    MultiByteToWideChar(CP_UTF8, 0, rel->html_url, -1, wurl, 256);
-                    ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+                    xui_fullscreen_close_active();
+                } else if (g_app.hwnd && IsWindow(g_app.hwnd)) {
+                    if (IsWindowVisible(g_app.hwnd)) save_window_placement(g_app.hwnd);
+                    DestroyWindow(g_app.hwnd);
                 }
-            } else if (rel->html_url[0]) {
-                wchar_t wurl[256];
-                MultiByteToWideChar(CP_UTF8, 0, rel->html_url, -1, wurl, 256);
-                ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+            } else {
+                xui_msgbox(owner, L"Download failed. Opening GitHub release page instead.", L"Auto-Update", MB_OK | MB_ICONWARNING);
+                open_url_utf8(rel->html_url);
             }
+        } else if ((act == XUPD_ACT_VIEW_PAGE || act == XUPD_ACT_DOWNLOAD) && rel->html_url[0]) {
+            open_url_utf8(rel->html_url);
         }
     } else if (show_uptodate_msg) {
         wchar_t msg[256];
         _snwprintf_s(msg, 256, _TRUNCATE, L"xImage v%s is up to date!", XIMAGE_VERSION_STR);
-        xui_msgbox(g_app.hwnd, msg, L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+        xui_msgbox(owner, msg, L"Check for Updates", MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -2112,6 +2174,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             refresh_favorites_menu();
             sync_theme_ui();
             layout_main_window();
+            SetTimer(hwnd, UPDATE_CHECK_TIMER_ID, UPDATE_POLL_INTERVAL_MS, NULL);
             return 0;
         }
 
@@ -2214,9 +2277,51 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
 
+        case WM_TIMER:
+            if (wp == UPDATE_CHECK_TIMER_ID) {
+                maybe_start_auto_update_check(hwnd, false);
+                return 0;
+            }
+            if (wp == UPDATE_DEFER_TIMER_ID) {
+                if (!g_app.has_deferred_update) {
+                    KillTimer(hwnd, UPDATE_DEFER_TIMER_ID);
+                    return 0;
+                }
+                HWND owner = pick_update_prompt_owner();
+                if (!g_app.update_prompt_open && owner && IsWindowEnabled(owner)) {
+                    XUpdateRelease rel = g_app.deferred_update;
+                    g_app.has_deferred_update = false;
+                    KillTimer(hwnd, UPDATE_DEFER_TIMER_ID);
+                    handle_update_prompt(owner, &rel, false);
+                }
+                return 0;
+            }
+            break;
+
         case WM_APP_UPDATE_READY: {
+            g_app.update_check_inflight = false;
             XUpdateRelease *rel = (XUpdateRelease *)lp;
-            if (rel) { handle_update_prompt(rel, false); free(rel); }
+            if (wp == 1 && rel) {
+                if (!rel->update_available) {
+                    g_settings.last_update_check_unix = (int64_t)time(NULL);
+                    xsettings_save(&g_settings, NULL);
+                } else {
+                    HWND owner = pick_update_prompt_owner();
+                    if (g_app.update_prompt_open || !owner || !IsWindowEnabled(owner)) {
+                        g_settings.last_update_check_unix = (int64_t)time(NULL);
+                        xsettings_save(&g_settings, NULL);
+                        g_app.pending_update = *rel;
+                        g_app.has_pending_update = true;
+                        g_app.deferred_update = *rel;
+                        g_app.has_deferred_update = true;
+                        update_status_bar();
+                        SetTimer(hwnd, UPDATE_DEFER_TIMER_ID, 500, NULL);
+                    } else {
+                        handle_update_prompt(owner, rel, false);
+                    }
+                }
+            }
+            free(rel);
             return 0;
         }
 
@@ -2919,13 +3024,16 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     if (xui_dlg_settings(hwnd)) {
                         sync_theme_ui();
                         navigate_to_folder(g_app.current_folder, NULL);
+                        maybe_start_auto_update_check(hwnd, false);
                     }
                     break;
 
                 case IDM_SET_CHECK_UPDATE: {
                     XUpdateRelease rel;
                     if (xupdate_check_github(g_settings.github_owner, g_settings.github_repo, &rel)) {
-                        handle_update_prompt(&rel, true);
+                        g_app.has_deferred_update = false;
+                        KillTimer(hwnd, UPDATE_DEFER_TIMER_ID);
+                        handle_update_prompt(hwnd, &rel, true);
                     } else {
                         xui_msgbox(hwnd, L"No published GitHub releases found yet (or repository is private without XIMAGE_GITHUB_TOKEN).",
                                    L"Check for Updates", MB_OK | MB_ICONINFORMATION);
@@ -2950,6 +3058,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         }
 
         case WM_DESTROY:
+            KillTimer(hwnd, UPDATE_CHECK_TIMER_ID);
+            KillTimer(hwnd, UPDATE_DEFER_TIMER_ID);
+            g_app.has_deferred_update = false;
             InterlockedExchange(&g_app.thumb_stop, 1);
             if (g_app.thumb_cs_ready) {
                 EnterCriticalSection(&g_app.thumb_cs);
@@ -3263,14 +3374,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
         navigate_to_folder(start_folder, NULL);
     }
 
-    /* Background GitHub Auto-Update check if enabled */
-    if (g_settings.auto_update_enabled) {
-        int64_t now = (int64_t)time(NULL);
-        if (now - g_settings.last_update_check_unix >= (int64_t)g_settings.update_check_interval_hours * 3600) {
-            HANDLE th = CreateThread(NULL, 0, update_check_thread, hwnd, 0, NULL);
-            if (th) CloseHandle(th);
-        }
-    }
+    /* Background GitHub Auto-Update check if enabled and due */
+    maybe_start_auto_update_check(hwnd, true);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {

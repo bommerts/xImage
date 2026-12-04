@@ -18,6 +18,14 @@ bool xupdate_is_newer(int maj, int min, int pat, int cur_maj, int cur_min, int c
     return pat > cur_pat;
 }
 
+bool xupdate_should_check(bool enabled, int interval_hours, int64_t last_check_unix, int64_t now_unix, bool is_startup) {
+    if (!enabled) return false;
+    if (interval_hours <= 0) return is_startup; /* 0 = check on every launch */
+    if (last_check_unix <= 0) return true;      /* never checked yet */
+    if (now_unix < last_check_unix) return true; /* system clock moved backward */
+    return (now_unix - last_check_unix) >= (int64_t)interval_hours * 3600;
+}
+
 static bool json_extract_string(const char *json, const char *key, char *out, size_t cap) {
     if (!json || !key || !out || cap == 0) return false;
     out[0] = 0;

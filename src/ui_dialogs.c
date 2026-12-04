@@ -17,6 +17,7 @@
 static void run_modal(HWND owner, HWND dlg) {
     xtheme_apply_window(dlg);
     ShowWindow(dlg, SW_SHOW);
+    SetForegroundWindow(dlg);
     UpdateWindow(dlg);
     if (owner) EnableWindow(owner, FALSE);
     MSG msg;
@@ -28,7 +29,7 @@ static void run_modal(HWND owner, HWND dlg) {
     }
     if (owner) {
         EnableWindow(owner, TRUE);
-        SetForegroundWindow(owner);
+        if (IsWindowVisible(owner)) SetForegroundWindow(owner);
     }
 }
 
@@ -224,6 +225,9 @@ static HWND create_modal_window(HWND owner, const wchar_t *cls, const wchar_t *t
                                 int client_w, int client_h,
                                 int min_client_w, int min_client_h,
                                 bool clamp_to_work) {
+    if (owner && IsWindow(owner) && (GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+        ex_style |= WS_EX_TOPMOST;
+    }
     UINT dpi = dlg_get_dpi(owner);
     RECT wr = { 0, 0, client_w, client_h };
     dlg_adjust_window_rect(&wr, style, ex_style, dpi);
@@ -1603,10 +1607,24 @@ void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path) {
 
 /* ==================== 11. Comprehensive Settings Dialog ==================== */
 
+static const int k_upd_freq_hours[] = { 0, 1, 6, 12, 24, 168, 720 };
+static const wchar_t *k_upd_freq_labels[] = {
+    L"Every Launch",
+    L"Every Hour",
+    L"Every 6 Hours",
+    L"Every 12 Hours",
+    L"Daily (Default)",
+    L"Weekly",
+    L"Monthly"
+};
+#define UPD_FREQ_PRESET_COUNT ((int)(sizeof(k_upd_freq_hours) / sizeof(k_upd_freq_hours[0])))
+
 typedef struct {
     bool saved;
     XThemeMode prev_theme;
-    HWND cmb_theme, chk_upd, ed_owner, ed_repo, chk_port, chk_dual, chk_esc_exit;
+    int custom_upd_hours;
+    bool has_custom_upd_hours;
+    HWND cmb_theme, chk_upd, cmb_upd_freq, ed_owner, ed_repo, chk_port, chk_dual, chk_esc_exit;
     HWND cmb_wheel, chk_click, chk_rot, chk_smooth, chk_mag, ed_msz, ed_mzm, cmb_mshp;
     HWND ed_ext_exe;
 } SetDlgState;
@@ -1614,6 +1632,7 @@ typedef struct {
 static void settings_retheme_dlg(HWND hwnd, SetDlgState *st) {
     xtheme_apply_window(hwnd);
     xtheme_style_control(st->cmb_theme, 1);
+    xtheme_style_control(st->cmb_upd_freq, 1);
     xtheme_style_control(st->cmb_wheel, 1);
     xtheme_style_control(st->cmb_mshp, 1);
     xtheme_style_control(st->ed_owner, 0);
@@ -1636,6 +1655,10 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             settings_retheme_dlg(hwnd, st);
             return 0;
         }
+        if (LOWORD(wp) == 102 && HIWORD(wp) == BN_CLICKED) {
+            EnableWindow(st->cmb_upd_freq, dlg_chk_is_checked(st->chk_upd));
+            return 0;
+        }
         if (LOWORD(wp) == 116) {
             bool reg_ok = xsettings_register_file_assocs(NULL, NULL);
             if (!reg_ok) {
@@ -1651,6 +1674,12 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) == IDOK) {
             g_settings.theme_mode = (XThemeMode)SendMessageW(st->cmb_theme, CB_GETCURSEL, 0, 0);
             g_settings.auto_update_enabled = dlg_chk_is_checked(st->chk_upd);
+            int fsel = (int)SendMessageW(st->cmb_upd_freq, CB_GETCURSEL, 0, 0);
+            if (fsel >= 0 && fsel < UPD_FREQ_PRESET_COUNT) {
+                g_settings.update_check_interval_hours = k_upd_freq_hours[fsel];
+            } else if (st->has_custom_upd_hours && fsel == UPD_FREQ_PRESET_COUNT) {
+                g_settings.update_check_interval_hours = st->custom_upd_hours;
+            }
             GetWindowTextW(st->ed_owner, g_settings.github_owner, 64);
             GetWindowTextW(st->ed_repo, g_settings.github_repo, 64);
             g_settings.allow_dual_instances = dlg_chk_is_checked(st->chk_dual);
@@ -1690,7 +1719,7 @@ bool xui_dlg_settings(HWND owner) {
     register_dlg_class(L"xImgSetDlg", settings_proc);
     HWND dlg = create_modal_window(owner, L"xImgSetDlg", L"xImage Settings",
                                    WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
-                                   542, 554, 0, 0, false);
+                                   542, 586, 0, 0, false);
     SetDlgState st; memset(&st, 0, sizeof(st));
     st.prev_theme = g_settings.theme_mode;
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
@@ -1703,45 +1732,251 @@ bool xui_dlg_settings(HWND owner) {
     SendMessageW(st.cmb_theme, CB_SETCURSEL, (WPARAM)g_settings.theme_mode, 0);
 
     st.chk_upd = add_chk(dlg, L"Enable Auto-Update from GitHub Releases", 102, 16, 50, 350, 22, g_settings.auto_update_enabled);
-    add_lbl(dlg, L"GitHub Owner:", 16, 80, 95, 20); st.ed_owner = add_edit(dlg, g_settings.github_owner, 103, 115, 77, 140, 24, 0);
-    add_lbl(dlg, L"Repo:", 270, 80, 45, 20); st.ed_repo = add_edit(dlg, g_settings.github_repo, 104, 320, 77, 150, 24, 0);
+    add_lbl(dlg, L"Check Frequency:", 16, 80, 120, 20);
+    st.cmb_upd_freq = add_cmb(dlg, 118, 145, 77, 240, 220);
+    int matched_idx = -1;
+    for (int i = 0; i < UPD_FREQ_PRESET_COUNT; i++) {
+        SendMessageW(st.cmb_upd_freq, CB_ADDSTRING, 0, (LPARAM)k_upd_freq_labels[i]);
+        if (k_upd_freq_hours[i] == g_settings.update_check_interval_hours) matched_idx = i;
+    }
+    if (matched_idx < 0 && g_settings.update_check_interval_hours > 0) {
+        wchar_t custom_lbl[64];
+        _snwprintf_s(custom_lbl, 64, _TRUNCATE, L"Every %d Hours (Custom)", g_settings.update_check_interval_hours);
+        SendMessageW(st.cmb_upd_freq, CB_ADDSTRING, 0, (LPARAM)custom_lbl);
+        st.has_custom_upd_hours = true;
+        st.custom_upd_hours = g_settings.update_check_interval_hours;
+        matched_idx = UPD_FREQ_PRESET_COUNT;
+    }
+    if (matched_idx < 0) matched_idx = 4; /* Daily (24h) */
+    SendMessageW(st.cmb_upd_freq, CB_SETCURSEL, (WPARAM)matched_idx, 0);
+    EnableWindow(st.cmb_upd_freq, g_settings.auto_update_enabled);
 
-    st.chk_port = add_chk(dlg, L"Portable Mode (store settings && DB in app folder for USB)", 105, 16, 112, 460, 22, g_settings.portable_mode);
-    st.chk_dual = add_chk(dlg, L"Allow Dual / Multiple Instances", 106, 16, 138, 300, 22, g_settings.allow_dual_instances);
-    st.chk_esc_exit = add_chk(dlg, L"Press Esc key to exit xImage", 117, 16, 164, 300, 22, g_settings.esc_to_exit);
+    add_lbl(dlg, L"GitHub Owner:", 16, 112, 95, 20); st.ed_owner = add_edit(dlg, g_settings.github_owner, 103, 115, 109, 140, 24, 0);
+    add_lbl(dlg, L"Repo:", 270, 112, 45, 20); st.ed_repo = add_edit(dlg, g_settings.github_repo, 104, 320, 109, 150, 24, 0);
 
-    add_lbl(dlg, L"Mouse Wheel Action:", 16, 200, 130, 20);
-    st.cmb_wheel = add_cmb(dlg, 107, 155, 197, 210, 120);
+    st.chk_port = add_chk(dlg, L"Portable Mode (store settings && DB in app folder for USB)", 105, 16, 144, 460, 22, g_settings.portable_mode);
+    st.chk_dual = add_chk(dlg, L"Allow Dual / Multiple Instances", 106, 16, 170, 300, 22, g_settings.allow_dual_instances);
+    st.chk_esc_exit = add_chk(dlg, L"Press Esc key to exit xImage", 117, 16, 196, 300, 22, g_settings.esc_to_exit);
+
+    add_lbl(dlg, L"Mouse Wheel Action:", 16, 232, 130, 20);
+    st.cmb_wheel = add_cmb(dlg, 107, 155, 229, 210, 120);
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Zoom In / Out");
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Next / Previous Image");
     SendMessageW(st.cmb_wheel, CB_ADDSTRING, 0, (LPARAM)L"Scroll Vertically");
     SendMessageW(st.cmb_wheel, CB_SETCURSEL, (WPARAM)g_settings.wheel_action, 0);
 
-    st.chk_click = add_chk(dlg, L"Single-click toggles Best Fit / Actual Size (100%)", 108, 16, 230, 380, 22, g_settings.single_click_actual_size);
-    st.chk_rot = add_chk(dlg, L"Auto-rotate images by EXIF orientation", 109, 16, 254, 320, 22, g_settings.auto_rotate_exif);
-    st.chk_smooth = add_chk(dlg, L"Smooth high-quality scaling", 110, 16, 278, 260, 22, g_settings.smooth_scaling);
+    st.chk_click = add_chk(dlg, L"Single-click toggles Best Fit / Actual Size (100%)", 108, 16, 262, 380, 22, g_settings.single_click_actual_size);
+    st.chk_rot = add_chk(dlg, L"Auto-rotate images by EXIF orientation", 109, 16, 286, 320, 22, g_settings.auto_rotate_exif);
+    st.chk_smooth = add_chk(dlg, L"Smooth high-quality scaling", 110, 16, 310, 260, 22, g_settings.smooth_scaling);
 
-    st.chk_mag = add_chk(dlg, L"Enable One-Click Magnifier (hold Left click)", 111, 16, 312, 360, 22, g_settings.magnifier_enabled);
+    st.chk_mag = add_chk(dlg, L"Enable One-Click Magnifier (hold Left click)", 111, 16, 344, 360, 22, g_settings.magnifier_enabled);
     wchar_t ms[16], mz[16];
     _snwprintf_s(ms, 16, _TRUNCATE, L"%d", g_settings.magnifier_size);
     _snwprintf_s(mz, 16, _TRUNCATE, L"%.1f", g_settings.magnifier_zoom);
-    add_lbl(dlg, L"Mag Size:", 16, 344, 65, 20); st.ed_msz = add_edit(dlg, ms, 112, 84, 341, 60, 24, ES_NUMBER);
-    add_lbl(dlg, L"Zoom:", 158, 344, 45, 20); st.ed_mzm = add_edit(dlg, mz, 113, 208, 341, 55, 24, 0);
-    st.cmb_mshp = add_cmb(dlg, 114, 280, 341, 110, 100);
+    add_lbl(dlg, L"Mag Size:", 16, 376, 65, 20); st.ed_msz = add_edit(dlg, ms, 112, 84, 373, 60, 24, ES_NUMBER);
+    add_lbl(dlg, L"Zoom:", 158, 376, 45, 20); st.ed_mzm = add_edit(dlg, mz, 113, 208, 373, 55, 24, 0);
+    st.cmb_mshp = add_cmb(dlg, 114, 280, 373, 110, 100);
     SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Square");
     SendMessageW(st.cmb_mshp, CB_ADDSTRING, 0, (LPARAM)L"Circle");
     SendMessageW(st.cmb_mshp, CB_SETCURSEL, (WPARAM)g_settings.magnifier_shape, 0);
 
-    add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 384, 250, 20);
-    st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 406, 510, 24, 0);
+    add_lbl(dlg, L"Primary External Editor (Hotkey E):", 16, 416, 250, 20);
+    st.ed_ext_exe = add_edit(dlg, g_settings.editors[0].exe_path, 115, 16, 438, 510, 24, 0);
 
-    add_lbl(dlg, L"Windows File Associations:", 16, 440, 190, 20);
-    add_btn(dlg, L"Register && Set as Default App...", 116, 16, 462, 235, 28);
+    add_lbl(dlg, L"Windows File Associations:", 16, 472, 190, 20);
+    add_btn(dlg, L"Register && Set as Default App...", 116, 16, 494, 235, 28);
 
-    add_btn(dlg, L"Save Settings", IDOK, 320, 508, 115, 28);
-    add_btn(dlg, L"Cancel", IDCANCEL, 444, 508, 82, 28);
+    add_btn(dlg, L"Save Settings", IDOK, 320, 540, 115, 28);
+    add_btn(dlg, L"Cancel", IDCANCEL, 444, 540, 82, 28);
     run_modal(owner, dlg);
     return st.saved;
+}
+
+/* ==================== 11b. Update Available Notification Dialog ==================== */
+
+typedef struct {
+    wchar_t heading[160];
+    wchar_t subline[160];
+    HWND ed_notes;
+    int footer_y;
+    int action;
+    int default_action;
+} UpdateDlgState;
+
+static void normalize_notes_crlf(const char *utf8, wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!utf8 || !utf8[0]) {
+        wcscpy_s(out, cap, L"A new version of xImage is ready to download from GitHub Releases.");
+        return;
+    }
+    wchar_t *raw = (wchar_t *)calloc(4096, sizeof(wchar_t));
+    if (!raw) {
+        wcscpy_s(out, cap, L"A new version of xImage is ready to download from GitHub Releases.");
+        return;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, raw, 4096);
+    size_t pos = 0;
+    for (size_t i = 0; raw[i] && pos + 2 < cap; i++) {
+        if (raw[i] == L'\r') {
+            out[pos++] = L'\r';
+            if (raw[i + 1] == L'\n') { out[pos++] = L'\n'; i++; }
+            else out[pos++] = L'\n';
+        } else if (raw[i] == L'\n') {
+            out[pos++] = L'\r';
+            out[pos++] = L'\n';
+        } else {
+            out[pos++] = raw[i];
+        }
+    }
+    out[pos] = 0;
+    free(raw);
+    if (!out[0]) {
+        wcscpy_s(out, cap, L"A new version of xImage is ready to download from GitHub Releases.");
+    }
+}
+
+static LRESULT CALLBACK update_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    UpdateDlgState *st = (UpdateDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_CTLCOLORSTATIC && st && st->ed_notes && (HWND)lp == st->ed_notes) {
+        SetTextColor((HDC)wp, g_theme.text_primary);
+        SetBkColor((HDC)wp, g_theme.input_bg);
+        return (LRESULT)g_theme.br_input_bg;
+    }
+    LRESULT cc = 0;
+    if (handle_common_theme_msg(msg, wp, lp, &cc)) return cc;
+
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT && st) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc; GetClientRect(hwnd, &rc);
+        FillRect(dc, &rc, g_theme.br_win_bg);
+
+        /* Themed footer strip matching xui_msgbox */
+        RECT foot = { 0, st->footer_y, rc.right, rc.bottom };
+        FillRect(dc, &foot, g_theme.br_toolbar_bg);
+        HPEN sep = CreatePen(PS_SOLID, 1, g_theme.border);
+        HGDIOBJ osep = SelectObject(dc, sep);
+        MoveToEx(dc, 0, st->footer_y, NULL);
+        LineTo(dc, rc.right, st->footer_y);
+        SelectObject(dc, osep);
+        DeleteObject(sep);
+
+        /* Accent icon badge with crisp upward arrow */
+        HBRUSH bbr = CreateSolidBrush(g_theme.accent);
+        HPEN bpn = CreatePen(PS_SOLID, 1, g_theme.accent);
+        HGDIOBJ ob = SelectObject(dc, bbr), op = SelectObject(dc, bpn);
+        Ellipse(dc, 16, 18, 50, 52);
+        SelectObject(dc, op); SelectObject(dc, ob);
+        DeleteObject(bbr); DeleteObject(bpn);
+
+        HPEN ap = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+        HGDIOBJ oap = SelectObject(dc, ap);
+        MoveToEx(dc, 33, 42, NULL); LineTo(dc, 33, 27);
+        MoveToEx(dc, 27, 33, NULL); LineTo(dc, 33, 27); LineTo(dc, 39, 33);
+        SelectObject(dc, oap);
+        DeleteObject(ap);
+
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, g_theme.text_primary);
+        HGDIOBJ of = SelectObject(dc, g_theme.font_bold);
+        RECT hrc = { 62, 17, rc.right - 16, 36 };
+        DrawTextW(dc, st->heading, -1, &hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+        SetTextColor(dc, g_theme.text_secondary);
+        SelectObject(dc, g_theme.font_small);
+        RECT src_rc = { 62, 36, rc.right - 16, 54 };
+        DrawTextW(dc, st->subline, -1, &src_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, of);
+
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_COMMAND && st) {
+        int id = LOWORD(wp);
+        if (id == IDOK) {
+            st->action = st->default_action;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (id == 102) {
+            st->action = XUPD_ACT_VIEW_PAGE;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (id == IDCANCEL) {
+            st->action = XUPD_ACT_LATER;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    if (msg == WM_CLOSE && st) {
+        st->action = XUPD_ACT_LATER;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int xui_dlg_update_available(HWND owner, const XUpdateRelease *rel) {
+    if (!rel) return XUPD_ACT_LATER;
+    register_dlg_class(L"xImgUpdateDlg", update_dlg_proc);
+
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    DWORD ex_style = WS_EX_DLGMODALFRAME;
+
+    int client_w = 500;
+    int footer_y = 290;
+    int client_h = footer_y + 52;
+    HWND dlg = create_modal_window(owner, L"xImgUpdateDlg", L"xImage Update Available",
+                                   style, ex_style, client_w, client_h, 0, 0, false);
+    if (!dlg) return XUPD_ACT_LATER;
+
+    UpdateDlgState st;
+    memset(&st, 0, sizeof(st));
+    st.footer_y = footer_y;
+    st.action = XUPD_ACT_LATER;
+
+    wchar_t wtag[64] = {0};
+    MultiByteToWideChar(CP_UTF8, 0, rel->tag_name[0] ? rel->tag_name : "new", -1, wtag, 64);
+    _snwprintf_s(st.heading, 160, _TRUNCATE, L"A new version of xImage (%s) is available!", wtag);
+    _snwprintf_s(st.subline, 160, _TRUNCATE, L"Installed: v%s   |   Latest: %s", XIMAGE_VERSION_STR, wtag);
+
+    add_lbl(dlg, L"Release Notes:", 16, 68, 160, 20);
+    wchar_t *wnotes = (wchar_t *)calloc(8192, sizeof(wchar_t));
+    if (wnotes) normalize_notes_crlf(rel->notes, wnotes, 8192);
+    st.ed_notes = CreateWindowExW(0, L"EDIT", wnotes ? wnotes : L"",
+        WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        16, 90, client_w - 32, 184, dlg, (HMENU)101, NULL, NULL);
+    free(wnotes);
+    SendMessageW(st.ed_notes, WM_SETFONT, (WPARAM)g_theme.font_ui, TRUE);
+    xtheme_style_control(st.ed_notes, 0);
+
+    bool has_asset = rel->asset_url[0] != 0;
+    bool has_page = rel->html_url[0] != 0;
+    HWND focus_btn = NULL;
+
+    if (has_asset) {
+        st.default_action = XUPD_ACT_DOWNLOAD;
+        if (has_page) {
+            add_btn(dlg, L"View on GitHub", 102, 16, footer_y + 11, 118, 30);
+        }
+        focus_btn = add_btn(dlg, L"Download && Update", IDOK, client_w - 248, footer_y + 11, 142, 30);
+        add_btn(dlg, L"Later", IDCANCEL, client_w - 98, footer_y + 11, 82, 30);
+    } else if (has_page) {
+        st.default_action = XUPD_ACT_VIEW_PAGE;
+        focus_btn = add_btn(dlg, L"Open Release Page", 102, client_w - 248, footer_y + 11, 142, 30);
+        add_btn(dlg, L"Later", IDCANCEL, client_w - 98, footer_y + 11, 82, 30);
+    } else {
+        st.default_action = XUPD_ACT_LATER;
+        focus_btn = add_btn(dlg, L"OK", IDCANCEL, client_w - 98, footer_y + 11, 82, 30);
+    }
+
+    SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
+    if (focus_btn) SetFocus(focus_btn);
+    run_modal(owner, dlg);
+    return st.action;
 }
 
 /* ==================== 12. Interactive Screen Capture Overlay ==================== */

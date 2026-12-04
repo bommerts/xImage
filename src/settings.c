@@ -192,7 +192,9 @@ void xsettings_load(XSettings *s, const wchar_t *override_data_dir) {
     s->auto_update_enabled = GetPrivateProfileIntW(L"General", L"AutoUpdateEnabled", 1, ini) != 0;
     GetPrivateProfileStringW(L"General", L"GitHubOwner", L"bommerts", s->github_owner, 64, ini);
     GetPrivateProfileStringW(L"General", L"GitHubRepo", L"xImage", s->github_repo, 64, ini);
-    s->update_check_interval_hours = GetPrivateProfileIntW(L"General", L"UpdateIntervalHours", 24, ini);
+    s->update_check_interval_hours = (int)GetPrivateProfileIntW(L"General", L"UpdateIntervalHours", 24, ini);
+    if (s->update_check_interval_hours < 0) s->update_check_interval_hours = 24;
+    if (s->update_check_interval_hours > 8760) s->update_check_interval_hours = 8760;
 
     wchar_t buf[64];
     GetPrivateProfileStringW(L"General", L"LastUpdateCheck", L"0", buf, 64, ini);

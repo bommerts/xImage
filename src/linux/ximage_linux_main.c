@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LINUX_MAX_THUMB_WORKERS 8
@@ -67,6 +68,10 @@ typedef struct {
     char **thumb_paths;
     int thumb_path_count;
     int thumb_target_size;
+
+    bool update_check_inflight;
+    bool update_prompt_open;
+    guint update_timer_id;
 } AppCtx;
 
 static AppCtx g_ctx;
@@ -486,12 +491,24 @@ static size_t curl_write_cb(void *ptr, size_t sz, size_t nm, void *ud) {
     return add;
 }
 
-static void check_github_updates_interactive(GtkWidget *parent) {
+static const int k_linux_upd_hours[] = { 0, 1, 6, 12, 24, 168, 720 };
+static const char *k_linux_upd_labels[] = {
+    "Every Launch",
+    "Every Hour",
+    "Every 6 Hours",
+    "Every 12 Hours",
+    "Daily (Default)",
+    "Weekly",
+    "Monthly"
+};
+#define LINUX_UPD_PRESET_COUNT ((int)(sizeof(k_linux_upd_hours) / sizeof(k_linux_upd_hours[0])))
+
+static bool fetch_github_release(const char *owner, const char *repo, XLUpdateRelease *out_rel) {
+    if (!owner || !owner[0] || !repo || !repo[0] || !out_rel) return false;
     CURL *c = curl_easy_init();
-    if (!c) return;
+    if (!c) return false;
     char url[256];
-    snprintf(url, sizeof(url), "https://api.github.com/repos/%s/%s/releases/latest",
-             g_ctx.settings.github_owner, g_ctx.settings.github_repo);
+    snprintf(url, sizeof(url), "https://api.github.com/repos/%s/%s/releases/latest", owner, repo);
     CurlBuf buf = {0};
     struct curl_slist *hdrs = curl_slist_append(NULL, "Accept: application/vnd.github+json");
     curl_easy_setopt(c, CURLOPT_URL, url);
@@ -505,16 +522,181 @@ static void check_github_updates_interactive(GtkWidget *parent) {
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(c);
 
-    XLUpdateRelease rel;
-    if (res == CURLE_OK && buf.data && xl_parse_github_release(buf.data, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH, &rel)) {
-        GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(parent), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
-            rel.update_available ? "New xImage release %s is available!\n%s" : "xImage v%s is up to date (latest: %s).",
-            rel.update_available ? rel.tag_name : XIMAGE_VERSION_STR,
-            rel.update_available ? rel.html_url : rel.tag_name);
-        gtk_dialog_run(GTK_DIALOG(dlg));
-        gtk_widget_destroy(dlg);
-    }
+    bool ok = (res == CURLE_OK && buf.data &&
+               xl_parse_github_release(buf.data, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH, out_rel));
     free(buf.data);
+    return ok;
+}
+
+static void show_linux_update_popup(GtkWidget *parent, const XLUpdateRelease *rel) {
+    if (!parent || !rel || !rel->update_available) return;
+    g_ctx.update_prompt_open = true;
+    GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(parent), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
+        "A new version of xImage (%s) is available!", rel->tag_name);
+    gtk_window_set_title(GTK_WINDOW(dlg), "xImage Update Available");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg),
+        "Installed: v%s   |   Latest: %s\n\n%s",
+        XIMAGE_VERSION_STR, rel->tag_name,
+        rel->html_url[0] ? rel->html_url : "Visit GitHub Releases to download the latest installer.");
+    if (rel->html_url[0]) {
+        gtk_dialog_add_button(GTK_DIALOG(dlg), "Open Release Page", GTK_RESPONSE_ACCEPT);
+    }
+    gtk_dialog_add_button(GTK_DIALOG(dlg), "Later", GTK_RESPONSE_CANCEL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dlg), rel->html_url[0] ? GTK_RESPONSE_ACCEPT : GTK_RESPONSE_CANCEL);
+    gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+    if (resp == GTK_RESPONSE_ACCEPT && rel->html_url[0]) {
+        gtk_show_uri_on_window(GTK_WINDOW(parent), rel->html_url, GDK_CURRENT_TIME, NULL);
+    }
+    g_ctx.update_prompt_open = false;
+}
+
+static void check_github_updates_interactive(GtkWidget *parent) {
+    XLUpdateRelease rel;
+    if (fetch_github_release(g_ctx.settings.github_owner, g_ctx.settings.github_repo, &rel)) {
+        g_ctx.settings.last_update_check_unix = (int64_t)time(NULL);
+        xl_settings_save(&g_ctx.settings, NULL);
+        if (rel.update_available) {
+            show_linux_update_popup(parent, &rel);
+        } else {
+            GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(parent), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                "xImage v%s is up to date (latest: %s).", XIMAGE_VERSION_STR, rel.tag_name);
+            gtk_dialog_run(GTK_DIALOG(dlg));
+            gtk_widget_destroy(dlg);
+        }
+    }
+}
+
+typedef struct {
+    char owner[64];
+    char repo[64];
+} LinuxUpdReq;
+
+typedef struct {
+    bool ok;
+    XLUpdateRelease rel;
+} LinuxUpdRes;
+
+static gboolean on_linux_update_ready(gpointer data) {
+    LinuxUpdRes *res = (LinuxUpdRes *)data;
+    g_ctx.update_check_inflight = false;
+    if (res && g_ctx.win && GTK_IS_WIDGET(g_ctx.win)) {
+        if (res->ok) {
+            g_ctx.settings.last_update_check_unix = (int64_t)time(NULL);
+            xl_settings_save(&g_ctx.settings, NULL);
+            if (res->rel.update_available && !g_ctx.update_prompt_open) {
+                show_linux_update_popup(g_ctx.win, &res->rel);
+            }
+        }
+    }
+    free(res);
+    return G_SOURCE_REMOVE;
+}
+
+static void *linux_update_worker(void *arg) {
+    LinuxUpdReq *req = (LinuxUpdReq *)arg;
+    LinuxUpdRes *res = (LinuxUpdRes *)calloc(1, sizeof(LinuxUpdRes));
+    if (req && res) {
+        res->ok = fetch_github_release(req->owner, req->repo, &res->rel);
+    }
+    free(req);
+    if (res) g_idle_add(on_linux_update_ready, res);
+    return NULL;
+}
+
+static void linux_maybe_start_auto_update(bool is_startup) {
+    if (g_ctx.update_check_inflight || g_ctx.update_prompt_open) return;
+    if (!xl_update_should_check(g_ctx.settings.auto_update_enabled,
+                                g_ctx.settings.update_check_interval_hours,
+                                g_ctx.settings.last_update_check_unix,
+                                (int64_t)time(NULL),
+                                is_startup)) {
+        return;
+    }
+    LinuxUpdReq *req = (LinuxUpdReq *)calloc(1, sizeof(LinuxUpdReq));
+    if (!req) return;
+    snprintf(req->owner, sizeof(req->owner), "%s", g_ctx.settings.github_owner);
+    snprintf(req->repo, sizeof(req->repo), "%s", g_ctx.settings.github_repo);
+    g_ctx.update_check_inflight = true;
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, linux_update_worker, req) == 0) {
+        pthread_detach(tid);
+    } else {
+        g_ctx.update_check_inflight = false;
+        free(req);
+    }
+}
+
+static gboolean on_linux_update_timer(gpointer data) {
+    (void)data;
+    linux_maybe_start_auto_update(false);
+    return G_SOURCE_CONTINUE;
+}
+
+static void on_linux_upd_chk_toggled(GtkToggleButton *btn, gpointer data) {
+    GtkWidget *combo = (GtkWidget *)data;
+    if (combo) gtk_widget_set_sensitive(combo, gtk_toggle_button_get_active(btn));
+}
+
+static void on_settings(GtkWidget *w, gpointer d) {
+    (void)w; (void)d;
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("xImage Settings", GTK_WINDOW(g_ctx.win),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "Cancel", GTK_RESPONSE_CANCEL,
+        "Save Settings", GTK_RESPONSE_ACCEPT, NULL);
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+
+    GtkWidget *chk_upd = gtk_check_button_new_with_label("Enable Auto-Update from GitHub Releases");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_upd), g_ctx.settings.auto_update_enabled ? TRUE : FALSE);
+    gtk_box_pack_start(GTK_BOX(box), chk_upd, FALSE, FALSE, 0);
+
+    GtkWidget *frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *flbl = gtk_label_new("Check Frequency:");
+    GtkWidget *cmb_freq = gtk_combo_box_text_new();
+    int matched = -1;
+    bool has_custom = false;
+    int custom_hours = g_ctx.settings.update_check_interval_hours;
+    for (int i = 0; i < LINUX_UPD_PRESET_COUNT; i++) {
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cmb_freq), k_linux_upd_labels[i]);
+        if (k_linux_upd_hours[i] == g_ctx.settings.update_check_interval_hours) matched = i;
+    }
+    if (matched < 0 && custom_hours > 0) {
+        char clbl[64];
+        snprintf(clbl, sizeof(clbl), "Every %d Hours (Custom)", custom_hours);
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cmb_freq), clbl);
+        has_custom = true;
+        matched = LINUX_UPD_PRESET_COUNT;
+    }
+    if (matched < 0) matched = 4;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(cmb_freq), matched);
+    gtk_widget_set_sensitive(cmb_freq, g_ctx.settings.auto_update_enabled ? TRUE : FALSE);
+    g_signal_connect(chk_upd, "toggled", G_CALLBACK(on_linux_upd_chk_toggled), cmb_freq);
+    gtk_box_pack_start(GTK_BOX(frow), flbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(frow), cmb_freq, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), frow, FALSE, FALSE, 0);
+
+    GtkWidget *chk_esc = gtk_check_button_new_with_label("Press Esc key to exit xImage");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_esc), g_ctx.settings.esc_to_exit ? TRUE : FALSE);
+    gtk_box_pack_start(GTK_BOX(box), chk_esc, FALSE, FALSE, 0);
+
+    gtk_container_add(GTK_CONTAINER(area), box);
+    gtk_widget_show_all(dlg);
+
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+        g_ctx.settings.auto_update_enabled = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_upd)) != FALSE;
+        gint sel = gtk_combo_box_get_active(GTK_COMBO_BOX(cmb_freq));
+        if (sel >= 0 && sel < LINUX_UPD_PRESET_COUNT) {
+            g_ctx.settings.update_check_interval_hours = k_linux_upd_hours[sel];
+        } else if (has_custom && sel == LINUX_UPD_PRESET_COUNT) {
+            g_ctx.settings.update_check_interval_hours = custom_hours;
+        }
+        g_ctx.settings.esc_to_exit = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_esc)) != FALSE;
+        xl_settings_save(&g_ctx.settings, NULL);
+        linux_maybe_start_auto_update(false);
+    }
+    gtk_widget_destroy(dlg);
 }
 
 static void on_rot_l(GtkWidget *w, gpointer d) { (void)w; (void)d; if (g_ctx.current) commit_edit(xl_rotate90(g_ctx.current, 3)); }
@@ -646,9 +828,10 @@ int main(int argc, char **argv) {
         {"Rot L", G_CALLBACK(on_rot_l)}, {"Rot R", G_CALLBACK(on_rot_r)},
         {"Gray", G_CALLBACK(on_gray)}, {"Sepia", G_CALLBACK(on_sepia)},
         {"Auto", G_CALLBACK(on_auto)}, {"Undo", G_CALLBACK(on_undo)},
-        {"Save", G_CALLBACK(on_save)}, {"Check Update", G_CALLBACK(on_update)}
+        {"Save", G_CALLBACK(on_save)}, {"Check Update", G_CALLBACK(on_update)},
+        {"Settings", G_CALLBACK(on_settings)}
     };
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         GtkWidget *b = gtk_button_new_with_label(btns[i].lbl);
         g_signal_connect(b, "clicked", btns[i].cb, NULL);
         gtk_box_pack_start(GTK_BOX(tb), b, FALSE, FALSE, 0);
@@ -721,7 +904,15 @@ int main(int argc, char **argv) {
         }
     }
 
+    g_ctx.update_timer_id = g_timeout_add_seconds(300, on_linux_update_timer, NULL);
+    linux_maybe_start_auto_update(true);
+
     gtk_main();
+    g_ctx.win = NULL;
+    if (g_ctx.update_timer_id) {
+        g_source_remove(g_ctx.update_timer_id);
+        g_ctx.update_timer_id = 0;
+    }
     linux_thumb_pool_stop();
     free(g_ctx.thumb_imgs);
     for (int i = 0; i < g_ctx.file_count; i++) free(g_ctx.folder_files[i]);

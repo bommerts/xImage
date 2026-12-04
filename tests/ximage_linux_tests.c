@@ -11,18 +11,28 @@ int main(void) {
     xl_settings_defaults(&s);
     CHECK(s.theme_mode == XTHEME_SYSTEM, "Linux defaults to Follow System theme");
     CHECK(s.auto_update_enabled, "Linux defaults to Auto-Update enabled");
+    CHECK(s.update_check_interval_hours == 24, "Linux defaults to 24h update interval");
     CHECK(s.esc_to_exit, "Linux defaults to Esc-to-exit enabled");
 
     const char *dir = "/tmp/ximage_linux_test_cfg";
     s.theme_mode = XTHEME_DARK;
     s.esc_to_exit = false;
+    s.update_check_interval_hours = 168;
+    s.last_update_check_unix = 1700000456;
     s.has_win_placement = true;
     s.win_x = 100; s.win_y = 60; s.win_w = 1440; s.win_h = 900; s.win_maximized = true;
     xl_settings_save(&s, dir);
     XLSettings r;
     xl_settings_load(&r, dir);
-    CHECK(r.theme_mode == XTHEME_DARK && !r.esc_to_exit && r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
+    CHECK(r.theme_mode == XTHEME_DARK && !r.esc_to_exit && r.update_check_interval_hours == 168 &&
+          r.last_update_check_unix == 1700000456 &&
+          r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
           "Linux settings & window placement persist cleanly");
+    CHECK(!xl_update_should_check(false, 24, 0, 1000000, true), "Linux disabled skips check");
+    CHECK(xl_update_should_check(true, 0, 1000000, 1000001, true), "Linux Every Launch checks on startup");
+    CHECK(!xl_update_should_check(true, 0, 1000000, 1005000, false), "Linux Every Launch skips timer");
+    CHECK(!xl_update_should_check(true, 6, 1000000, 1000000 + 5 * 3600, false), "Linux interval not elapsed");
+    CHECK(xl_update_should_check(true, 6, 1000000, 1000000 + 6 * 3600, false), "Linux interval elapsed");
 
     XLImage *im = xl_img_create(80, 60);
     for (int i = 0; i < 80 * 60; i++) { im->rgba[i*4+0]=220; im->rgba[i*4+1]=30; im->rgba[i*4+2]=30; im->rgba[i*4+3]=255; }

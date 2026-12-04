@@ -46,6 +46,7 @@ int main(void) {
     xsettings_init_defaults(&s);
     CHECK(s.theme_mode == THEME_SYSTEM, "Default theme must be Follow System");
     CHECK(s.auto_update_enabled == true, "Auto-update should default to enabled");
+    CHECK(s.update_check_interval_hours == 24, "Auto-update interval should default to 24 hours");
     CHECK(s.esc_to_exit == true, "Esc key to exit should default to enabled");
     CHECK(wcscmp(s.github_owner, L"bommerts") == 0, "GitHub owner is bommerts");
     CHECK(wcscmp(s.github_repo, L"xImage") == 0, "GitHub repo is xImage");
@@ -67,6 +68,8 @@ int main(void) {
     xsettings_get_data_dir(pdata, MAX_PATH, dir);
     s.theme_mode = THEME_DARK;
     s.esc_to_exit = false;
+    s.update_check_interval_hours = 0; /* Every Launch */
+    s.last_update_check_unix = 1700000123;
     s.has_win_placement = true;
     s.win_x = 120; s.win_y = 80; s.win_w = 1520; s.win_h = 910; s.win_maximized = true;
     xsettings_save(&s, pdata);
@@ -74,6 +77,16 @@ int main(void) {
     xsettings_load(&reloaded, pdata);
     CHECK(reloaded.theme_mode == THEME_DARK, "Persisted theme reloaded cleanly");
     CHECK(reloaded.esc_to_exit == false, "Persisted esc_to_exit=false reloaded cleanly");
+    CHECK(reloaded.update_check_interval_hours == 0, "Persisted interval 0 (Every Launch) reloaded cleanly");
+    CHECK(reloaded.last_update_check_unix == 1700000123, "Persisted last_update_check_unix reloaded cleanly");
+    s.update_check_interval_hours = 168; /* Weekly */
+    xsettings_save(&s, pdata);
+    xsettings_load(&reloaded, pdata);
+    CHECK(reloaded.update_check_interval_hours == 168, "Persisted weekly interval (168h) reloaded cleanly");
+    s.update_check_interval_hours = -5;
+    xsettings_save(&s, pdata);
+    xsettings_load(&reloaded, pdata);
+    CHECK(reloaded.update_check_interval_hours == 24, "Negative update interval falls back to 24h default");
     CHECK(reloaded.has_win_placement && reloaded.win_x == 120 && reloaded.win_y == 80 &&
           reloaded.win_w == 1520 && reloaded.win_h == 910 && reloaded.win_maximized,
           "Persisted window size, position, and maximized state reloaded cleanly");
@@ -234,6 +247,14 @@ int main(void) {
         CHECK(xsettings_get_parent_dir(root_file, root_file, MAX_PATH) && _wcsicmp(root_file, L"C:\\") == 0,
               "Drive root file resolves to drive root folder");
     }
+
+    CHECK(!xupdate_should_check(false, 24, 0, 1000000, true), "Auto-update disabled skips check");
+    CHECK(xupdate_should_check(true, 0, 1000000, 1000001, true), "Every Launch checks on startup");
+    CHECK(!xupdate_should_check(true, 0, 1000000, 1005000, false), "Every Launch does not re-check on timer");
+    CHECK(xupdate_should_check(true, 24, 0, 1000000, false), "Never checked triggers immediately");
+    CHECK(!xupdate_should_check(true, 24, 1000000, 1000000 + 23 * 3600, true), "Interval not elapsed skips check");
+    CHECK(xupdate_should_check(true, 24, 1000000, 1000000 + 24 * 3600, false), "Interval elapsed triggers check");
+    CHECK(xupdate_should_check(true, 168, 1000000, 999000, false), "Backward clock jump triggers check");
 
     wchar_t script[MAX_PATH];
     CHECK(xupdate_create_apply_script(L"C:\\tmp\\xImage-win-x64.zip", dir, L"C:\\app\\xImage.exe", 99999, script, MAX_PATH),

@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 9
-#define XIMAGE_VERSION_STR   L"1.4.9"
+#define XIMAGE_VERSION_PATCH 10
+#define XIMAGE_VERSION_STR   L"1.4.10"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -316,13 +316,19 @@ typedef struct {
     char tag_name[64];
     int major, minor, patch;
     char title[128];
-    char notes[1024];
+    char notes[4096];
     char html_url[256];
     char asset_url[512];
     char asset_name[128];
     int64_t asset_size;
     bool update_available;
 } XUpdateRelease;
+
+enum {
+    XUPD_ACT_LATER     = 0,
+    XUPD_ACT_DOWNLOAD  = 1,
+    XUPD_ACT_VIEW_PAGE = 2
+};
 
 typedef struct {
     COLORREF win_bg;
@@ -550,6 +556,7 @@ bool xexternal_launch(const XExternalEditor *ed, const wchar_t *file_path);
 /* ==================== updater.c ==================== */
 void xupdate_parse_semver(const char *tag, int *maj, int *min, int *pat);
 bool xupdate_is_newer(int maj, int min, int pat, int cur_maj, int cur_min, int cur_pat);
+bool xupdate_should_check(bool enabled, int interval_hours, int64_t last_check_unix, int64_t now_unix, bool is_startup);
 bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat, XUpdateRelease *out_rel);
 bool xupdate_check_github(const wchar_t *owner, const wchar_t *repo, XUpdateRelease *out_rel);
 bool xupdate_download_asset(const XUpdateRelease *rel, wchar_t *out_local_path, size_t cap);
@@ -575,6 +582,7 @@ void xui_hist_set_data(HWND hwnd, const XHistogram *hist);
 
 void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start_idx, const wchar_t *folder, const RECT *monitor_rect);
 void xui_fullscreen_close_active(void);
+HWND xui_fullscreen_get_active(void);
 void xui_fullscreen_get_last_path(wchar_t *out, size_t cap);
 bool xui_fullscreen_was_modified(void);
 XImage *xui_fullscreen_take_last_image(wchar_t *out_path, size_t cap);
@@ -596,6 +604,7 @@ void xui_dlg_scanner(HWND owner, const wchar_t *default_dir);
 void xui_dlg_email(HWND owner, const wchar_t **paths, int count);
 void xui_dlg_exif_comment(HWND owner, const wchar_t *file_path);
 bool xui_dlg_settings(HWND owner);
+int xui_dlg_update_available(HWND owner, const XUpdateRelease *rel);
 XImage *xui_dlg_capture_overlay(HWND owner, const XImage *full_screen, bool freehand);
 bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt, wchar_t *buf, size_t cap);
 int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags);
