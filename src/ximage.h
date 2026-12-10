@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 10
-#define XIMAGE_VERSION_STR   L"1.4.10"
+#define XIMAGE_VERSION_PATCH 11
+#define XIMAGE_VERSION_STR   L"1.4.11"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -493,7 +493,13 @@ XImage *ximg_generate_thumbnail_ex(void *wic_factory, uint8_t *scratch_buf, size
 bool ximg_save(const XImage *img, const wchar_t *path, int quality);
 uint8_t *ximg_encode_memory(const XImage *img, const wchar_t *ext, int quality, size_t *out_size);
 bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path, int jpeg_quality);
+bool ximg_has_alpha(const XImage *img);
+XImage *ximg_downscale_fast(const XImage *src, int dw, int dh);
+void ximg_draw_checkerboard(HDC hdc, int dx, int dy, int dw, int dh);
 void ximg_draw_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh, bool smooth);
+void ximg_draw_to_hdc_ex(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh, bool smooth, bool checkerboard);
+void ximg_draw_subrect_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh,
+                              int sx, int sy, int sw, int sh, bool smooth, bool checkerboard);
 
 /* ==================== img_edit.c ==================== */
 const wchar_t *xedit_resample_name(XResampleAlg alg);

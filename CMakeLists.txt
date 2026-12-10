@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(xImage VERSION 1.4.10 LANGUAGES C)
+project(xImage VERSION 1.4.11 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -12,6 +12,7 @@ if(WIN32)
         src/settings.c
         src/thumb_cache.c
         src/theme.c
+        src/psd_codec.c
         src/img_core.c
         src/img_edit.c
         src/metadata.c
@@ -103,6 +104,7 @@ else()
     pkg_check_modules(CURL REQUIRED libcurl)
 
     add_executable(ximage
+        src/psd_codec.c
         src/linux/ximage_linux_core.c
         src/linux/ximage_linux_main.c
     )

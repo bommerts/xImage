@@ -19,7 +19,7 @@ static const wchar_t * const g_ximage_assoc_exts[] = {
     L".png", L".bmp", L".dib", L".gif",
     L".webp", L".tif", L".tiff",
     L".heic", L".heif", L".avif", L".jxl",
-    L".ico", L".cur", L".tga", L".pcx", L".psd",
+    L".ico", L".cur", L".tga", L".pcx", L".psd", L".psb",
     L".jp2", L".wdp", L".jxr", L".dds",
     L".ppm", L".pgm", L".wmf", L".emf", L".svg",
     L".cr2", L".cr3", L".crw", L".nef", L".nrw", L".pef", L".raf",

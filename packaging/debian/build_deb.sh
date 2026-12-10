@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.4.10}"
+VERSION="${1:-1.4.11}"
 BINARY_PATH="${2:-build/ximage}"
 ARCH="${3:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}"
 OUT_DIR="${4:-.}"

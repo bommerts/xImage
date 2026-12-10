@@ -36,6 +36,66 @@ static void make_temp_dir(wchar_t *out, size_t cap) {
     CreateDirectoryW(out, NULL);
 }
 
+/* ==================== PSD/PSB Test File Builders ==================== */
+
+static void wr_be16(FILE *f, uint16_t v) {
+    uint8_t b[2] = { (uint8_t)(v >> 8), (uint8_t)(v & 0xFF) };
+    fwrite(b, 1, 2, f);
+}
+
+static void wr_be32(FILE *f, uint32_t v) {
+    uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)(v & 0xFF) };
+    fwrite(b, 1, 4, f);
+}
+
+static void wr_be64(FILE *f, uint64_t v) {
+    wr_be32(f, (uint32_t)(v >> 32));
+    wr_be32(f, (uint32_t)(v & 0xFFFFFFFFu));
+}
+
+static void wr_psd_hdr(FILE *f, uint16_t ver, uint16_t ch, uint32_t w, uint32_t h, uint16_t depth, uint16_t mode) {
+    uint8_t resv[6] = {0};
+    fwrite("8BPS", 1, 4, f);
+    wr_be16(f, ver);
+    fwrite(resv, 1, 6, f);
+    wr_be16(f, ch);
+    wr_be32(f, h);
+    wr_be32(f, w);
+    wr_be16(f, depth);
+    wr_be16(f, mode);
+}
+
+static uint32_t test_adler32(const uint8_t *data, size_t len) {
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < len; i++) {
+        a = (a + data[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
+/* Write a valid RFC 1950 zlib stream using stored DEFLATE blocks (btype=0) */
+static void wr_zlib_stored(FILE *f, const uint8_t *data, size_t len) {
+    uint8_t hdr[2] = { 0x78, 0x01 };
+    fwrite(hdr, 1, 2, f);
+    size_t pos = 0;
+    do {
+        size_t chunk = (len - pos > 65535u) ? 65535u : (len - pos);
+        uint8_t bfinal = (pos + chunk >= len) ? 1 : 0;
+        fwrite(&bfinal, 1, 1, f);
+        uint16_t l16 = (uint16_t)chunk;
+        uint16_t nl16 = (uint16_t)(~l16);
+        uint8_t lb[4] = {
+            (uint8_t)(l16 & 0xFF), (uint8_t)(l16 >> 8),
+            (uint8_t)(nl16 & 0xFF), (uint8_t)(nl16 >> 8)
+        };
+        fwrite(lb, 1, 4, f);
+        if (chunk > 0) fwrite(data + pos, 1, chunk, f);
+        pos += chunk;
+    } while (pos < len);
+    wr_be32(f, test_adler32(data, len));
+}
+
 int main(void) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     wchar_t dir[MAX_PATH];
@@ -401,6 +461,508 @@ int main(void) {
         ximg_free(asym);
         ximg_free(land);
         ximg_free(port);
+    }
+
+    /* 12. Native Pure-C PSD / PSB Decoder, Dimensions, Thumbnails & Safety */
+    {
+        CHECK(ximg_is_supported_file(L"C:\\art\\design.psd"), ".psd is recognized as supported");
+        CHECK(ximg_is_supported_file(L"C:\\art\\poster.psb"), ".psb is recognized as supported");
+
+        /* 12a. 8-bit RGB PSD (Raw compression = 0) */
+        wchar_t psd_rgb[MAX_PATH];
+        _snwprintf_s(psd_rgb, MAX_PATH, _TRUNCATE, L"%s\\test_rgb.psd", dir);
+        {
+            FILE *f = _wfopen(psd_rgb, L"wb");
+            wr_psd_hdr(f, 1, 3, 2, 2, 8, 3);
+            wr_be32(f, 0); /* Color Mode Data */
+            wr_be32(f, 0); /* Image Resources */
+            wr_be32(f, 0); /* Layer & Mask Info */
+            wr_be16(f, 0); /* Raw */
+            uint8_t r[4] = { 255, 0,   0,   200 };
+            uint8_t g[4] = { 0,   255, 0,   150 };
+            uint8_t b[4] = { 0,   0,   255, 100 };
+            fwrite(r, 1, 4, f); fwrite(g, 1, 4, f); fwrite(b, 1, 4, f);
+            fclose(f);
+        }
+        int pw = 0, ph = 0;
+        CHECK(ximg_get_dimensions(psd_rgb, &pw, &ph) && pw == 2 && ph == 2, "Fast PSD header dimensions");
+        XImage *im_rgb = ximg_load(psd_rgb, 0, false);
+        CHECK(im_rgb != NULL && im_rgb->width == 2 && im_rgb->height == 2 &&
+              im_rgb->bgra[0] == 0 && im_rgb->bgra[1] == 0 && im_rgb->bgra[2] == 255 && im_rgb->bgra[3] == 255 &&
+              im_rgb->bgra[4] == 0 && im_rgb->bgra[5] == 255 && im_rgb->bgra[6] == 0 &&
+              im_rgb->bgra[8] == 255 && im_rgb->bgra[9] == 0 && im_rgb->bgra[10] == 0 &&
+              im_rgb->bgra[12] == 100 && im_rgb->bgra[13] == 150 && im_rgb->bgra[14] == 200,
+              "8-bit RGB Raw PSD decodes exact BGRA pixels");
+        CHECK(!ximg_save(im_rgb, psd_rgb, 90), "ximg_save refuses to overwrite PSD with flat PNG");
+        ximg_free(im_rgb);
+
+        /* 12b. 8-bit RGBA PSD (RLE PackBits + negative layer_count = merged transparency) */
+        wchar_t psd_rle[MAX_PATH];
+        _snwprintf_s(psd_rle, MAX_PATH, _TRUNCATE, L"%s\\test_rle_alpha.psd", dir);
+        {
+            FILE *f = _wfopen(psd_rle, L"wb");
+            wr_psd_hdr(f, 1, 4, 4, 2, 8, 3);
+            wr_be32(f, 0); /* Color Mode Data */
+            wr_be32(f, 0); /* Image Resources */
+            /* Layer & Mask Info: 4-byte layer_info_len = 2, int16 layer_count = -1 (merged alpha!) */
+            wr_be32(f, 6);
+            wr_be32(f, 2);
+            wr_be16(f, (uint16_t)(int16_t)-1);
+            wr_be16(f, 1); /* RLE PackBits */
+            /* 4 channels * 2 rows = 8 row lengths, each encoded as 2-byte repeat run (0xFD = -3 -> 4 copies) */
+            for (int i = 0; i < 8; i++) wr_be16(f, 2);
+            uint8_t rle_vals[8] = { 10, 20,  30, 40,  50, 60,  128, 255 };
+            for (int i = 0; i < 8; i++) {
+                uint8_t run[2] = { (uint8_t)(int8_t)-3, rle_vals[i] };
+                fwrite(run, 1, 2, f);
+            }
+            fclose(f);
+        }
+        XImage *im_rle = ximg_load(psd_rle, 0, false);
+        CHECK(im_rle != NULL && im_rle->width == 4 && im_rle->height == 2 &&
+              im_rle->bgra[2] == 10 && im_rle->bgra[1] == 30 && im_rle->bgra[0] == 50 && im_rle->bgra[3] == 128 &&
+              im_rle->bgra[4 * 4 + 2] == 20 && im_rle->bgra[4 * 4 + 1] == 40 &&
+              im_rle->bgra[4 * 4 + 0] == 60 && im_rle->bgra[4 * 4 + 3] == 255,
+              "8-bit RGBA RLE PSD with negative layer_count preserves merged alpha");
+        ximg_free(im_rle);
+
+        /* 12c. 8-bit RGB PSD with positive layer_count + extra user alpha channel -> opaque alpha=255 */
+        wchar_t psd_extra[MAX_PATH];
+        _snwprintf_s(psd_extra, MAX_PATH, _TRUNCATE, L"%s\\test_user_alpha.psd", dir);
+        {
+            FILE *f = _wfopen(psd_extra, L"wb");
+            wr_psd_hdr(f, 1, 4, 2, 1, 8, 3);
+            wr_be32(f, 0);
+            wr_be32(f, 0);
+            wr_be32(f, 6);
+            wr_be32(f, 2);
+            wr_be16(f, 1); /* positive layer_count -> 4th channel is user selection, NOT transparency */
+            wr_be16(f, 0); /* Raw */
+            uint8_t data[8] = { 80, 90, 100, 110, 120, 130, 0, 0 };
+            fwrite(data, 1, 8, f);
+            fclose(f);
+        }
+        XImage *im_extra = ximg_load(psd_extra, 0, false);
+        CHECK(im_extra != NULL && im_extra->bgra[2] == 80 && im_extra->bgra[1] == 100 &&
+              im_extra->bgra[0] == 120 && im_extra->bgra[3] == 255,
+              "Positive layer_count treats extra channel as non-transparency (alpha stays 255)");
+        ximg_free(im_extra);
+
+        /* 12d. 16-bit RGB PSD (Raw) */
+        wchar_t psd_16[MAX_PATH];
+        _snwprintf_s(psd_16, MAX_PATH, _TRUNCATE, L"%s\\test_16bit.psd", dir);
+        {
+            FILE *f = _wfopen(psd_16, L"wb");
+            wr_psd_hdr(f, 1, 3, 2, 1, 16, 3);
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 0);
+            wr_be16(f, 65535); wr_be16(f, 0);      /* R */
+            wr_be16(f, 32768); wr_be16(f, 65535);  /* G */
+            wr_be16(f, 0);     wr_be16(f, 32768);  /* B */
+            fclose(f);
+        }
+        XImage *im_16 = ximg_load(psd_16, 0, false);
+        CHECK(im_16 != NULL && im_16->bgra[2] == 255 && im_16->bgra[1] == 128 && im_16->bgra[0] == 0 &&
+              im_16->bgra[6] == 0 && im_16->bgra[5] == 255 && im_16->bgra[4] == 128,
+              "16-bit RGB PSD converts big-endian 16-bit channels cleanly");
+        ximg_free(im_16);
+
+        /* 12e. 32-bit HDR float RGB PSD (ZIP with prediction = 3, TIFF Tech Note 3) */
+        wchar_t psd_32[MAX_PATH];
+        _snwprintf_s(psd_32, MAX_PATH, _TRUNCATE, L"%s\\test_32bit_zip_pred.psd", dir);
+        {
+            FILE *f = _wfopen(psd_32, L"wb");
+            wr_psd_hdr(f, 1, 3, 2, 1, 32, 3);
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 3); /* ZIP with prediction */
+            float vals[3][2] = { { 1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.214041f, 0.0f } };
+            uint8_t raw[3 * 8];
+            for (int c = 0; c < 3; c++) {
+                uint8_t be[8];
+                for (int x = 0; x < 2; x++) {
+                    uint32_t bits = 0;
+                    memcpy(&bits, &vals[c][x], 4);
+                    be[x * 4 + 0] = (uint8_t)(bits >> 24);
+                    be[x * 4 + 1] = (uint8_t)(bits >> 16);
+                    be[x * 4 + 2] = (uint8_t)(bits >> 8);
+                    be[x * 4 + 3] = (uint8_t)(bits & 0xFF);
+                }
+                /* Interleave into 4 byte planes then apply horizontal byte differencing */
+                uint8_t planes[8] = {
+                    be[0], be[4], be[1], be[5], be[2], be[6], be[3], be[7]
+                };
+                raw[c * 8 + 0] = planes[0];
+                for (int i = 1; i < 8; i++) raw[c * 8 + i] = (uint8_t)(planes[i] - planes[i - 1]);
+            }
+            wr_zlib_stored(f, raw, sizeof(raw));
+            fclose(f);
+        }
+        XImage *im_32 = ximg_load(psd_32, 0, false);
+        CHECK(im_32 != NULL && im_32->bgra[2] == 255 && im_32->bgra[1] == 0 &&
+              im_32->bgra[0] >= 125 && im_32->bgra[0] <= 130 &&
+              im_32->bgra[6] == 0 && im_32->bgra[5] == 255 && im_32->bgra[4] == 0,
+              "32-bit float HDR RGB PSD with ZIP+prediction decodes & gamma-maps cleanly");
+        ximg_free(im_32);
+
+        /* 12f. 8-bit CMYK PSD (Raw) */
+        wchar_t psd_cmyk[MAX_PATH];
+        _snwprintf_s(psd_cmyk, MAX_PATH, _TRUNCATE, L"%s\\test_cmyk.psd", dir);
+        {
+            FILE *f = _wfopen(psd_cmyk, L"wb");
+            wr_psd_hdr(f, 1, 4, 4, 1, 8, 4);
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 0);
+            /* Pixels: [0]=White, [1]=Black, [2]=Cyan, [3]=Red (PSD CMYK is inverted) */
+            uint8_t c_ch[4] = { 255, 255, 0,   255 };
+            uint8_t m_ch[4] = { 255, 255, 255, 0   };
+            uint8_t y_ch[4] = { 255, 255, 255, 0   };
+            uint8_t k_ch[4] = { 255, 0,   255, 255 };
+            fwrite(c_ch, 1, 4, f); fwrite(m_ch, 1, 4, f); fwrite(y_ch, 1, 4, f); fwrite(k_ch, 1, 4, f);
+            fclose(f);
+        }
+        XImage *im_cmyk = ximg_load(psd_cmyk, 0, false);
+        CHECK(im_cmyk != NULL &&
+              im_cmyk->bgra[0] == 255 && im_cmyk->bgra[1] == 255 && im_cmyk->bgra[2] == 255 &&
+              im_cmyk->bgra[4] == 0   && im_cmyk->bgra[5] == 0   && im_cmyk->bgra[6] == 0   &&
+              im_cmyk->bgra[8] == 255 && im_cmyk->bgra[9] == 255 && im_cmyk->bgra[10] == 0  &&
+              im_cmyk->bgra[12] == 0  && im_cmyk->bgra[13] == 0  && im_cmyk->bgra[14] == 255,
+              "8-bit CMYK PSD converts inverted CMYK channels to exact RGB");
+        ximg_free(im_cmyk);
+
+        /* 12g. 8-bit Grayscale, Indexed (with Resource 1047 transparency), 1-bit Bitmap, and Lab PSD */
+        wchar_t psd_idx[MAX_PATH], psd_bmp[MAX_PATH], psd_lab[MAX_PATH];
+        _snwprintf_s(psd_idx, MAX_PATH, _TRUNCATE, L"%s\\test_idx.psd", dir);
+        _snwprintf_s(psd_bmp, MAX_PATH, _TRUNCATE, L"%s\\test_bmp.psd", dir);
+        _snwprintf_s(psd_lab, MAX_PATH, _TRUNCATE, L"%s\\test_lab.psd", dir);
+        {
+            FILE *f = _wfopen(psd_idx, L"wb");
+            wr_psd_hdr(f, 1, 1, 2, 1, 8, 2);
+            wr_be32(f, 768);
+            uint8_t pal[768] = {0};
+            pal[1] = 10; pal[256 + 1] = 20; pal[512 + 1] = 30;
+            pal[2] = 40; pal[256 + 2] = 50; pal[512 + 2] = 60;
+            fwrite(pal, 1, 768, f);
+            /* Image Resource 1047: Transparency Index = 2 */
+            wr_be32(f, 14);
+            fwrite("8BIM", 1, 4, f);
+            wr_be16(f, 1047);
+            wr_be16(f, 0); /* empty Pascal name */
+            wr_be32(f, 2);
+            wr_be16(f, 2);
+            wr_be32(f, 0); /* Layer & Mask */
+            wr_be16(f, 0); /* Raw */
+            uint8_t idx_px[2] = { 1, 2 };
+            fwrite(idx_px, 1, 2, f);
+            fclose(f);
+        }
+        XImage *im_idx = ximg_load(psd_idx, 0, false);
+        CHECK(im_idx != NULL && im_idx->bgra[2] == 10 && im_idx->bgra[1] == 20 && im_idx->bgra[0] == 30 &&
+              im_idx->bgra[3] == 255 && im_idx->bgra[7] == 0,
+              "Indexed PSD decodes 768-byte palette and Resource 1047 transparency index");
+        ximg_free(im_idx);
+
+        {
+            FILE *f = _wfopen(psd_bmp, L"wb");
+            wr_psd_hdr(f, 1, 1, 4, 1, 1, 0);
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 0);
+            uint8_t b1 = 0xA0; /* bits 1010 -> black, white, black, white */
+            fwrite(&b1, 1, 1, f);
+            fclose(f);
+        }
+        XImage *im_bmp = ximg_load(psd_bmp, 0, false);
+        CHECK(im_bmp != NULL && im_bmp->bgra[0] == 0 && im_bmp->bgra[4] == 255 &&
+              im_bmp->bgra[8] == 0 && im_bmp->bgra[12] == 255,
+              "1-bit Bitmap PSD unpacks MSB-first monochrome pixels");
+        ximg_free(im_bmp);
+
+        {
+            FILE *f = _wfopen(psd_lab, L"wb");
+            wr_psd_hdr(f, 1, 3, 2, 1, 8, 9);
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 0);
+            uint8_t lp[2] = { 255, 0 }, ap[2] = { 128, 128 }, bp[2] = { 128, 128 };
+            fwrite(lp, 1, 2, f); fwrite(ap, 1, 2, f); fwrite(bp, 1, 2, f);
+            fclose(f);
+        }
+        XImage *im_lab = ximg_load(psd_lab, 0, false);
+        CHECK(im_lab != NULL && im_lab->bgra[0] >= 253 && im_lab->bgra[1] >= 253 && im_lab->bgra[2] >= 253 &&
+              im_lab->bgra[4] == 0 && im_lab->bgra[5] == 0 && im_lab->bgra[6] == 0,
+              "8-bit CIE Lab PSD converts white and black accurately");
+        ximg_free(im_lab);
+
+        /* 12h. PSB (version 2, 64-bit Layer & Mask length + 32-bit RLE row lengths) */
+        wchar_t psb_p[MAX_PATH];
+        _snwprintf_s(psb_p, MAX_PATH, _TRUNCATE, L"%s\\test_big.psb", dir);
+        {
+            FILE *f = _wfopen(psb_p, L"wb");
+            wr_psd_hdr(f, 2, 1, 3, 1, 8, 1); /* Grayscale PSB */
+            wr_be32(f, 0); /* Color Mode */
+            wr_be32(f, 0); /* Resources */
+            wr_be64(f, 0); /* 64-bit Layer & Mask len for PSB */
+            wr_be16(f, 1); /* RLE */
+            wr_be32(f, 2); /* 32-bit row byte count for PSB */
+            uint8_t run[2] = { (uint8_t)(int8_t)-2, 177 }; /* 3 copies of 177 */
+            fwrite(run, 1, 2, f);
+            fclose(f);
+        }
+        CHECK(ximg_get_dimensions(psb_p, &pw, &ph) && pw == 3 && ph == 1, "Fast PSB header dimensions");
+        XImage *im_psb = ximg_load(psb_p, 0, false);
+        CHECK(im_psb != NULL && im_psb->bgra[0] == 177 && im_psb->bgra[1] == 177 && im_psb->bgra[2] == 177,
+              "PSB v2 with 64-bit lengths and 32-bit RLE row counts decodes cleanly");
+        ximg_free(im_psb);
+
+        /* 12i. Maximize Compatibility OFF (Resource 1057 hasRealMergedData=0) -> layer compositing fallback */
+        wchar_t psd_nocmp[MAX_PATH];
+        _snwprintf_s(psd_nocmp, MAX_PATH, _TRUNCATE, L"%s\\test_nocompat.psd", dir);
+        {
+            FILE *f = _wfopen(psd_nocmp, L"wb");
+            wr_psd_hdr(f, 1, 3, 2, 2, 8, 3);
+            wr_be32(f, 0); /* Color Mode */
+            /* Image Resource 1057 (Version Info): version=1, hasRealMergedData=0 (5 bytes, padded to 6) */
+            wr_be32(f, 18);
+            fwrite("8BIM", 1, 4, f);
+            wr_be16(f, 1057);
+            wr_be16(f, 0);
+            wr_be32(f, 5);
+            wr_be32(f, 1);
+            uint8_t hrmd[2] = { 0, 0 }; /* hasRealMergedData=0 + 1 pad byte */
+            fwrite(hrmd, 1, 2, f);
+
+            /* Section 4: 2 layers (Layer 0 visible green 2x2, Layer 1 hidden red 2x2) */
+            /* Each layer record: 18 (bounds+nch) + 3*6 (3 chans) + 16 (sig/blend/op/clip/flag/fill/extra_len=12) + 12 (extra) = 64 bytes */
+            /* Each layer channel data: 3 * (2 comp + 4 raw) = 18 bytes */
+            uint32_t li_len = 2 + 2 * 64 + 2 * 18;
+            wr_be32(f, 4 + li_len);
+            wr_be32(f, li_len);
+            wr_be16(f, 2); /* 2 layers */
+
+            for (int l = 0; l < 2; l++) {
+                wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 2); wr_be32(f, 2);
+                wr_be16(f, 3); /* R, G, B */
+                for (int c = 0; c < 3; c++) { wr_be16(f, (uint16_t)c); wr_be32(f, 6); }
+                fwrite("8BIMnorm", 1, 8, f);
+                uint8_t meta[4] = { 255, 0, (uint8_t)(l == 1 ? 0x02 : 0x00), 0 }; /* layer 1 hidden! */
+                fwrite(meta, 1, 4, f);
+                wr_be32(f, 12); /* extra_len: 4 mask + 4 blend + 4 padded name */
+                wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            }
+            /* Layer 0 pixels: Green (0, 200, 50) */
+            uint8_t l0[3][4] = { {0,0,0,0}, {200,200,200,200}, {50,50,50,50} };
+            for (int c = 0; c < 3; c++) { wr_be16(f, 0); fwrite(l0[c], 1, 4, f); }
+            /* Layer 1 pixels (hidden!): Red (255, 0, 0) */
+            uint8_t l1[3][4] = { {255,255,255,255}, {0,0,0,0}, {0,0,0,0} };
+            for (int c = 0; c < 3; c++) { wr_be16(f, 0); fwrite(l1[c], 1, 4, f); }
+
+            /* Section 5: white placeholder composite (should be bypassed because hasRealMergedData=0) */
+            wr_be16(f, 0);
+            uint8_t white[12]; memset(white, 255, sizeof(white));
+            fwrite(white, 1, 12, f);
+            fclose(f);
+        }
+        XImage *im_nc = ximg_load(psd_nocmp, 0, false);
+        CHECK(im_nc != NULL && im_nc->bgra[2] == 0 && im_nc->bgra[1] == 200 && im_nc->bgra[0] == 50,
+              "Maximize Compatibility OFF PSD falls back to compositing visible layers and skips hidden layers");
+        ximg_free(im_nc);
+
+        /* 12j. Embedded JPEG Thumbnail (Resource 1036) + PSD Thumbnail Generation */
+        wchar_t psd_thumb[MAX_PATH];
+        _snwprintf_s(psd_thumb, MAX_PATH, _TRUNCATE, L"%s\\test_thumb.psd", dir);
+        {
+            XImage *tj = make_pattern(160, 120);
+            size_t jsz = 0;
+            uint8_t *jbytes = ximg_encode_memory(tj, L".jpg", 85, &jsz);
+            ximg_free(tj);
+            FILE *f = _wfopen(psd_thumb, L"wb");
+            wr_psd_hdr(f, 1, 3, 640, 480, 8, 3);
+            wr_be32(f, 0); /* Color Mode */
+            uint32_t dlen = (uint32_t)(28 + jsz);
+            uint32_t dpad = dlen & 1u;
+            wr_be32(f, 12 + dlen + dpad);
+            fwrite("8BIM", 1, 4, f);
+            wr_be16(f, 1036);
+            wr_be16(f, 0);
+            wr_be32(f, dlen);
+            wr_be32(f, 1); /* kJpegRGB */
+            wr_be32(f, 160);
+            wr_be32(f, 120);
+            wr_be32(f, 160 * 3);
+            wr_be32(f, 160 * 120 * 3);
+            wr_be32(f, (uint32_t)jsz);
+            wr_be16(f, 24);
+            wr_be16(f, 1);
+            fwrite(jbytes, 1, jsz, f);
+            if (dpad) fputc(0, f);
+            wr_be32(f, 0); /* Layer & Mask */
+            fclose(f);
+            free(jbytes);
+        }
+        int tow = 0, toh = 0;
+        XImage *th_psd = ximg_generate_thumbnail(psd_thumb, 160, &tow, &toh);
+        CHECK(th_psd != NULL && tow == 640 && toh == 480 && th_psd->width == 160 && th_psd->height == 120,
+              "PSD fast thumbnail extraction uses embedded JPEG resource 1036");
+        ximg_free(th_psd);
+
+        /* Also verify thumbnail generation for PSD without embedded thumbnail */
+        tow = 0; toh = 0;
+        XImage *th_raw = ximg_generate_thumbnail(psd_rgb, 160, &tow, &toh);
+        CHECK(th_raw != NULL && tow == 2 && toh == 2 && th_raw->width == 2 && th_raw->height == 2,
+              "PSD without embedded thumbnail generates thumbnail from native decoder");
+        ximg_free(th_raw);
+
+        /* 12k. Real DEFLATE Fixed-Huffman (btype=1) and Dynamic-Huffman (btype=2) ZIP PSD */
+        wchar_t psd_zfix[MAX_PATH], psd_zdyn[MAX_PATH];
+        _snwprintf_s(psd_zfix, MAX_PATH, _TRUNCATE, L"%s\\test_zip_fixed.psd", dir);
+        _snwprintf_s(psd_zdyn, MAX_PATH, _TRUNCATE, L"%s\\test_zip_dyn.psd", dir);
+        {
+            static const uint8_t defl_fixed[9] = {
+                0xE3,0x12,0x91,0xD3,0xE0,0xA2,0x00,0x03,0x00
+            };
+            FILE *f = _wfopen(psd_zfix, L"wb");
+            wr_psd_hdr(f, 1, 1, 8, 8, 8, 1); /* 8x8 Grayscale = 64 bytes = {10,20,30,40}*16 */
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 2); /* ZIP without prediction */
+            uint8_t zhdr[2] = { 0x78, 0x9C };
+            fwrite(zhdr, 1, 2, f);
+            fwrite(defl_fixed, 1, sizeof(defl_fixed), f);
+            wr_be32(f, 0); /* trailing adler placeholder */
+            fclose(f);
+        }
+        XImage *im_zfix = ximg_load(psd_zfix, 0, false);
+        CHECK(im_zfix != NULL && im_zfix->width == 8 && im_zfix->height == 8 &&
+              im_zfix->bgra[0] == 10 && im_zfix->bgra[4] == 20 &&
+              im_zfix->bgra[8] == 30 && im_zfix->bgra[12] == 40 &&
+              im_zfix->bgra[63 * 4] == 40,
+              "Fixed-Huffman (btype=1) + LZ77 ZIP PSD inflates exact pixels");
+        ximg_free(im_zfix);
+
+        {
+            static const uint8_t defl_dyn[337] = {
+                0x1D,0x92,0x09,0x15,0x44,0x31,0x08,0x03,0x2B,0x27,0x72,0x90,0x83,0x1C,0xE4,0x20,
+                0xAB,0x33,0xBC,0xBD,0xFE,0x16,0x08,0x39,0x3A,0xEF,0x75,0x32,0x9D,0x49,0x3A,0x95,
+                0x7E,0xD3,0xF5,0xDE,0x0C,0x0F,0x6F,0x39,0x7F,0xE9,0x79,0x3D,0xC3,0x21,0xA5,0x47,
+                0x5F,0x33,0xD2,0xAF,0xAC,0x55,0xE8,0xAA,0x37,0xC5,0xCC,0xD0,0xD0,0x6F,0xB7,0x8A,
+                0xA2,0xE5,0xCA,0x32,0xBA,0x1B,0x2A,0xE5,0x57,0xBA,0x77,0x06,0x80,0xA5,0x63,0x5F,
+                0xC4,0xAE,0xB7,0x14,0x32,0x94,0xE9,0xE4,0xDD,0x0D,0x1F,0x2A,0xBB,0xCC,0xC2,0xC9,
+                0xED,0x05,0xE8,0x16,0xC3,0xAC,0xC8,0xDE,0xB6,0xA5,0xB5,0x0E,0x8F,0x9F,0x61,0x13,
+                0x43,0xC2,0xCE,0x0E,0x14,0x76,0x51,0xE5,0xE8,0x58,0x6C,0xA8,0xDE,0x16,0x7B,0xAA,
+                0xA0,0x46,0x87,0xED,0x00,0x43,0x84,0x55,0x90,0x81,0xBA,0x05,0xE0,0x5F,0x9D,0x09,
+                0x75,0x54,0x10,0xCB,0x59,0xC1,0xE1,0x5A,0x22,0x2C,0x54,0xA8,0x0E,0xF8,0x72,0x82,
+                0xA3,0x9A,0xA6,0xB6,0x41,0xBB,0xCE,0xAD,0x14,0x86,0x85,0x33,0x88,0xF1,0x41,0x71,
+                0x00,0x3A,0xE1,0xBC,0xF0,0x89,0x3D,0xE3,0x9E,0x73,0x13,0x7F,0x5B,0xE2,0xA8,0x84,
+                0xBD,0xD6,0xEB,0x9A,0x1D,0xD0,0x74,0xC9,0x02,0xB9,0x5A,0xE5,0x8E,0x36,0x14,0x3D,
+                0xBD,0xED,0x90,0x11,0x4D,0x3F,0x58,0xBA,0x28,0x06,0x23,0x76,0x41,0x01,0x73,0xB0,
+                0x4C,0xBA,0x66,0x48,0xB9,0x68,0x52,0x92,0xF1,0xF0,0x65,0x2E,0x2B,0x4F,0x9D,0x20,
+                0x7E,0xD4,0xC5,0x91,0xB8,0x16,0x35,0x86,0x03,0x33,0x6A,0x7C,0x50,0xFF,0x50,0x11,
+                0xA1,0x3D,0x6D,0x93,0xDE,0x5C,0xE6,0xE8,0x50,0xA1,0x11,0xB8,0xFD,0xE4,0x9F,0x0D,
+                0xBA,0x70,0x6B,0xCA,0x04,0xE0,0xAC,0xB2,0xF6,0x19,0x4E,0xF1,0x5A,0x11,0x73,0x5F,
+                0x44,0x0C,0x5E,0x38,0xEF,0x52,0x65,0x0B,0x76,0xC9,0x48,0xF7,0x0D,0x5D,0xE3,0xF4,
+                0x87,0x5B,0x25,0xEE,0xE8,0x18,0x09,0xDF,0x85,0xE5,0x2F,0xE0,0x52,0xE0,0x82,0xD1,
+                0x70,0x58,0x86,0xAE,0x70,0x9E,0x21,0xC6,0xDC,0x55,0xB1,0x2C,0x5E,0xE4,0x75,0x26,
+                0x1F
+            };
+            FILE *f = _wfopen(psd_zdyn, L"wb");
+            wr_psd_hdr(f, 1, 3, 16, 16, 8, 3); /* 16x16 RGB = 768 bytes */
+            wr_be32(f, 0); wr_be32(f, 0); wr_be32(f, 0);
+            wr_be16(f, 2); /* ZIP without prediction */
+            uint8_t zhdr[2] = { 0x78, 0x9C };
+            fwrite(zhdr, 1, 2, f);
+            fwrite(defl_dyn, 1, sizeof(defl_dyn), f);
+            wr_be32(f, 0);
+            fclose(f);
+        }
+        XImage *im_zdyn = ximg_load(psd_zdyn, 0, false);
+        CHECK(im_zdyn != NULL && im_zdyn->width == 16 && im_zdyn->height == 16 &&
+              im_zdyn->bgra[2] == 160 && im_zdyn->bgra[1] == 0 && im_zdyn->bgra[0] == 40 &&
+              im_zdyn->bgra[255 * 4 + 2] == 200 && im_zdyn->bgra[255 * 4 + 1] == 80 && im_zdyn->bgra[255 * 4 + 0] == 40,
+              "Dynamic-Huffman (btype=2) + LZ77 ZIP PSD inflates exact pixels");
+        ximg_free(im_zdyn);
+
+        /* 12l. Malformed / truncated PSD fails gracefully */
+        wchar_t psd_bad[MAX_PATH];
+        _snwprintf_s(psd_bad, MAX_PATH, _TRUNCATE, L"%s\\test_bad.psd", dir);
+        {
+            FILE *f = _wfopen(psd_bad, L"wb");
+            fwrite("8BPS\x00\x01\x00\x00\x00\x00\x00\x00\x00\x03", 1, 14, f);
+            fclose(f);
+        }
+        CHECK(!ximg_get_dimensions(psd_bad, &pw, &ph), "Truncated PSD dimensions fails safely");
+        CHECK(ximg_load(psd_bad, 0, false) == NULL, "Truncated PSD load returns NULL safely");
+    }
+
+    /* 13. Alpha-Blended Transparency Rendering & Checkerboard Contrast (Dark Mode Black-on-Transparent Logo) */
+    {
+        CHECK(!ximg_has_alpha(pat), "Opaque image reports ximg_has_alpha == false");
+
+        /* Create a 64x32 image with transparent (0,0,0,0) background and opaque black (0,0,0,255) bar on the right */
+        XImage *logo = ximg_create(64, 32);
+        CHECK(ximg_has_alpha(logo), "Transparent image reports ximg_has_alpha == true");
+        for (int y = 8; y < 24; y++) {
+            for (int x = 40; x < 56; x++) {
+                uint8_t *p = logo->bgra + y * logo->stride + x * 4;
+                p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 255;
+            }
+        }
+
+        HDC scr = GetDC(NULL);
+        HDC mdc = CreateCompatibleDC(scr);
+        BITMAPINFO bi;
+        memset(&bi, 0, sizeof(bi));
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = 128;
+        bi.bmiHeader.biHeight = -64;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        void *mbits = NULL;
+        HBITMAP mbm = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &mbits, NULL, 0);
+        HGDIOBJ oldbm = SelectObject(mdc, mbm);
+
+        /* 13a. Screen draw (checkerboard = true) over dark canvas RGB(17,19,24): 1:1 */
+        HBRUSH dark = CreateSolidBrush(RGB(17, 19, 24));
+        RECT full_rc = { 0, 0, 128, 64 };
+        FillRect(mdc, &full_rc, dark);
+        DeleteObject(dark);
+
+        ximg_draw_to_hdc(mdc, logo, 0, 0, 64, 32, true);
+        COLORREF c_bg0 = GetPixel(mdc, 2, 2);     /* transparent tile (0,0) -> #FFFFFF */
+        COLORREF c_bg1 = GetPixel(mdc, 10, 2);    /* transparent tile (1,0) -> #D4D4D4 */
+        COLORREF c_ink = GetPixel(mdc, 48, 16);   /* opaque black bar on right -> #000000 */
+        CHECK(GetRValue(c_bg0) == 255 && GetGValue(c_bg0) == 255 && GetBValue(c_bg0) == 255 &&
+              GetRValue(c_bg1) == 0xD4 && GetGValue(c_bg1) == 0xD4 && GetBValue(c_bg1) == 0xD4 &&
+              GetRValue(c_ink) == 0 && GetGValue(c_ink) == 0 && GetBValue(c_ink) == 0,
+              "1:1 transparent draw renders checkerboard behind transparent pixels and preserves black artwork");
+
+        /* 13b. Downscaled 2x draw (area averaging) over dark canvas */
+        ximg_draw_to_hdc(mdc, logo, 64, 0, 32, 16, true);
+        COLORREF d_bg = GetPixel(mdc, 66, 2);
+        COLORREF d_ink = GetPixel(mdc, 64 + 24, 8);
+        CHECK(GetRValue(d_bg) >= 200 && GetRValue(d_ink) == 0,
+              "Downscaled transparent draw preserves black artwork on light checkerboard");
+
+        /* 13c. Upscaled 2x draw over dark canvas */
+        ximg_draw_to_hdc(mdc, logo, 0, 0, 128, 64, true);
+        COLORREF u_bg = GetPixel(mdc, 4, 4);
+        COLORREF u_ink = GetPixel(mdc, 96, 32);
+        CHECK(GetRValue(u_bg) >= 200 && GetRValue(u_ink) == 0,
+              "Upscaled transparent draw preserves black artwork on light checkerboard");
+
+        /* 13d. Contact sheet / non-checkerboard alpha blend over colored background */
+        HBRUSH peach = CreateSolidBrush(RGB(240, 200, 180));
+        FillRect(mdc, &full_rc, peach);
+        DeleteObject(peach);
+        ximg_draw_to_hdc_ex(mdc, logo, 0, 0, 64, 32, true, false);
+        COLORREF p_bg = GetPixel(mdc, 2, 2);
+        COLORREF p_ink = GetPixel(mdc, 48, 16);
+        CHECK(GetRValue(p_bg) == 240 && GetGValue(p_bg) == 200 && GetBValue(p_bg) == 180 &&
+              GetRValue(p_ink) == 0 && GetGValue(p_ink) == 0 && GetBValue(p_ink) == 0,
+              "Non-checkerboard alpha draw blends cleanly over page background");
+
+        SelectObject(mdc, oldbm);
+        DeleteObject(mbm);
+        DeleteDC(mdc);
+        ReleaseDC(NULL, scr);
+        ximg_free(logo);
     }
 
     ximg_free(pat);

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "ximage_linux_core.h"
+#include "psd_codec.h"
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 #include <curl/curl.h>
@@ -114,7 +115,27 @@ static void apply_linux_theme(void) {
 
 /* ==================== GdkPixbuf <-> XLImage ==================== */
 
+static bool is_psd_path_c(const char *path) {
+    const char *dot = path ? strrchr(path, '.') : NULL;
+    return dot && (strcasecmp(dot, ".psd") == 0 || strcasecmp(dot, ".psb") == 0);
+}
+
+static XLImage *load_psd_xl(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    int w = 0, h = 0;
+    uint8_t *rgba = NULL;
+    bool ok = xpsd_decode_fp(f, false, &w, &h, &rgba);
+    fclose(f);
+    if (!ok || !rgba || w <= 0 || h <= 0) { free(rgba); return NULL; }
+    XLImage *im = (XLImage *)calloc(1, sizeof(XLImage));
+    if (!im) { free(rgba); return NULL; }
+    im->width = w; im->height = h; im->stride = w * 4; im->rgba = rgba;
+    return im;
+}
+
 static XLImage *load_file_xl(const char *path) {
+    if (is_psd_path_c(path)) return load_psd_xl(path);
     GError *err = NULL;
     GdkPixbuf *pb = gdk_pixbuf_new_from_file(path, &err);
     if (!pb) { if (err) g_error_free(err); return NULL; }
@@ -344,10 +365,32 @@ static void *linux_thumb_worker(void *arg) {
         pthread_mutex_unlock(&g_ctx.thumb_mu);
 
         if (!path[0]) continue;
-        GdkPixbuf *raw = gdk_pixbuf_new_from_file_at_scale(path, tsz, tsz, TRUE, NULL);
-        if (!raw) continue;
-        GdkPixbuf *pb = gdk_pixbuf_apply_embedded_orientation(raw);
-        g_object_unref(raw);
+        GdkPixbuf *pb = NULL;
+        if (is_psd_path_c(path)) {
+            XLImage *im = load_psd_xl(path);
+            if (im) {
+                GdkPixbuf *full = xl_to_pixbuf(im);
+                xl_img_free(im);
+                if (full) {
+                    int ow = gdk_pixbuf_get_width(full), oh = gdk_pixbuf_get_height(full);
+                    int dw = ow, dh = oh;
+                    if (ow > tsz || oh > tsz) {
+                        double sc = (double)tsz / (ow > oh ? ow : oh);
+                        dw = (int)(ow * sc + 0.5); if (dw < 1) dw = 1;
+                        dh = (int)(oh * sc + 0.5); if (dh < 1) dh = 1;
+                        pb = gdk_pixbuf_scale_simple(full, dw, dh, GDK_INTERP_BILINEAR);
+                        g_object_unref(full);
+                    } else {
+                        pb = full;
+                    }
+                }
+            }
+        } else {
+            GdkPixbuf *raw = gdk_pixbuf_new_from_file_at_scale(path, tsz, tsz, TRUE, NULL);
+            if (!raw) continue;
+            pb = gdk_pixbuf_apply_embedded_orientation(raw);
+            g_object_unref(raw);
+        }
         if (!pb) continue;
 
         LinuxThumbResult *res = (LinuxThumbResult *)calloc(1, sizeof(LinuxThumbResult));

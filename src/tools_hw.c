@@ -239,7 +239,7 @@ bool xprint_images(HWND owner, const wchar_t **files, int count, const XPrintOpt
                     double sc = opts->fit_to_cell ? (sx < sy ? sx : sy) : (sx > sy ? sx : sy);
                     int dw = (int)(im->width * sc), dh = (int)(im->height * sc);
                     int dx = cx + (cw - dw) / 2, dy = cy + (ch - dh) / 2;
-                    ximg_draw_to_hdc(hdc, im, dx, dy, dw, dh, true);
+                    ximg_draw_to_hdc_ex(hdc, im, dx, dy, dw, dh, true, false);
                     if (opts->print_filename) {
                         const wchar_t *fn = PathFindFileNameW(files[idx]);
                         TextOutW(hdc, cx, cy + ch + 4, fn, (int)wcslen(fn));

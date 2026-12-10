@@ -2666,7 +2666,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     wchar_t buf[MAX_PATH] = {0};
                     OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
                     ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = hwnd;
-                    ofn.lpstrFilter = L"Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.ico;*.tga;*.pcx;*.cr2;*.nef;*.arw;*.dng\0All Files\0*.*\0";
+                    ofn.lpstrFilter = L"Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.ico;*.tga;*.pcx;*.psd;*.psb;*.cr2;*.nef;*.arw;*.dng\0Photoshop (*.psd;*.psb)\0*.psd;*.psb\0All Files\0*.*\0";
                     ofn.lpstrFile = buf; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_FILEMUSTEXIST;
                     if (GetOpenFileNameW(&ofn)) {
                         wchar_t dir[MAX_PATH]; wcscpy_s(dir, MAX_PATH, buf); PathRemoveFileSpecW(dir);
@@ -2683,9 +2683,12 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 }
                 case IDM_FILE_SAVE:
                     if (g_app.session.current && g_app.session.source_path[0]) {
-                        ximg_save(g_app.session.current, g_app.session.source_path, g_settings.default_jpeg_quality);
-                        g_app.session.is_dirty = false;
-                        navigate_to_folder(g_app.current_folder, g_app.session.source_path);
+                        if (ximg_save(g_app.session.current, g_app.session.source_path, g_settings.default_jpeg_quality)) {
+                            g_app.session.is_dirty = false;
+                            navigate_to_folder(g_app.current_folder, g_app.session.source_path);
+                        } else {
+                            SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE_AS, 0);
+                        }
                     }
                     break;
                 case IDM_FILE_SAVE_AS:

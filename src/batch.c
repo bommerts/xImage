@@ -259,7 +259,7 @@ XImage *xcreate_contact_sheet_page(const wchar_t **files, int count, int page_id
                 FillRect(dc, &sr, sh);
                 DeleteObject(sh);
             }
-            ximg_draw_to_hdc(dc, im, dx, dy, dw, dh, true);
+            ximg_draw_to_hdc_ex(dc, im, dx, dy, dw, dh, true, false);
 
             if (opts->show_names || opts->show_dims) {
                 wchar_t cap[256];

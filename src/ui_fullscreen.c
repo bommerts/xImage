@@ -612,11 +612,14 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case FS_BTN_UNDO:  if (xsession_undo(&st->session)) fs_refresh_view(hwnd, st); break;
                 case FS_BTN_SAVE:
                     if (st->session.current && st->session.source_path[0]) {
-                        ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality);
-                        st->session.is_dirty = false;
-                        g_fs_folder_modified = true;
-                        fs_prefetch_invalidate(st);
-                        fs_refresh_view(hwnd, st);
+                        if (ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality)) {
+                            st->session.is_dirty = false;
+                            g_fs_folder_modified = true;
+                            fs_prefetch_invalidate(st);
+                            fs_refresh_view(hwnd, st);
+                        } else {
+                            SendMessageW(hwnd, WM_COMMAND, FS_BTN_SAVEAS, 0);
+                        }
                     }
                     break;
                 case FS_BTN_SAVEAS:

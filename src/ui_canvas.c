@@ -102,20 +102,7 @@ static void canvas_rebuild_mip(CanvasState *st) {
     double sc = 768.0 / (double)(st->img->width > st->img->height ? st->img->width : st->img->height);
     int mw = (int)(st->img->width * sc); if (mw < 1) mw = 1;
     int mh = (int)(st->img->height * sc); if (mh < 1) mh = 1;
-    XImage *mip = ximg_create_uninit(mw, mh);
-    if (!mip) return;
-    int sw = st->img->width, sh = st->img->height;
-    uint32_t x_step = (uint32_t)(((uint64_t)sw << 16) / (uint64_t)mw);
-    for (int y = 0; y < mh; y++) {
-        int sy = (int)((int64_t)y * sh / mh);
-        const uint32_t *srow = (const uint32_t *)(st->img->bgra + (size_t)sy * (size_t)st->img->stride);
-        uint32_t *drow = (uint32_t *)(mip->bgra + (size_t)y * (size_t)mip->stride);
-        uint32_t sx_fp = 0;
-        for (int x = 0; x < mw; x++, sx_fp += x_step) {
-            drow[x] = srow[sx_fp >> 16];
-        }
-    }
-    st->fast_mip = mip;
+    st->fast_mip = ximg_downscale_fast(st->img, mw, mh);
 }
 
 static void paint_canvas(HWND hwnd, CanvasState *st) {
@@ -174,18 +161,7 @@ static void paint_canvas(HWND hwnd, CanvasState *st) {
             FillRect(mem, &mrc, darkbg);
             DeleteObject(darkbg);
 
-            BITMAPINFO bmi;
-            memset(&bmi, 0, sizeof(bmi));
-            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bmi.bmiHeader.biWidth = st->img->width;
-            bmi.bmiHeader.biHeight = -st->img->height;
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB;
-
-            SetStretchBltMode(mem, COLORONCOLOR);
-            StretchDIBits(mem, lx, ly, msz, msz, sx, st->img->height - sy - src_h, src_w, src_h,
-                          st->img->bgra, &bmi, DIB_RGB_COLORS, SRCCOPY);
+            ximg_draw_subrect_to_hdc(mem, st->img, lx, ly, msz, msz, sx, sy, src_w, src_h, false, true);
 
             /* Crosshair */
             HPEN cp = CreatePen(PS_SOLID, 1, RGB(220, 220, 220));

@@ -564,6 +564,7 @@ bool xl_is_supported_ext(const char *path) {
     if (!dot) return false;
     static const char *exts[] = {
         ".jpg",".jpeg",".png",".bmp",".gif",".webp",".tif",".tiff",".ico",".tga",
+        ".psd",".psb",
         ".heic",".heif",".avif",".svg",".pnm",".ppm",".pgm",".xpm",".jxl",".dng",".cr2",".nef",".arw", NULL
     };
     for (int i = 0; exts[i]; i++) if (strcasecmp(dot, exts[i]) == 0) return true;

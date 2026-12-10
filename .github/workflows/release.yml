@@ -77,7 +77,7 @@ jobs:
       - name: Build Windows ARM64 Installer & Archive
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref }}".StartsWith("refs/tags/v")) { "${{ github.ref_name }}".TrimStart('v') } else { "1.4.10" }
+          $ver = if ("${{ github.ref }}".StartsWith("refs/tags/v")) { "${{ github.ref_name }}".TrimStart('v') } else { "1.4.11" }
           New-Item -ItemType Directory -Force build, dist-arm64, release-win-arm64 | Out-Null
           Copy-Item build-arm64/Release/xImage.exe build/xImage.exe -Force
           dumpbin /headers build/xImage.exe | Select-String "machine"
@@ -121,7 +121,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4.10"
+            VER="1.4.11"
           fi
           chmod +x packaging/debian/build_deb.sh
           bash packaging/debian/build_deb.sh "$VER" build/ximage amd64 dist
@@ -166,7 +166,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4.10"
+            VER="1.4.11"
           fi
           chmod +x packaging/debian/build_deb.sh
           bash packaging/debian/build_deb.sh "$VER" build/ximage arm64 dist
@@ -209,7 +209,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4.10"
+            VER="1.4.11"
           fi
           chmod +x packaging/rpm/build_rpm.sh
           bash packaging/rpm/build_rpm.sh "$VER" build/ximage dist
@@ -254,7 +254,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4.10"
+            VER="1.4.11"
           fi
           chmod +x packaging/appimage/build_appimage.sh
           bash packaging/appimage/build_appimage.sh "$VER" build/ximage x86_64 dist
@@ -284,7 +284,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="1.4.10"
+            VER="1.4.11"
           fi
           chmod +x packaging/macos/build_dmg.sh
           bash packaging/macos/build_dmg.sh "$VER" build/xImage dist
