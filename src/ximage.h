@@ -8,8 +8,8 @@
 
 #define XIMAGE_VERSION_MAJOR 1
 #define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 11
-#define XIMAGE_VERSION_STR   L"1.4.11"
+#define XIMAGE_VERSION_PATCH 12
+#define XIMAGE_VERSION_STR   L"1.4.12"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -500,6 +500,9 @@ void ximg_draw_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh
 void ximg_draw_to_hdc_ex(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh, bool smooth, bool checkerboard);
 void ximg_draw_subrect_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh,
                               int sx, int sy, int sw, int sh, bool smooth, bool checkerboard);
+bool ximg_copy_to_clipboard(HWND owner, const XImage *img);
+bool ximg_copy_file_to_clipboard(HWND owner, const wchar_t *path);
+bool ximg_copy_text_to_clipboard(HWND owner, const wchar_t *text);
 
 /* ==================== img_edit.c ==================== */
 const wchar_t *xedit_resample_name(XResampleAlg alg);
@@ -581,6 +584,10 @@ void xui_canvas_zoom_step(HWND hwnd, double factor);
 void xui_canvas_set_tool(HWND hwnd, XCanvasTool tool);
 void xui_canvas_sync_view(HWND hwnd, double zoom, double ox, double oy);
 void xui_canvas_get_view(HWND hwnd, double *zoom, double *ox, double *oy);
+HMENU xui_build_image_context_menu(bool is_fullscreen, bool has_path,
+                                   bool can_undo, bool can_redo,
+                                   bool is_tagged, int rating);
+bool xui_browse_folder(HWND owner, const wchar_t *title, wchar_t *out_path);
 
 void xui_hist_register(HINSTANCE hInst);
 HWND xui_hist_create(HWND parent, HINSTANCE hInst, int id);

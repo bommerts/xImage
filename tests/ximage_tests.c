@@ -1,5 +1,6 @@
 #include "ximage.h"
 #include <objbase.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -963,6 +964,69 @@ int main(void) {
         DeleteDC(mdc);
         ReleaseDC(NULL, scr);
         ximg_free(logo);
+    }
+
+    /* 14. Clipboard Copy Image (PNG + 24-bit CF_DIB), Copy File (CF_HDROP) & Copy Path */
+    {
+        XImage *clip_img = ximg_create(4, 2);
+        /* Top-left pixel (0,0): opaque red; top-right (3,0): fully transparent (0,0,0,0) */
+        clip_img->bgra[0] = 10; clip_img->bgra[1] = 20; clip_img->bgra[2] = 200; clip_img->bgra[3] = 255;
+        clip_img->bgra[3 * 4 + 3] = 0;
+
+        CHECK(ximg_copy_to_clipboard(NULL, clip_img), "Copy image to clipboard succeeds");
+        if (OpenClipboard(NULL)) {
+            UINT cf_png = RegisterClipboardFormatW(L"PNG");
+            HANDLE hPng = cf_png ? GetClipboardData(cf_png) : NULL;
+            HANDLE hDib = GetClipboardData(CF_DIB);
+            CHECK(hPng != NULL && GlobalSize(hPng) > 16, "Clipboard contains PNG format with alpha");
+            bool dib_ok = false;
+            if (hDib) {
+                const uint8_t *d = (const uint8_t *)GlobalLock(hDib);
+                if (d) {
+                    const BITMAPINFOHEADER *bh = (const BITMAPINFOHEADER *)d;
+                    /* Bottom-up 24-bit DIB: top row (sy=0) is row dy=1 at stride=12 */
+                    const uint8_t *top_row = d + sizeof(BITMAPINFOHEADER) + 12;
+                    dib_ok = (bh->biWidth == 4 && bh->biHeight == 2 && bh->biBitCount == 24 &&
+                              top_row[0] == 10 && top_row[1] == 20 && top_row[2] == 200 &&
+                              top_row[9] == 255 && top_row[10] == 255 && top_row[11] == 255);
+                    GlobalUnlock(hDib);
+                }
+            }
+            CHECK(dib_ok, "Clipboard CF_DIB is valid 24-bit bottom-up DIB with white-composited transparency");
+            CloseClipboard();
+        }
+        ximg_free(clip_img);
+
+        CHECK(ximg_copy_file_to_clipboard(NULL, jpg_p), "Copy file (CF_HDROP) to clipboard succeeds");
+        if (OpenClipboard(NULL)) {
+            HANDLE hDrop = GetClipboardData(CF_HDROP);
+            bool drop_ok = false;
+            if (hDrop) {
+                const DROPFILES *df = (const DROPFILES *)GlobalLock(hDrop);
+                if (df && df->fWide) {
+                    const wchar_t *fp = (const wchar_t *)((const uint8_t *)df + df->pFiles);
+                    drop_ok = (_wcsicmp(fp, jpg_p) == 0);
+                }
+                if (df) GlobalUnlock(hDrop);
+            }
+            CHECK(drop_ok, "Clipboard CF_HDROP holds exact wide file path");
+            CloseClipboard();
+        }
+
+        CHECK(ximg_copy_text_to_clipboard(NULL, jpg_p), "Copy file path (CF_UNICODETEXT) succeeds");
+        if (OpenClipboard(NULL)) {
+            HANDLE hTxt = GetClipboardData(CF_UNICODETEXT);
+            bool txt_ok = false;
+            if (hTxt) {
+                const wchar_t *s = (const wchar_t *)GlobalLock(hTxt);
+                if (s) {
+                    txt_ok = (wcscmp(s, jpg_p) == 0);
+                    GlobalUnlock(hTxt);
+                }
+            }
+            CHECK(txt_ok, "Clipboard CF_UNICODETEXT matches copied path");
+            CloseClipboard();
+        }
     }
 
     ximg_free(pat);

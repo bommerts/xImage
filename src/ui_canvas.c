@@ -1,6 +1,7 @@
 #include "ximage.h"
 #include "resource.h"
 #include <windowsx.h>
+#include <shlobj.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -395,6 +396,33 @@ static LRESULT CALLBACK canvas_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             return 0;
         }
 
+        case WM_RBUTTONUP: {
+            if (!st || !st->img) return 0;
+            SetFocus(hwnd);
+            POINT pt;
+            GetCursorPos(&pt);
+            HWND parent = GetParent(hwnd);
+            if (parent) {
+                SendMessageW(parent, WM_APP_CANVAS_CONTEXT, (WPARAM)hwnd, MAKELPARAM(pt.x, pt.y));
+            }
+            return 0;
+        }
+
+        case WM_CONTEXTMENU: {
+            /* Handle keyboard Shift+F10 / Menu key (mouse right-click already handled in WM_RBUTTONUP) */
+            if (!st || !st->img) return 0;
+            if (GET_X_LPARAM(lp) == -1 && GET_Y_LPARAM(lp) == -1) {
+                RECT rc;
+                GetWindowRect(hwnd, &rc);
+                POINT pt = { (rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2 };
+                HWND parent = GetParent(hwnd);
+                if (parent) {
+                    SendMessageW(parent, WM_APP_CANVAS_CONTEXT, (WPARAM)hwnd, MAKELPARAM(pt.x, pt.y));
+                }
+            }
+            return 0;
+        }
+
         case WM_GESTURE: {
             /* Touch pinch-to-zoom & pan/swipe support */
             GESTUREINFO gi;
@@ -530,4 +558,149 @@ void xui_canvas_get_view(HWND hwnd, double *zoom, double *ox, double *oy) {
     if (zoom) *zoom = st->zoom;
     if (ox) *ox = st->offset_x;
     if (oy) *oy = st->offset_y;
+}
+
+bool xui_browse_folder(HWND owner, const wchar_t *title, wchar_t *out_path) {
+    BROWSEINFOW bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = owner;
+    bi.lpszTitle = title;
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return false;
+    bool ok = SHGetPathFromIDListW(pidl, out_path) != FALSE;
+    CoTaskMemFree(pidl);
+    return ok;
+}
+
+HMENU xui_build_image_context_menu(bool is_fullscreen, bool has_path,
+                                   bool can_undo, bool can_redo,
+                                   bool is_tagged, int rating) {
+    HMENU pop = CreatePopupMenu();
+    if (!pop) return NULL;
+
+    UINT f_path = has_path ? MF_STRING : (MF_STRING | MF_GRAYED);
+    UINT f_undo = can_undo ? MF_STRING : (MF_STRING | MF_GRAYED);
+    UINT f_redo = can_redo ? MF_STRING : (MF_STRING | MF_GRAYED);
+
+    AppendMenuW(pop, MF_STRING, IDM_VIEW_FULLSCREEN,
+                is_fullscreen ? L"Switch to Browser\tEnter" : L"Open in Full Screen\tEnter");
+    AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+
+    /* FastStone-style top-level Clipboard & Save actions */
+    AppendMenuW(pop, MF_STRING, IDM_EDIT_COPY_IMAGE, L"Copy Image\tCtrl+C");
+    AppendMenuW(pop, f_path,    IDM_EDIT_COPY_FILE,  L"Copy File\tCtrl+Shift+C");
+    AppendMenuW(pop, f_path,    IDM_EDIT_COPY_PATH,  L"Copy File Path");
+    AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+
+    AppendMenuW(pop, f_path,    IDM_FILE_SAVE,       L"Save\tCtrl+S");
+    AppendMenuW(pop, MF_STRING, IDM_FILE_SAVE_AS,    L"Save As...\tCtrl+Shift+S");
+
+    /* File submenu */
+    HMENU m_file = CreatePopupMenu();
+    AppendMenuW(m_file, f_path, IDM_FILE_COPY_TO,  L"Copy to Folder...\tC");
+    AppendMenuW(m_file, f_path, IDM_FILE_MOVE_TO,  L"Move to Folder...\tM");
+    AppendMenuW(m_file, f_path, IDM_FILE_RENAME,   L"Rename...\tF2");
+    AppendMenuW(m_file, f_path, IDM_FILE_DELETE,   L"Delete\tDel");
+    AppendMenuW(m_file, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_file, f_path, IDM_FILE_PRINT,    L"Print...\tCtrl+P");
+    AppendMenuW(m_file, f_path, IDM_FILE_EMAIL,    L"Email...");
+    AppendMenuW(m_file, f_path, IDM_FILE_EXPLORER, L"Open in Explorer\tW");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_file, L"File");
+    AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+
+    /* Edit submenu */
+    HMENU m_edit = CreatePopupMenu();
+    AppendMenuW(m_edit, f_undo,    IDM_EDIT_UNDO,       L"Undo\tCtrl+Z");
+    AppendMenuW(m_edit, f_redo,    IDM_EDIT_REDO,       L"Redo\tCtrl+Y");
+    AppendMenuW(m_edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_ROT_LEFT,   L"Rotate Left 90\tL");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_ROT_RIGHT,  L"Rotate Right 90\tR");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_ROT_180,    L"Rotate 180");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_FLIP_H,     L"Flip Horizontal\tH");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_FLIP_V,     L"Flip Vertical\tV");
+    AppendMenuW(m_edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_RESIZE,     L"Resize / Resample...\tCtrl+R");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_CROP,       L"Crop Board...\tX");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_DRAW,       L"Draw Board...\tCtrl+D");
+    AppendMenuW(m_edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_CLONE,      L"Clone Stamp Tool");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_HEAL,       L"Healing Brush Tool");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_REDEYE,     L"Red-Eye Removal");
+    AppendMenuW(m_edit, MF_STRING, IDM_EDIT_POINTER,    L"Pointer / Magnifier");
+    AppendMenuW(m_edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_edit, f_path,    IDM_EDIT_EXT_EDITOR, L"Edit with External Program\tE");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_edit, L"Edit");
+
+    /* Colors submenu */
+    HMENU m_col = CreatePopupMenu();
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_LIGHTING,      L"Adjust Lighting...");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_ADJUST,        L"Adjust Colors...");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_LEVELS,        L"Adjust Levels...");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_CURVES,        L"Adjust Curves...");
+    AppendMenuW(m_col, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_GRAYSCALE,     L"Grayscale");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_SEPIA,         L"Sepia");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_NEGATIVE,      L"Negative");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_AUTO_COLOR,    L"Auto Color Level");
+    AppendMenuW(m_col, MF_STRING, IDM_COLOR_AUTO_CONTRAST, L"Auto Contrast");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_col, L"Colors");
+
+    /* Effects submenu */
+    HMENU m_fx = CreatePopupMenu();
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_SHARPEN_BLUR, L"Sharpen / Blur...");
+    AppendMenuW(m_fx, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_DROPSHADOW,   L"Drop Shadow...");
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_FRAMING,      L"Framing / Mat Border...");
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_BUMPMAP,      L"Bump Map (Relief)...");
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_SKETCH,       L"Pencil Sketch...");
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_OILPAINT,     L"Oil Painting...");
+    AppendMenuW(m_fx, MF_STRING, IDM_FX_LENS,         L"Lens / Spherize...");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_fx, L"Effects");
+
+    AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+
+    /* View submenu */
+    HMENU m_view = CreatePopupMenu();
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_ACTUAL_SIZE, L"Actual Size (100%)");
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_BEST_FIT,    L"Best Fit");
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_ZOOM_IN,     L"Zoom In\t+");
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_ZOOM_OUT,    L"Zoom Out\t-");
+    AppendMenuW(m_view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_PREV_IMAGE,  L"Previous Image\tLeft");
+    AppendMenuW(m_view, MF_STRING, IDM_VIEW_NEXT_IMAGE,  L"Next Image\tRight");
+    AppendMenuW(m_view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m_view, MF_STRING, IDM_TOOLS_SLIDESHOW,  L"Slideshow...\tS");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_view, L"View");
+
+    /* Wallpaper submenu */
+    HMENU m_wall = CreatePopupMenu();
+    AppendMenuW(m_wall, f_path, IDM_CREATE_WALL_FILL,   L"Fill");
+    AppendMenuW(m_wall, f_path, IDM_CREATE_WALL_FIT,    L"Fit");
+    AppendMenuW(m_wall, f_path, IDM_CREATE_WALL_CENTER, L"Center");
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_wall, L"Wallpaper");
+
+    /* Tag & Rating */
+    UINT f_tag = f_path | (is_tagged ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(pop, f_tag, IDM_VIEW_TAG_TOGGLE, L"Tag / Untag\t\\");
+
+    HMENU m_rate = CreatePopupMenu();
+    for (int r = 0; r <= 5; r++) {
+        wchar_t lbl[32];
+        if (r == 0) wcscpy_s(lbl, 32, L"Clear (0)");
+        else _snwprintf_s(lbl, 32, _TRUNCATE, L"%d %s", r, r == 1 ? L"Star" : L"Stars");
+        UINT fr = f_path | (rating == r ? MF_CHECKED : MF_UNCHECKED);
+        AppendMenuW(m_rate, fr, IDM_VIEW_RATE_0 + r, lbl);
+    }
+    AppendMenuW(pop, MF_POPUP, (UINT_PTR)m_rate, L"Rating");
+
+    AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(pop, f_path, IDM_EDIT_EXIF, L"File Properties / EXIF...\tD");
+
+    if (is_fullscreen) {
+        AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(pop, MF_STRING, IDM_FILE_EXIT, L"Exit xImage\tEsc");
+    }
+
+    return pop;
 }

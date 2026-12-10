@@ -1,6 +1,7 @@
 #include "ximage.h"
 #include "psd_codec.h"
 #include <wincodec.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <share.h>
 #include <stdio.h>
@@ -1560,4 +1561,157 @@ void ximg_draw_to_hdc_ex(HDC hdc, const XImage *img, int dx, int dy, int dw, int
 
 void ximg_draw_to_hdc(HDC hdc, const XImage *img, int dx, int dy, int dw, int dh, bool smooth) {
     ximg_draw_to_hdc_ex(hdc, img, dx, dy, dw, dh, smooth, true);
+}
+
+bool ximg_copy_to_clipboard(HWND owner, const XImage *img) {
+    if (!img || !img->bgra || img->width <= 0 || img->height <= 0) return false;
+
+    int w = img->width;
+    int h = img->height;
+    size_t dib_stride = (((size_t)w * 3u) + 3u) & ~3u;
+    size_t pixel_bytes = dib_stride * (size_t)h;
+    size_t dib_total = sizeof(BITMAPINFOHEADER) + pixel_bytes;
+
+    /* Encode PNG first (preserves full alpha transparency for modern apps) */
+    size_t png_sz = 0;
+    uint8_t *png_bytes = ximg_encode_memory(img, L".png", 100, &png_sz);
+    HGLOBAL hPng = NULL;
+    if (png_bytes && png_sz > 0) {
+        hPng = GlobalAlloc(GMEM_MOVEABLE, png_sz);
+        if (hPng) {
+            void *dst = GlobalLock(hPng);
+            if (dst) {
+                memcpy(dst, png_bytes, png_sz);
+                GlobalUnlock(hPng);
+            } else {
+                GlobalFree(hPng);
+                hPng = NULL;
+            }
+        }
+    }
+    free(png_bytes);
+
+    /* Build universal 24-bit bottom-up CF_DIB (composited over white for transparent pixels) */
+    HGLOBAL hDib = GlobalAlloc(GMEM_MOVEABLE, dib_total);
+    if (!hDib) {
+        if (hPng) GlobalFree(hPng);
+        return false;
+    }
+    uint8_t *dib_ptr = (uint8_t *)GlobalLock(hDib);
+    if (!dib_ptr) {
+        GlobalFree(hDib);
+        if (hPng) GlobalFree(hPng);
+        return false;
+    }
+
+    BITMAPINFOHEADER *bih = (BITMAPINFOHEADER *)dib_ptr;
+    memset(bih, 0, sizeof(*bih));
+    bih->biSize = sizeof(BITMAPINFOHEADER);
+    bih->biWidth = w;
+    bih->biHeight = h; /* positive = bottom-up DIB */
+    bih->biPlanes = 1;
+    bih->biBitCount = 24;
+    bih->biCompression = BI_RGB;
+    bih->biSizeImage = (DWORD)pixel_bytes;
+
+    uint8_t *dst_pixels = dib_ptr + sizeof(BITMAPINFOHEADER);
+    for (int dy = 0; dy < h; dy++) {
+        int sy = h - 1 - dy;
+        const uint8_t *srow = img->bgra + (size_t)sy * (size_t)img->stride;
+        uint8_t *drow = dst_pixels + (size_t)dy * dib_stride;
+        if (dib_stride > (size_t)w * 3u) {
+            memset(drow + (size_t)w * 3u, 0, dib_stride - (size_t)w * 3u);
+        }
+        for (int x = 0; x < w; x++) {
+            uint32_t a = srow[x * 4 + 3];
+            if (a == 255u) {
+                drow[x * 3 + 0] = srow[x * 4 + 0];
+                drow[x * 3 + 1] = srow[x * 4 + 1];
+                drow[x * 3 + 2] = srow[x * 4 + 2];
+            } else if (a == 0u) {
+                drow[x * 3 + 0] = 255;
+                drow[x * 3 + 1] = 255;
+                drow[x * 3 + 2] = 255;
+            } else {
+                uint32_t inv = 255u - a;
+                drow[x * 3 + 0] = (uint8_t)((srow[x * 4 + 0] * a + 255u * inv + 127u) / 255u);
+                drow[x * 3 + 1] = (uint8_t)((srow[x * 4 + 1] * a + 255u * inv + 127u) / 255u);
+                drow[x * 3 + 2] = (uint8_t)((srow[x * 4 + 2] * a + 255u * inv + 127u) / 255u);
+            }
+        }
+    }
+    GlobalUnlock(hDib);
+
+    if (!OpenClipboard(owner)) {
+        GlobalFree(hDib);
+        if (hPng) GlobalFree(hPng);
+        return false;
+    }
+
+    bool ok = false;
+    if (EmptyClipboard()) {
+        if (hPng) {
+            UINT cf_png = RegisterClipboardFormatW(L"PNG");
+            if (cf_png && SetClipboardData(cf_png, hPng)) {
+                hPng = NULL; /* owned by clipboard */
+                ok = true;
+            }
+        }
+        if (SetClipboardData(CF_DIB, hDib)) {
+            hDib = NULL; /* owned by clipboard */
+            ok = true;
+        }
+    }
+    CloseClipboard();
+
+    if (hDib) GlobalFree(hDib);
+    if (hPng) GlobalFree(hPng);
+    return ok;
+}
+
+bool ximg_copy_file_to_clipboard(HWND owner, const wchar_t *path) {
+    if (!path || !path[0]) return false;
+    size_t len = wcslen(path);
+    size_t total = sizeof(DROPFILES) + (len + 2) * sizeof(wchar_t);
+    HGLOBAL hDrop = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total);
+    if (!hDrop) return false;
+
+    DROPFILES *df = (DROPFILES *)GlobalLock(hDrop);
+    if (!df) { GlobalFree(hDrop); return false; }
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    memcpy((uint8_t *)df + sizeof(DROPFILES), path, (len + 1) * sizeof(wchar_t));
+    GlobalUnlock(hDrop);
+
+    if (!OpenClipboard(owner)) { GlobalFree(hDrop); return false; }
+    bool ok = false;
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, hDrop)) {
+        hDrop = NULL;
+        ok = true;
+    }
+    CloseClipboard();
+    if (hDrop) GlobalFree(hDrop);
+    return ok;
+}
+
+bool ximg_copy_text_to_clipboard(HWND owner, const wchar_t *text) {
+    if (!text || !text[0]) return false;
+    size_t bytes = (wcslen(text) + 1) * sizeof(wchar_t);
+    HGLOBAL hTxt = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hTxt) return false;
+
+    void *dst = GlobalLock(hTxt);
+    if (!dst) { GlobalFree(hTxt); return false; }
+    memcpy(dst, text, bytes);
+    GlobalUnlock(hTxt);
+
+    if (!OpenClipboard(owner)) { GlobalFree(hTxt); return false; }
+    bool ok = false;
+    if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, hTxt)) {
+        hTxt = NULL;
+        ok = true;
+    }
+    CloseClipboard();
+    if (hTxt) GlobalFree(hTxt);
+    return ok;
 }

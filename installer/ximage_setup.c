@@ -17,7 +17,7 @@
 #include <string.h>
 #include "../src/ximage_assoc.h"
 
-#define SETUP_VERSION_STR   L"1.4.11"
+#define SETUP_VERSION_STR   L"1.4.12"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"

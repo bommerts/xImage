@@ -4,8 +4,8 @@
 IDI_APP_ICON ICON "ximage.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,4,11,0
- PRODUCTVERSION 1,4,11,0
+ FILEVERSION 1,4,12,0
+ PRODUCTVERSION 1,4,12,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -18,11 +18,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "bommerts\0"
             VALUE "FileDescription", "xImage - Fast Native Image Viewer & Editor\0"
-            VALUE "FileVersion", "1.4.11\0"
+            VALUE "FileVersion", "1.4.12\0"
             VALUE "InternalName", "xImage\0"
             VALUE "OriginalFilename", "xImage.exe\0"
             VALUE "ProductName", "xImage\0"
-            VALUE "ProductVersion", "1.4.11\0"
+            VALUE "ProductVersion", "1.4.12\0"
         END
     END
     BLOCK "VarFileInfo"
@@ -35,7 +35,7 @@ END
 BEGIN
   "<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>\r\n"
   "<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"">\r\n"
-  "  <assemblyIdentity version=""1.4.11.0"" processorArchitecture=""*"" name=""bommerts.xImage"" type=""win32""/>\r\n"
+  "  <assemblyIdentity version=""1.4.12.0"" processorArchitecture=""*"" name=""bommerts.xImage"" type=""win32""/>\r\n"
   "  <description>xImage - Image Viewer &amp; Editor</description>\r\n"
   "  <dependency>\r\n"
   "    <dependentAssembly>\r\n"
@@ -77,6 +77,10 @@ BEGIN
     BEGIN
         MENUITEM "&Undo\tCtrl+Z", IDM_EDIT_UNDO
         MENUITEM "&Redo\tCtrl+Y", IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Copy Image\tCtrl+C", IDM_EDIT_COPY_IMAGE
+        MENUITEM "Copy &File\tCtrl+Shift+C", IDM_EDIT_COPY_FILE
+        MENUITEM "Copy File &Path", IDM_EDIT_COPY_PATH
         MENUITEM SEPARATOR
         MENUITEM "&Resize / Resample (11 Algorithms)...\tCtrl+R", IDM_EDIT_RESIZE
         MENUITEM "&Crop Board...\tX", IDM_EDIT_CROP

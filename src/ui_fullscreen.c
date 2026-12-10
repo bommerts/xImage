@@ -1,6 +1,7 @@
 #include "ximage.h"
 #include "resource.h"
 #include <windowsx.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,7 @@ typedef struct {
     HWND right_exif, right_hist, right_comment;
     HWND hud_label;
     bool top_vis, left_vis, right_vis, bottom_vis;
+    bool menu_open;
     bool top_list_populated;
     int right_loaded_idx;
     bool right_dirty;
@@ -506,7 +508,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_TIMER:
-            if (wp == 99 && st) {
+            if (wp == 99 && st && !st->menu_open) {
                 POINT pt;
                 GetCursorPos(&pt);
                 ScreenToClient(hwnd, &pt);
@@ -523,6 +525,26 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_APP_NAV_NEXT: if (st) fs_load_index(hwnd, st, st->idx + 1, 0); return 0;
         case WM_APP_NAV_PREV: if (st) fs_load_index(hwnd, st, st->idx - 1, 0); return 0;
+
+        case WM_APP_CANVAS_CONTEXT: {
+            if (!st || st->is_mirror || !st->session.current) return 0;
+            bool has_path = st->session.source_path[0] != 0;
+            bool tagged = false; int rating = 0, ord = 0;
+            if (has_path) xdb_get_meta(st->session.source_path, &tagged, &rating, &ord);
+            HMENU pop = xui_build_image_context_menu(true, has_path,
+                                                     st->session.undo_count > 0,
+                                                     st->session.redo_count > 0,
+                                                     tagged, rating);
+            if (pop) {
+                int sx = GET_X_LPARAM(lp);
+                int sy = GET_Y_LPARAM(lp);
+                st->menu_open = true;
+                TrackPopupMenu(pop, TPM_RIGHTBUTTON, sx, sy, 0, hwnd, NULL);
+                st->menu_open = false;
+                DestroyMenu(pop);
+            }
+            return 0;
+        }
 
         case WM_APP_RETOUCH_STROKE: {
             XRetouchStroke *s = (XRetouchStroke *)lp;
@@ -578,15 +600,37 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == VK_OEM_PLUS || wp == VK_ADD) { xui_canvas_zoom_step(st->canvas, 1.25); return 0; }
             if (wp == VK_OEM_MINUS || wp == VK_SUBTRACT) { xui_canvas_zoom_step(st->canvas, 0.8); return 0; }
             if (wp == 'L') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_ROTL, 0); return 0; }
+            if (wp == 'R' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_RESIZE, 0); return 0; }
             if (wp == 'R') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_ROTR, 0); return 0; }
             if (wp == 'H') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_FLIPH, 0); return 0; }
             if (wp == 'V') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_FLIPV, 0); return 0; }
             if (wp == 'X') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_CROP, 0); return 0; }
             if (wp == 'E') { SendMessageW(hwnd, WM_COMMAND, FS_BTN_EXT, 0); return 0; }
+            if (wp == 'W') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_EXPLORER, 0); return 0; }
+            if (wp == VK_F2) { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_RENAME, 0); return 0; }
+            if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                bool sh = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                SendMessageW(hwnd, WM_COMMAND, sh ? IDM_EDIT_COPY_FILE : IDM_EDIT_COPY_IMAGE, 0);
+                return 0;
+            }
+            if (wp == 'C') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_COPY_TO, 0); return 0; }
+            if (wp == 'M') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_MOVE_TO, 0); return 0; }
+            if (wp == 'P' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_PRINT, 0); return 0; }
             if (wp == 'S' && !(GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_SLIDE, 0); return 0; }
-            if (wp == 'S' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_SAVE, 0); return 0; }
+            if (wp == 'S' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                bool sh = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                SendMessageW(hwnd, WM_COMMAND, sh ? FS_BTN_SAVEAS : FS_BTN_SAVE, 0);
+                return 0;
+            }
             if (wp == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_UNDO, 0); return 0; }
+            if (wp == 'Y' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_REDO, 0); return 0; }
             if (wp == 'D' && (GetKeyState(VK_CONTROL) & 0x8000)) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_DRAW, 0); return 0; }
+            if (wp == 'D') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_EXIF, 0); return 0; }
+            if (wp == VK_OEM_5) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_TAG, 0); return 0; }
+            if (wp >= '0' && wp <= '5' && !(GetKeyState(VK_CONTROL) & 0x8000)) {
+                SendMessageW(hwnd, WM_COMMAND, IDM_VIEW_RATE_0 + (wp - '0'), 0);
+                return 0;
+            }
             if (wp == VK_DELETE) { SendMessageW(hwnd, WM_COMMAND, FS_BTN_DEL, 0); return 0; }
             break;
 
@@ -600,16 +644,37 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             switch (id) {
                 case FS_BTN_FIRST: fs_load_index(hwnd, st, 0, 0); break;
+                case IDM_VIEW_PREV_IMAGE:
                 case FS_BTN_PREV:  fs_load_index(hwnd, st, st->idx - 1, 0); break;
+                case IDM_VIEW_NEXT_IMAGE:
                 case FS_BTN_NEXT:  fs_load_index(hwnd, st, st->idx + 1, 0); break;
                 case FS_BTN_LAST:  fs_load_index(hwnd, st, st->count - 1, 0); break;
+                case IDM_VIEW_BEST_FIT:
                 case FS_BTN_FIT:   xui_canvas_fit(st->canvas); break;
+                case IDM_VIEW_ACTUAL_SIZE:
                 case FS_BTN_100:   xui_canvas_actual_size(st->canvas); break;
+                case IDM_VIEW_FIT_ACTUAL: xui_canvas_toggle_fit_actual(st->canvas); break;
+                case IDM_VIEW_ZOOM_IN:
                 case FS_BTN_ZIN:   xui_canvas_zoom_step(st->canvas, 1.25); break;
+                case IDM_VIEW_ZOOM_OUT:
                 case FS_BTN_ZOUT:  xui_canvas_zoom_step(st->canvas, 0.8); break;
+                case IDM_VIEW_FULLSCREEN:
                 case FS_BTN_EXIT:  DestroyWindow(hwnd); break;
+                case IDM_FILE_EXIT:
                 case FS_BTN_QUIT:  PostQuitMessage(0); DestroyWindow(hwnd); break;
+                case IDM_EDIT_UNDO:
                 case FS_BTN_UNDO:  if (xsession_undo(&st->session)) fs_refresh_view(hwnd, st); break;
+                case IDM_EDIT_REDO: if (xsession_redo(&st->session)) fs_refresh_view(hwnd, st); break;
+                case IDM_EDIT_COPY_IMAGE:
+                    if (st->session.current) ximg_copy_to_clipboard(hwnd, st->session.current);
+                    break;
+                case IDM_EDIT_COPY_FILE:
+                    if (st->session.source_path[0]) ximg_copy_file_to_clipboard(hwnd, st->session.source_path);
+                    break;
+                case IDM_EDIT_COPY_PATH:
+                    if (st->session.source_path[0]) ximg_copy_text_to_clipboard(hwnd, st->session.source_path);
+                    break;
+                case IDM_FILE_SAVE:
                 case FS_BTN_SAVE:
                     if (st->session.current && st->session.source_path[0]) {
                         if (ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality)) {
@@ -622,6 +687,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         }
                     }
                     break;
+                case IDM_FILE_SAVE_AS:
                 case FS_BTN_SAVEAS:
                     if (st->session.current) {
                         wchar_t saved[MAX_PATH] = {0};
@@ -630,19 +696,134 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         }
                     }
                     break;
+                case IDM_FILE_COPY_TO:
+                case IDM_FILE_MOVE_TO:
+                    if (st->session.source_path[0]) {
+                        wchar_t dest[MAX_PATH] = {0};
+                        if (xui_browse_folder(hwnd, id == IDM_FILE_COPY_TO ? L"Copy To Folder" : L"Move To Folder", dest)) {
+                            wchar_t tgt[MAX_PATH];
+                            _snwprintf_s(tgt, MAX_PATH, _TRUNCATE, L"%s\\%s", dest, PathFindFileNameW(st->session.source_path));
+                            if (id == IDM_FILE_COPY_TO) {
+                                CopyFileW(st->session.source_path, tgt, FALSE);
+                            } else if (MoveFileExW(st->session.source_path, tgt, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) {
+                                xdb_rename_entry(st->session.source_path, tgt);
+                                g_fs_folder_modified = true;
+                                if (st->top_list && st->top_list_populated) {
+                                    SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
+                                }
+                                fs_prefetch_invalidate(st);
+                                free(st->paths[st->idx]);
+                                memmove(&st->paths[st->idx], &st->paths[st->idx + 1], sizeof(wchar_t *) * (st->count - st->idx - 1));
+                                st->count--;
+                                if (st->count <= 0) DestroyWindow(hwnd);
+                                else fs_load_index(hwnd, st, st->idx < st->count ? st->idx : st->count - 1, 0);
+                            }
+                        }
+                    }
+                    break;
+                case IDM_FILE_RENAME:
+                    if (st->session.source_path[0]) {
+                        wchar_t name[MAX_PATH];
+                        wcscpy_s(name, MAX_PATH, PathFindFileNameW(st->session.source_path));
+                        if (xui_dlg_input_text(hwnd, L"Rename Image", L"New filename:", name, MAX_PATH)) {
+                            wchar_t dir[MAX_PATH], np[MAX_PATH];
+                            wcscpy_s(dir, MAX_PATH, st->session.source_path);
+                            PathRemoveFileSpecW(dir);
+                            _snwprintf_s(np, MAX_PATH, _TRUNCATE, L"%s\\%s", dir, name);
+                            if (MoveFileW(st->session.source_path, np)) {
+                                xdb_rename_entry(st->session.source_path, np);
+                                wcscpy_s(st->session.source_path, MAX_PATH, np);
+                                wcscpy_s(g_last_fs_path, MAX_PATH, np);
+                                if (st->idx >= 0 && st->idx < st->count) {
+                                    free(st->paths[st->idx]);
+                                    st->paths[st->idx] = _wcsdup(np);
+                                    if (st->top_list && st->top_list_populated) {
+                                        SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
+                                        SendMessageW(st->top_list, LB_INSERTSTRING, (WPARAM)st->idx, (LPARAM)PathFindFileNameW(np));
+                                        SendMessageW(st->top_list, LB_SETCURSEL, (WPARAM)st->idx, 0);
+                                    }
+                                }
+                                g_fs_folder_modified = true;
+                                fs_prefetch_invalidate(st);
+                                fs_refresh_view(hwnd, st);
+                            }
+                        }
+                    }
+                    break;
+                case IDM_FILE_PRINT:
+                    if (st->session.source_path[0]) {
+                        const wchar_t *one[1] = { st->session.source_path };
+                        xui_dlg_print(hwnd, one, 1);
+                    }
+                    break;
+                case IDM_FILE_EMAIL:
+                    if (st->session.source_path[0]) {
+                        const wchar_t *one[1] = { st->session.source_path };
+                        xui_dlg_email(hwnd, one, 1);
+                    }
+                    break;
+                case IDM_FILE_EXPLORER:
+                    if (st->session.source_path[0]) {
+                        wchar_t arg[MAX_PATH + 16];
+                        _snwprintf_s(arg, MAX_PATH + 16, _TRUNCATE, L"/select,\"%s\"", st->session.source_path);
+                        ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
+                    }
+                    break;
+                case IDM_EDIT_ROT_LEFT:
                 case FS_BTN_ROTL: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 3)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_ROT_RIGHT:
                 case FS_BTN_ROTR: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 1)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_ROT_180: if (st->session.current) { xsession_commit(&st->session, xedit_rotate90(st->session.current, 2)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_FLIP_H:
                 case FS_BTN_FLIPH: if (st->session.current) { xsession_commit(&st->session, xedit_flip_h(st->session.current)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_FLIP_V:
                 case FS_BTN_FLIPV: if (st->session.current) { xsession_commit(&st->session, xedit_flip_v(st->session.current)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_RESIZE:
                 case FS_BTN_RESIZE: if (st->session.current) { XImage *r = xui_dlg_resize(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_EDIT_CROP:
                 case FS_BTN_CROP:   if (st->session.current) { XImage *r = xui_dlg_crop(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_EDIT_DRAW:
                 case FS_BTN_DRAW:   if (st->session.current) { XImage *r = xui_dlg_draw(hwnd, st->session.current); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_COLOR_LIGHTING:
                 case FS_BTN_ADJUST: if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 0, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
-                case FS_BTN_FX:     if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_COLOR_ADJUST:    if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 1, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_COLOR_LEVELS:    if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 2, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_COLOR_CURVES:    if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 3, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_SHARPEN_BLUR: if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 4, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_DROPSHADOW:
+                case FS_BTN_FX:           if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_DROPSHADOW); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_FRAMING:      if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_FRAMING); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_BUMPMAP:      if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_BUMPMAP); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_SKETCH:       if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_SKETCH); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_OILPAINT:     if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_OILPAINT); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_FX_LENS:         if (st->session.current) { XImage *r = xui_dlg_adjust_effects(hwnd, st->session.current, 5, SPECIAL_FX_LENS); if (r) { xsession_commit(&st->session, r); fs_refresh_view(hwnd, st); } } break;
+                case IDM_COLOR_GRAYSCALE:     if (st->session.current) { xsession_commit(&st->session, xedit_color_effect(st->session.current, COLOR_FX_GRAYSCALE)); fs_refresh_view(hwnd, st); } break;
+                case IDM_COLOR_SEPIA:         if (st->session.current) { xsession_commit(&st->session, xedit_color_effect(st->session.current, COLOR_FX_SEPIA)); fs_refresh_view(hwnd, st); } break;
+                case IDM_COLOR_NEGATIVE:      if (st->session.current) { xsession_commit(&st->session, xedit_color_effect(st->session.current, COLOR_FX_NEGATIVE)); fs_refresh_view(hwnd, st); } break;
+                case IDM_COLOR_AUTO_COLOR:    if (st->session.current) { xsession_commit(&st->session, xedit_color_effect(st->session.current, COLOR_FX_AUTO_COLOR)); fs_refresh_view(hwnd, st); } break;
+                case IDM_COLOR_AUTO_CONTRAST: if (st->session.current) { xsession_commit(&st->session, xedit_color_effect(st->session.current, COLOR_FX_AUTO_CONTRAST)); fs_refresh_view(hwnd, st); } break;
+                case IDM_EDIT_REDEYE:
                 case FS_BTN_REDEYE: xui_canvas_set_tool(st->canvas, CANVAS_TOOL_REDEYE); break;
+                case IDM_EDIT_CLONE:
                 case FS_BTN_CLONE:  xui_canvas_set_tool(st->canvas, CANVAS_TOOL_CLONE); break;
+                case IDM_EDIT_HEAL:
                 case FS_BTN_HEAL:   xui_canvas_set_tool(st->canvas, CANVAS_TOOL_HEAL); break;
+                case IDM_EDIT_POINTER: xui_canvas_set_tool(st->canvas, CANVAS_TOOL_VIEW); break;
+                case IDM_EDIT_EXIF:
+                    if (st->session.source_path[0]) xui_dlg_exif_comment(hwnd, st->session.source_path);
+                    break;
+                case IDM_EDIT_EXT_EDITOR:
                 case FS_BTN_EXT:    if (g_settings.editor_count > 0 && st->session.source_path[0]) xexternal_launch(&g_settings.editors[0], st->session.source_path); break;
+                case IDM_CREATE_WALL_FILL:
+                    if (st->session.source_path[0]) xcreate_set_wallpaper(st->session.source_path, 0);
+                    break;
+                case IDM_CREATE_WALL_FIT:
+                    if (st->session.source_path[0]) xcreate_set_wallpaper(st->session.source_path, 1);
+                    break;
+                case IDM_CREATE_WALL_CENTER:
+                    if (st->session.source_path[0]) xcreate_set_wallpaper(st->session.source_path, 2);
+                    break;
+                case IDM_VIEW_TAG_TOGGLE:
                 case FS_BTN_TAG:
                     if (st->session.source_path[0]) {
                         bool t = false; int r = 0, o = 0;
@@ -653,9 +834,22 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         if (st->right_vis) fs_sync_right_panel(st);
                     }
                     break;
+                case IDM_VIEW_RATE_0: case IDM_VIEW_RATE_1: case IDM_VIEW_RATE_2:
+                case IDM_VIEW_RATE_3: case IDM_VIEW_RATE_4: case IDM_VIEW_RATE_5:
+                    if (st->session.source_path[0]) {
+                        bool t = false; int r = 0, o = 0;
+                        xdb_get_meta(st->session.source_path, &t, &r, &o);
+                        xdb_set_meta(st->session.source_path, t, id - IDM_VIEW_RATE_0, o);
+                        g_fs_folder_modified = true;
+                        st->right_dirty = true;
+                        if (st->right_vis) fs_sync_right_panel(st);
+                    }
+                    break;
+                case IDM_TOOLS_SLIDESHOW:
                 case FS_BTN_SLIDE:
                     xui_dlg_slideshow(hwnd, (const wchar_t **)st->paths, st->count);
                     break;
+                case IDM_FILE_DELETE:
                 case FS_BTN_DEL:
                     if (st->count > 0 && xui_msgbox(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         DeleteFileW(st->paths[st->idx]);

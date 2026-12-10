@@ -573,16 +573,7 @@ static void format_size(int64_t b, wchar_t *out, size_t cap) {
 }
 
 static bool browse_folder_dialog(HWND owner, const wchar_t *title, wchar_t *out_path) {
-    BROWSEINFOW bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = owner;
-    bi.lpszTitle = title;
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-    if (!pidl) return false;
-    bool ok = SHGetPathFromIDListW(pidl, out_path) != FALSE;
-    CoTaskMemFree(pidl);
-    return ok;
+    return xui_browse_folder(owner, title, out_path);
 }
 
 static void update_status_bar(void) {
@@ -1591,6 +1582,10 @@ static LRESULT CALLBACK thumb_grid_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             AppendMenuW(pop, MF_STRING, IDM_TOOLS_COMPARE, L"Compare Selected (up to 4)...");
             AppendMenuW(pop, MF_STRING, IDM_TOOLS_SLIDESHOW, L"Start Slideshow...");
             AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_COPY_IMAGE, L"Copy Image\tCtrl+C");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_COPY_FILE, L"Copy File\tCtrl+Shift+C");
+            AppendMenuW(pop, MF_STRING, IDM_EDIT_COPY_PATH, L"Copy File Path");
+            AppendMenuW(pop, MF_SEPARATOR, 0, NULL);
             AppendMenuW(pop, MF_STRING, IDM_VIEW_TAG_TOGGLE, L"Tag / Untag Selected (\\)");
             AppendMenuW(pop, MF_STRING, IDM_VIEW_RATE_5, L"Rate 5 Stars");
             AppendMenuW(pop, MF_STRING, IDM_VIEW_RATE_0, L"Clear Rating");
@@ -2375,6 +2370,22 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             select_next_image(-1);
             return 0;
 
+        case WM_APP_CANVAS_CONTEXT: {
+            if (!g_app.session.current) return 0;
+            bool has_path = g_app.session.source_path[0] != 0;
+            bool tagged = false; int rating = 0, ord = 0;
+            if (has_path) xdb_get_meta(g_app.session.source_path, &tagged, &rating, &ord);
+            HMENU pop = xui_build_image_context_menu(false, has_path,
+                                                     g_app.session.undo_count > 0,
+                                                     g_app.session.redo_count > 0,
+                                                     tagged, rating);
+            if (pop) {
+                TrackPopupMenu(pop, TPM_RIGHTBUTTON, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), 0, hwnd, NULL);
+                DestroyMenu(pop);
+            }
+            return 0;
+        }
+
         case WM_APP_RETOUCH_STROKE: {
             XRetouchStroke *s = (XRetouchStroke *)lp;
             if (g_app.session.current && s) {
@@ -2772,6 +2783,34 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
                 case IDM_EDIT_UNDO: if (xsession_undo(&g_app.session)) refresh_preview_session(); break;
                 case IDM_EDIT_REDO: if (xsession_redo(&g_app.session)) refresh_preview_session(); break;
+                case IDM_EDIT_COPY_IMAGE: {
+                    const wchar_t *sel_path = NULL;
+                    if (g_app.selected_vis >= 0 && g_app.selected_vis < g_app.vis_count) {
+                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[g_app.selected_vis]];
+                        if (!it->is_folder) sel_path = it->file_path;
+                    }
+                    if (g_app.session.current &&
+                        (g_app.session.is_dirty || !sel_path || _wcsicmp(g_app.session.source_path, sel_path) == 0)) {
+                        ximg_copy_to_clipboard(hwnd, g_app.session.current);
+                    } else if (sel_path) {
+                        XImage *tmp = ximg_load(sel_path, 0, g_settings.auto_rotate_exif);
+                        if (tmp) { ximg_copy_to_clipboard(hwnd, tmp); ximg_free(tmp); }
+                    }
+                    break;
+                }
+                case IDM_EDIT_COPY_FILE:
+                case IDM_EDIT_COPY_PATH: {
+                    const wchar_t *p = g_app.session.source_path[0] ? g_app.session.source_path : NULL;
+                    if (g_app.selected_vis >= 0 && g_app.selected_vis < g_app.vis_count) {
+                        XBrowserItem *it = &g_app.all_items[g_app.vis_indices[g_app.selected_vis]];
+                        if (!it->is_folder) p = it->file_path;
+                    }
+                    if (p) {
+                        if (id == IDM_EDIT_COPY_FILE) ximg_copy_file_to_clipboard(hwnd, p);
+                        else ximg_copy_text_to_clipboard(hwnd, p);
+                    }
+                    break;
+                }
                 case IDM_EDIT_RESIZE: if (g_app.session.current) { XImage *r = xui_dlg_resize(hwnd, g_app.session.current); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
                 case IDC_BTN_CROP:
                 case IDM_EDIT_CROP: if (g_app.session.current) { XImage *r = xui_dlg_crop(hwnd, g_app.session.current); if (r) { xsession_commit(&g_app.session, r); refresh_preview_session(); } } break;
@@ -2869,8 +2908,12 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     } else free(files);
                     break;
                 }
-                case IDM_VIEW_FIT_ACTUAL: xui_canvas_toggle_fit_actual(g_app.preview_canvas); break;
-                case IDM_VIEW_ZOOM_IN:    xui_canvas_zoom_step(g_app.preview_canvas, 1.25); break;
+                case IDM_VIEW_FIT_ACTUAL:  xui_canvas_toggle_fit_actual(g_app.preview_canvas); break;
+                case IDM_VIEW_ACTUAL_SIZE: xui_canvas_actual_size(g_app.preview_canvas); break;
+                case IDM_VIEW_BEST_FIT:    xui_canvas_fit(g_app.preview_canvas); break;
+                case IDM_VIEW_NEXT_IMAGE:  select_next_image(1); break;
+                case IDM_VIEW_PREV_IMAGE:  select_next_image(-1); break;
+                case IDM_VIEW_ZOOM_IN:     xui_canvas_zoom_step(g_app.preview_canvas, 1.25); break;
                 case IDM_VIEW_ZOOM_OUT:   xui_canvas_zoom_step(g_app.preview_canvas, 0.8); break;
                 case IDM_VIEW_PREV_FRAME: if (g_app.selected_vis >= 0 && g_app.frame_cnt > 1) load_preview_for_vis_index(g_app.selected_vis, g_app.frame_idx - 1); break;
                 case IDM_VIEW_NEXT_FRAME: if (g_app.selected_vis >= 0 && g_app.frame_cnt > 1) load_preview_for_vis_index(g_app.selected_vis, g_app.frame_idx + 1); break;
@@ -3155,6 +3198,8 @@ static bool handle_global_keydown(HWND hwnd, WPARAM vk, LPARAM lp) {
     }
     if (ctrl && vk == 'Z') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_UNDO, 0); return true; }
     if (ctrl && vk == 'Y') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_REDO, 0); return true; }
+    if (ctrl && shift && vk == 'C') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_COPY_FILE, 0); return true; }
+    if (ctrl && vk == 'C') { SendMessageW(hwnd, WM_COMMAND, IDM_EDIT_COPY_IMAGE, 0); return true; }
     if (ctrl && shift && vk == 'S') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE_AS, 0); return true; }
     if (ctrl && vk == 'S') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_SAVE, 0); return true; }
     if (ctrl && vk == 'O') { SendMessageW(hwnd, WM_COMMAND, IDM_FILE_OPEN, 0); return true; }

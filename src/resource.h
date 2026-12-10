@@ -33,6 +33,9 @@
 #define IDM_EDIT_POINTER        1114
 #define IDM_EDIT_EXIF           1115
 #define IDM_EDIT_EXT_EDITOR     1116
+#define IDM_EDIT_COPY_IMAGE     1117
+#define IDM_EDIT_COPY_FILE      1118
+#define IDM_EDIT_COPY_PATH      1119
 
 #define IDM_COLOR_LIGHTING      1201
 #define IDM_COLOR_ADJUST        1202
@@ -65,6 +68,10 @@
 #define IDM_VIEW_THEME_DARK     1411
 #define IDM_VIEW_REFRESH        1412
 #define IDM_VIEW_TAG_TOGGLE     1413
+#define IDM_VIEW_ACTUAL_SIZE    1414
+#define IDM_VIEW_BEST_FIT       1415
+#define IDM_VIEW_NEXT_IMAGE     1416
+#define IDM_VIEW_PREV_IMAGE     1417
 #define IDM_VIEW_RATE_0         1420
 #define IDM_VIEW_RATE_1         1421
 #define IDM_VIEW_RATE_2         1422
@@ -107,5 +114,6 @@
 #define WM_APP_THUMB_LOADED     (WM_APP + 16)
 #define WM_APP_OPEN_PENDING     (WM_APP + 17)
 #define WM_APP_PREVIEW_READY    (WM_APP + 18)
+#define WM_APP_CANVAS_CONTEXT   (WM_APP + 19)
 
 #endif
