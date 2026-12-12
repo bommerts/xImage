@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(xImage VERSION 1.4.12 LANGUAGES C)
+project(xImage VERSION 1.5.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -47,6 +47,8 @@ if(WIN32)
         msimg32
         shlwapi
         advapi32
+        winsqlite3
+        bcrypt
         uxtheme
     )
 

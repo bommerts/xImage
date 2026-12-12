@@ -63,9 +63,21 @@ static bool g_fs_folder_modified = false;
 static XImage *g_last_fs_img = NULL;
 static wchar_t g_last_fs_img_path[MAX_PATH] = {0};
 
+static bool fs_confirm(HWND hwnd, FsState *st) {
+    if (!st || !st->session.is_dirty) return true;
+    if (!xui_confirm_edits(hwnd, &st->session)) return false;
+    if (!st->session.is_dirty) g_fs_folder_modified = true;
+    return true;
+}
+
+bool xui_fullscreen_confirm_edits(void) {
+    HWND hwnd = xui_fullscreen_get_active();
+    return !hwnd || fs_confirm(hwnd, (FsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+}
+
 void xui_fullscreen_close_active(void) {
     if (g_active_fs && IsWindow(g_active_fs)) {
-        DestroyWindow(g_active_fs);
+        SendMessageW(g_active_fs, WM_CLOSE, 0, 0);
     }
 }
 
@@ -158,7 +170,7 @@ static DWORD WINAPI fs_prefetch_thread_fn(LPVOID param) {
 
             /* Evict slots that are no longer adjacent to center */
             for (int s = 0; s < 2; s++) {
-                if (st->pf_slots[s].img &&
+                if (st->pf_slots[s].idx >= 0 &&
                     st->pf_slots[s].idx != want[0] &&
                     st->pf_slots[s].idx != want[1]) {
                     ximg_free(st->pf_slots[s].img);
@@ -173,7 +185,7 @@ static DWORD WINAPI fs_prefetch_thread_fn(LPVOID param) {
                 if (cand < 0 || cand == st->pf_center_idx || cand >= st->count) continue;
                 bool have = false;
                 for (int s = 0; s < 2; s++) {
-                    if (st->pf_slots[s].idx == cand && st->pf_slots[s].img) { have = true; break; }
+                    if (st->pf_slots[s].idx == cand) { have = true; break; }
                 }
                 if (!have) { target = cand; break; }
             }
@@ -194,10 +206,10 @@ static DWORD WINAPI fs_prefetch_thread_fn(LPVOID param) {
             XImage *im = ximg_load(path, 0, auto_rot);
             bool stored = false;
             EnterCriticalSection(&st->pf_cs);
-            if (!st->pf_stop && gen == st->pf_gen && im) {
+            if (!st->pf_stop && gen == st->pf_gen) {
                 int slot = -1;
                 for (int s = 0; s < 2; s++) {
-                    if (!st->pf_slots[s].img) { slot = s; break; }
+                    if (st->pf_slots[s].idx < 0) { slot = s; break; }
                 }
                 if (slot < 0) {
                     ximg_free(st->pf_slots[1].img);
@@ -291,6 +303,10 @@ static void fs_refresh_view(HWND hwnd, FsState *st) {
 
 static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
     if (st->count <= 0) return;
+    if (!fs_confirm(hwnd, st)) {
+        if (st->top_list_populated) SendMessageW(st->top_list, LB_SETCURSEL, st->idx, 0);
+        return;
+    }
     int prev_idx = st->idx;
     if (index < 0) index = g_settings.wrap_navigation ? st->count - 1 : 0;
     if (index >= st->count) index = g_settings.wrap_navigation ? 0 : st->count - 1;
@@ -311,6 +327,11 @@ static void fs_load_index(HWND hwnd, FsState *st, int index, int frame) {
         loaded = ximg_load(path, st->frame_idx, g_settings.auto_rotate_exif);
     }
     xsession_free(&st->session);
+    if (!loaded) {
+        xui_canvas_set_image(st->canvas, NULL, true);
+        SetWindowTextW(st->hud_label, L"Could not open this image");
+        st->right_dirty = true;
+    }
     if (loaded) {
         xsession_init_take(&st->session, loaded, path);
         xui_canvas_set_tool(st->canvas, CANVAS_TOOL_VIEW);
@@ -566,6 +587,10 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
 
+        case WM_CLOSE:
+            if (fs_confirm(hwnd, st)) DestroyWindow(hwnd);
+            return 0;
+
         case WM_KEYDOWN:
             if (!st) break;
             if (wp == VK_ESCAPE) {
@@ -574,6 +599,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
                 bool is_repeat = ((lp & (1L << 30)) != 0);
                 if (ctrl || shift || alt || is_repeat) return 0;
+                if (!fs_confirm(hwnd, st)) return 0;
                 if (g_settings.esc_to_exit) {
                     PostQuitMessage(0);
                 }
@@ -582,7 +608,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (wp == VK_RETURN || wp == VK_F11) {
                 if ((lp & (1L << 30)) != 0) return 0;
-                DestroyWindow(hwnd);
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
                 return 0;
             }
             if (wp == VK_RIGHT || wp == VK_DOWN || wp == VK_SPACE || wp == VK_NEXT) {
@@ -659,9 +685,9 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDM_VIEW_ZOOM_OUT:
                 case FS_BTN_ZOUT:  xui_canvas_zoom_step(st->canvas, 0.8); break;
                 case IDM_VIEW_FULLSCREEN:
-                case FS_BTN_EXIT:  DestroyWindow(hwnd); break;
+                case FS_BTN_EXIT:  SendMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
                 case IDM_FILE_EXIT:
-                case FS_BTN_QUIT:  PostQuitMessage(0); DestroyWindow(hwnd); break;
+                case FS_BTN_QUIT:  if (fs_confirm(hwnd, st)) { PostQuitMessage(0); DestroyWindow(hwnd); } return 0;
                 case IDM_EDIT_UNDO:
                 case FS_BTN_UNDO:  if (xsession_undo(&st->session)) fs_refresh_view(hwnd, st); break;
                 case IDM_EDIT_REDO: if (xsession_redo(&st->session)) fs_refresh_view(hwnd, st); break;
@@ -678,7 +704,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case FS_BTN_SAVE:
                     if (st->session.current && st->session.source_path[0]) {
                         if (ximg_save(st->session.current, st->session.source_path, g_settings.default_jpeg_quality)) {
-                            st->session.is_dirty = false;
+                            xsession_mark_saved(&st->session);
                             g_fs_folder_modified = true;
                             fs_prefetch_invalidate(st);
                             fs_refresh_view(hwnd, st);
@@ -692,6 +718,9 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (st->session.current) {
                         wchar_t saved[MAX_PATH] = {0};
                         if (xui_dlg_save_as_compare(hwnd, st->session.current, st->session.source_path, saved) && saved[0]) {
+                            xsession_mark_saved(&st->session);
+                            st->session.saved_copy = _wcsicmp(saved, st->session.source_path) != 0;
+                            fs_prefetch_invalidate(st);
                             g_fs_folder_modified = true;
                         }
                     }
@@ -702,19 +731,21 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         wchar_t dest[MAX_PATH] = {0};
                         if (xui_browse_folder(hwnd, id == IDM_FILE_COPY_TO ? L"Copy To Folder" : L"Move To Folder", dest)) {
                             wchar_t tgt[MAX_PATH];
-                            _snwprintf_s(tgt, MAX_PATH, _TRUNCATE, L"%s\\%s", dest, PathFindFileNameW(st->session.source_path));
-                            if (id == IDM_FILE_COPY_TO) {
-                                CopyFileW(st->session.source_path, tgt, FALSE);
-                            } else if (MoveFileExW(st->session.source_path, tgt, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) {
-                                xdb_rename_entry(st->session.source_path, tgt);
+                            if (_snwprintf_s(tgt, MAX_PATH, _TRUNCATE, L"%s\\%s", dest, PathFindFileNameW(st->session.source_path)) < 0) break;
+                            bool move = id == IDM_FILE_MOVE_TO;
+                            if (move && !fs_confirm(hwnd, st)) break;
+                            if (xui_transfer_file(hwnd, st->session.source_path, tgt, move) && move) {
+                                xsession_free(&st->session);
                                 g_fs_folder_modified = true;
                                 if (st->top_list && st->top_list_populated) {
                                     SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
                                 }
+                                if (st->pf_ready) EnterCriticalSection(&st->pf_cs);
                                 fs_prefetch_invalidate(st);
                                 free(st->paths[st->idx]);
                                 memmove(&st->paths[st->idx], &st->paths[st->idx + 1], sizeof(wchar_t *) * (st->count - st->idx - 1));
                                 st->count--;
+                                if (st->pf_ready) LeaveCriticalSection(&st->pf_cs);
                                 if (st->count <= 0) DestroyWindow(hwnd);
                                 else fs_load_index(hwnd, st, st->idx < st->count ? st->idx : st->count - 1, 0);
                             }
@@ -735,8 +766,11 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                 wcscpy_s(st->session.source_path, MAX_PATH, np);
                                 wcscpy_s(g_last_fs_path, MAX_PATH, np);
                                 if (st->idx >= 0 && st->idx < st->count) {
+                                    if (st->pf_ready) EnterCriticalSection(&st->pf_cs);
                                     free(st->paths[st->idx]);
                                     st->paths[st->idx] = _wcsdup(np);
+                                    fs_prefetch_invalidate(st);
+                                    if (st->pf_ready) LeaveCriticalSection(&st->pf_cs);
                                     if (st->top_list && st->top_list_populated) {
                                         SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
                                         SendMessageW(st->top_list, LB_INSERTSTRING, (WPARAM)st->idx, (LPARAM)PathFindFileNameW(np));
@@ -744,7 +778,6 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                     }
                                 }
                                 g_fs_folder_modified = true;
-                                fs_prefetch_invalidate(st);
                                 fs_refresh_view(hwnd, st);
                             }
                         }
@@ -826,9 +859,12 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDM_VIEW_TAG_TOGGLE:
                 case FS_BTN_TAG:
                     if (st->session.source_path[0]) {
-                        bool t = false; int r = 0, o = 0;
-                        xdb_get_meta(st->session.source_path, &t, &r, &o);
-                        xdb_set_meta(st->session.source_path, !t, r, o);
+                        bool t = false;
+                        xdb_get_meta(st->session.source_path, &t, NULL, NULL);
+                        if (!xdb_update(st->session.source_path, !t, 0, 0, XDB_TAG)) {
+                            xui_msgbox(hwnd, L"Could not save the tag.", L"xImage", MB_OK | MB_ICONWARNING);
+                            break;
+                        }
                         g_fs_folder_modified = true;
                         st->right_dirty = true;
                         if (st->right_vis) fs_sync_right_panel(st);
@@ -837,9 +873,10 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDM_VIEW_RATE_0: case IDM_VIEW_RATE_1: case IDM_VIEW_RATE_2:
                 case IDM_VIEW_RATE_3: case IDM_VIEW_RATE_4: case IDM_VIEW_RATE_5:
                     if (st->session.source_path[0]) {
-                        bool t = false; int r = 0, o = 0;
-                        xdb_get_meta(st->session.source_path, &t, &r, &o);
-                        xdb_set_meta(st->session.source_path, t, id - IDM_VIEW_RATE_0, o);
+                        if (!xdb_update(st->session.source_path, false, id - IDM_VIEW_RATE_0, 0, XDB_RATING)) {
+                            xui_msgbox(hwnd, L"Could not save the rating.", L"xImage", MB_OK | MB_ICONWARNING);
+                            break;
+                        }
                         g_fs_folder_modified = true;
                         st->right_dirty = true;
                         if (st->right_vis) fs_sync_right_panel(st);
@@ -851,8 +888,14 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     break;
                 case IDM_FILE_DELETE:
                 case FS_BTN_DEL:
-                    if (st->count > 0 && xui_msgbox(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
-                        DeleteFileW(st->paths[st->idx]);
+                    if (st->count > 0 && st->session.current && xui_msgbox(hwnd, L"Delete current image?", L"xImage", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        if (!fs_confirm(hwnd, st)) break;
+                        if (!DeleteFileW(st->paths[st->idx])) {
+                            xui_msgbox(hwnd, L"Could not delete this image.", L"xImage", MB_OK | MB_ICONWARNING);
+                            break;
+                        }
+                        xdb_remove(st->paths[st->idx]);
+                        xsession_free(&st->session);
                         g_fs_folder_modified = true;
                         if (st->top_list && st->top_list_populated) {
                             SendMessageW(st->top_list, LB_DELETESTRING, (WPARAM)st->idx, 0);
@@ -876,11 +919,12 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     break;
                 case FS_BTN_SAVECOM:
                     if (st->right_comment && xmeta_is_jpeg(st->session.source_path)) {
-                        wchar_t wcom[1024]; char u8[1024];
+                        wchar_t wcom[1024]; char u8[4096];
                         GetWindowTextW(st->right_comment, wcom, 1024);
-                        WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, 1024, NULL, NULL);
-                        xmeta_write_jpeg_comment_lossless(st->session.source_path, u8);
-                        xui_msgbox(hwnd, L"JPEG comment saved losslessly.", L"xImage", MB_OK | MB_ICONINFORMATION);
+                        bool ok = WideCharToMultiByte(CP_UTF8, 0, wcom, -1, u8, sizeof(u8), NULL, NULL) > 0 &&
+                                  xmeta_write_jpeg_comment_lossless(st->session.source_path, u8);
+                        xui_msgbox(hwnd, ok ? L"JPEG comment saved losslessly." : L"Could not save the comment.",
+                                   L"xImage", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONWARNING));
                     }
                     break;
             }
@@ -899,7 +943,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     LeaveCriticalSection(&st->pf_cs);
                     WakeAllConditionVariable(&st->pf_cv);
                     if (st->pf_thread) {
-                        WaitForSingleObject(st->pf_thread, 2500);
+                        WaitForSingleObject(st->pf_thread, INFINITE);
                         CloseHandle(st->pf_thread);
                         st->pf_thread = NULL;
                     }
@@ -910,7 +954,7 @@ static LRESULT CALLBACK fs_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     DeleteCriticalSection(&st->pf_cs);
                     st->pf_ready = false;
                 }
-                if (!st->is_mirror && st->session.current && !st->session.is_dirty && st->session.source_path[0]) {
+                if (!st->is_mirror && st->session.current && !st->session.is_dirty && !st->session.saved_copy && st->session.source_path[0]) {
                     ximg_free(g_last_fs_img);
                     g_last_fs_img = st->session.current;
                     st->session.current = NULL;

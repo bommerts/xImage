@@ -97,7 +97,60 @@ static void wr_zlib_stored(FILE *f, const uint8_t *data, size_t len) {
     wr_be32(f, test_adler32(data, len));
 }
 
-int main(void) {
+static void test_slides(void) {
+    enum { W = 79, H = 55, N = W*H };
+    uint32_t a[N], b[N], out[N], hashes[156];
+    for (int i = 0; i < N; ++i) {
+        a[i] = 0xff000000u | (i * 65539u & 0xffffff);
+        b[i] = a[i] ^ 0xffffff;
+    }
+    CHECK(xslide_get_transition_count() == 156, "All 156 transitions are available");
+    for (int i = 0; i < 156; ++i) {
+        const XSlideshowTransition *tr = xslide_get_transition(i);
+        xslide_render(tr, a, b, out, W, H, 0);
+        CHECK(!memcmp(a, out, sizeof(a)), "Transition starts on previous frame");
+        xslide_render(tr, a, b, out, W, H, 1);
+        CHECK(!memcmp(b, out, sizeof(b)), "Transition ends on current frame");
+        hashes[i] = 2166136261u;
+        for (int step = 1; step <= 3; step++) {
+            xslide_render(tr, a, b, out, W, H, step * 0.23);
+            for (int k = 0; k < N; k++) hashes[i] = (hashes[i] ^ out[k]) * 16777619u;
+        }
+        int j = 0;
+        while (j < i && hashes[j] != hashes[i]) j++;
+        if (j < i) fprintf(stderr, "Duplicate effects %d and %d\n", j+1, i+1);
+        CHECK(j == i, "Transition draws distinct intermediate frames");
+    }
+}
+
+static void test_save_guards(const wchar_t *dir, const XImage *img) {
+    wchar_t path[MAX_PATH], tmp[MAX_PATH];
+    _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\original.nef", dir);
+    FILE *f = _wfopen(path, L"wb");
+    if (f) { fputs("original", f); fclose(f); }
+    CHECK(!ximg_save(img, path, 90), "Unsupported RAW format cannot be overwritten");
+    f = xfile_stage(path, tmp);
+    if (f) fputs("partial", f);
+    CHECK(f && !xfile_finish(f, tmp, path, false, true) && GetFileAttributesW(tmp) == INVALID_FILE_ATTRIBUTES,
+          "Aborted writes discard their temporary output");
+    f = _wfopen(path, L"rb");
+    char saved[16] = {0};
+    CHECK(f && fread(saved, 1, sizeof(saved), f) == 8 && !strcmp(saved, "original"), "Previous file stays intact");
+    if (f) fclose(f);
+
+    static const uint8_t gif[] = {
+        'G','I','F','8','9','a', 1,0,1,0,128,0,0, 0,0,0,255,255,255,
+        44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,
+        44,0,0,0,0,1,0,1,0,0,2,2,76,1,0,59
+    };
+    _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\two.gif", dir);
+    f = _wfopen(path, L"wb");
+    if (f) { fwrite(gif, 1, sizeof(gif), f); fclose(f); }
+    CHECK(ximg_get_frame_count(path) == 2 && !ximg_save(img, path, 90) &&
+          ximg_get_frame_count(path) == 2, "Saving one frame cannot flatten an animated GIF");
+}
+
+int main(int argc, char **argv) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     wchar_t dir[MAX_PATH];
     make_temp_dir(dir, MAX_PATH);
@@ -153,18 +206,72 @@ int main(void) {
           "Persisted window size, position, and maximized state reloaded cleanly");
 
     /* 4. Metadata Database (Tags, Ratings, Custom Order, Rename) */
-    xdb_init(pdata);
     wchar_t f1[MAX_PATH], f2[MAX_PATH];
     _snwprintf_s(f1, MAX_PATH, _TRUNCATE, L"%s\\a.jpg", dir);
     _snwprintf_s(f2, MAX_PATH, _TRUNCATE, L"%s\\b.jpg", dir);
-    xdb_set_meta(f1, true, 4, 9);
+    wchar_t dbpath[MAX_PATH];
+    _snwprintf_s(dbpath, MAX_PATH, _TRUNCATE, L"%s\\xImage_meta.db", pdata);
+    FILE *legacy = _wfopen(dbpath, L"wb");
+    if (legacy) {
+        uint32_t header[] = {0x584D4442, 1, 1};
+        XFileMeta row = {0};
+        wcscpy_s(row.file_path, MAX_PATH, f1);
+        row.is_tagged = true; row.rating = 3; row.custom_order = 9;
+        fwrite(header, sizeof(header), 1, legacy);
+        fwrite(&row, sizeof(row), 1, legacy);
+        fclose(legacy);
+    }
+    xdb_init(pdata);
     bool tg = false; int rt = 0, ord = 0;
+    xdb_get_meta(f1, &tg, &rt, &ord);
+    CHECK(tg && rt == 3 && ord == 9, "Imports existing tags, ratings and custom order");
+    CHECK(xdb_begin() && xdb_update(f1, false, 4, 0, XDB_RATING) && xdb_end(),
+          "Rating-only change commits");
     xdb_get_meta(f1, &tg, &rt, &ord);
     CHECK(tg && rt == 4 && ord == 9, "DB persists tag, rating, custom order");
     xdb_rename_entry(f1, f2);
     xdb_get_meta(f2, &tg, &rt, &ord);
     CHECK(tg && rt == 4 && ord == 9, "DB tracks renamed file entry");
     xdb_shutdown();
+    xdb_init(pdata);
+    xdb_get_meta(f1, &tg, &rt, &ord);
+    CHECK(!tg && !rt && !ord, "Reopening does not reimport old metadata");
+    xdb_get_meta(f2, &tg, &rt, &ord);
+    CHECK(tg && rt == 4 && ord == 9, "New metadata survives reopening");
+    xdb_remove(f2);
+    xdb_get_meta(f2, &tg, &rt, &ord);
+    CHECK(!tg && !rt && !ord, "Deleted image metadata is removed");
+    wchar_t one[MAX_PATH], two[MAX_PATH];
+    _snwprintf_s(one, MAX_PATH, _TRUNCATE, L"%s\\1.jpg", dir);
+    _snwprintf_s(two, MAX_PATH, _TRUNCATE, L"%s\\2.jpg", dir);
+    const wchar_t *swap[] = { two, one };
+    for (int i = 0; i < 2; i++) {
+        FILE *f = _wfopen(swap[i], L"wb");
+        if (f) { fputc('a' + i, f); fclose(f); }
+        xdb_set_meta(swap[i], false, 3+i, 0);
+    }
+    XBatchRenameOpts ren = {0};
+    wcscpy_s(ren.tmpl, _countof(ren.tmpl), L"#");
+    ren.start_num = 1;
+    int failed = 0;
+    CHECK(xbatch_rename(swap, 2, &ren, &failed) == 2 && !failed, "Batch renames can swap names");
+    wcscpy_s(ren.tmpl, _countof(ren.tmpl), L"conflict");
+    CHECK(!xbatch_rename(swap, 2, &ren, &failed) && failed == 2, "Duplicate destinations cancel the batch");
+    for (int i = 0; i < 2; i++) {
+        FILE *f = _wfopen(swap[i], L"rb");
+        xdb_get_meta(swap[i], NULL, &rt, NULL);
+        CHECK(f && fgetc(f) == 'b'-i && rt == 4-i, "Both contents and ratings survive swap and rollback");
+        if (f) fclose(f);
+    }
+    xdb_shutdown();
+
+    int ids[] = {0, 1, 2, 3};
+    bool flags[] = {true, false, true, false};
+    int active = xbrowser_reorder(ids, flags, 4, 0, 0, 3);
+    CHECK(active == 3 && ids[active] == 0 && flags[1] && flags[3] && !flags[0] && !flags[2],
+          "Dragging keeps selected flags with the files");
+    active = xbrowser_reorder(ids, flags, 4, 1, 3, 0);
+    CHECK(active == 2 && ids[active] == 2 && flags[active], "Shifted active file stays selected");
 
     /* 5. All 11 Resampling Algorithms */
     XImage *pat = make_pattern(100, 80);
@@ -182,6 +289,12 @@ int main(void) {
     CHECK(sess.current->width == 80 && sess.current->height == 100, "Rotate 90 swaps dimensions");
     CHECK(xsession_undo(&sess) && sess.current->width == 100, "Undo restores previous snapshot");
     CHECK(xsession_redo(&sess) && sess.current->width == 80, "Redo re-applies snapshot");
+    xsession_mark_saved(&sess);
+    CHECK(!sess.is_dirty && xsession_undo(&sess) && sess.is_dirty, "Undo after save has unsaved changes");
+    CHECK(xsession_redo(&sess) && !sess.is_dirty, "Redo to saved version is clean");
+    xsession_undo(&sess);
+    xsession_commit(&sess, xedit_rotate90(sess.current, 3));
+    CHECK(sess.is_dirty && !xsession_redo(&sess), "A different edit at the saved depth stays dirty");
     xsession_free(&sess);
 
     XImage *cr = xedit_crop(pat, 10, 10, 50, 40);
@@ -242,7 +355,8 @@ int main(void) {
           "Read lossless JPEG comment");
 
     /* 8. Batch Convert, Batch Rename, Contact Sheet, Montage & 156 Slideshow Transitions */
-    CHECK(xslide_get_transition_count() >= 150, "At least 150 slideshow transitions");
+    test_slides();
+    test_save_guards(dir, pat);
 
     const wchar_t *blist[1] = { jpg_p };
     XBatchConvertOpts bco; memset(&bco, 0, sizeof(bco));
@@ -251,6 +365,9 @@ int main(void) {
     bco.enable_resize = true; bco.resize_w = 50; bco.resize_h = 40; bco.resample_alg = RESAMPLE_MITCHELL;
     int bfail = 0;
     CHECK(xbatch_convert(blist, 1, &bco, &bfail) == 1 && bfail == 0, "Batch convert succeeds");
+
+    bco.overwrite = false;
+    CHECK(xbatch_convert(blist, 1, &bco, &bfail) == 0 && bfail == 1, "Batch conversion skips existing output");
 
     wchar_t cs_pdf[MAX_PATH]; _snwprintf_s(cs_pdf, MAX_PATH, _TRUNCATE, L"%s\\sheet.pdf", dir);
     XContactSheetOpts cso; memset(&cso, 0, sizeof(cso));
@@ -269,22 +386,43 @@ int main(void) {
         "\"assets\":["
         "{\"name\":\"xImage-2.3.4-macos-universal.dmg\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-macos-universal.dmg\"},"
         "{\"name\":\"xImage-2.3.4-x86_64.AppImage\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-x86_64.AppImage\"},"
-        "{\"name\":\"xImage-ARM64-2.3.4-win.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-ARM64-2.3.4-win.zip\"},"
+        "{\"name\":\"xImage-ARM64-2.3.4-win.zip\",\"size\":3,\"uploader\":{\"login\":\"test\"},\"digest\":\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-ARM64-2.3.4-win.zip\"},"
         "{\"name\":\"xImage-Portable-2.3.4-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Portable-2.3.4-win-x64.zip\"},"
-        "{\"name\":\"xImage-2.3.4-win-x64.zip\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-win-x64.zip\"},"
+        "{\"name\":\"xImage-2.3.4-win-x64.zip\",\"size\":3,\"uploader\":{\"login\":\"test\"},\"digest\":\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-win-x64.zip\"},"
         "{\"name\":\"xImage-Setup-2.3.4-arm64.exe\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4-arm64.exe\"},"
         "{\"name\":\"xImage-Setup-2.3.4.exe\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4.exe\"},"
         "{\"name\":\"ximage-2.3.4-1.x86_64.rpm\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage-2.3.4-1.x86_64.rpm\"},"
         "{\"name\":\"ximage_2.3.4_amd64.deb\",\"browser_download_url\":\"https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage_2.3.4_amd64.deb\"}"
         "]}";
     XUpdateRelease rel;
-    CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel), "Parse GitHub release JSON");
+    CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel, false), "Parse GitHub release JSON");
     CHECK(rel.update_available && rel.major == 2 && rel.minor == 3 && rel.patch == 4, "Detect newer SemVer");
 #if defined(_M_ARM64) || defined(__aarch64__)
     CHECK(strcmp(rel.asset_name, "xImage-ARM64-2.3.4-win.zip") == 0, "Updater prefers ARM64 Windows ZIP on ARM64");
 #else
     CHECK(strcmp(rel.asset_name, "xImage-2.3.4-win-x64.zip") == 0, "Updater prefers standard x64 Windows ZIP over ARM64/portable/macOS/Linux");
 #endif
+
+    wchar_t downloaded[MAX_PATH];
+    _snwprintf_s(downloaded, MAX_PATH, _TRUNCATE, L"%s\\download.zip", dir);
+    FILE *asset = _wfopen(downloaded, L"wb");
+    if (asset) { fputs("abc", asset); fclose(asset); }
+    CHECK(rel.asset_size == 3 && xupdate_verify_file(downloaded, &rel), "Selected asset digest and length verify");
+    rel.asset_size++;
+    CHECK(!xupdate_verify_file(downloaded, &rel), "Truncated update is rejected");
+    rel.asset_size--;
+    rel.sha256[0] = '0';
+    CHECK(!xupdate_verify_file(downloaded, &rel), "Wrong update digest is rejected");
+    rel.sha256[0] = 0;
+    CHECK(!xupdate_verify_file(downloaded, &rel), "Missing update digest is rejected");
+
+    CHECK(xupdate_parse_release_json(sample_json, 1, 0, 0, &rel, true), "Installed updater parses release");
+#if defined(_M_ARM64) || defined(__aarch64__)
+    CHECK(!strcmp(rel.asset_name, "xImage-Setup-2.3.4-arm64.exe"), "Installed ARM64 selects ARM64 installer");
+#else
+    CHECK(!strcmp(rel.asset_name, "xImage-Setup-2.3.4.exe"), "Installed x64 selects x64 installer");
+#endif
+    CHECK(!rel.sha256[0] && !rel.asset_size, "Installer cannot inherit a different asset's digest or size");
 
     /* 9b. Path Normalization & Parent Folder Extraction (including in-place aliasing) */
     {
@@ -318,7 +456,7 @@ int main(void) {
     CHECK(xupdate_should_check(true, 168, 1000000, 999000, false), "Backward clock jump triggers check");
 
     wchar_t script[MAX_PATH];
-    CHECK(xupdate_create_apply_script(L"C:\\tmp\\xImage-win-x64.zip", dir, L"C:\\app\\xImage.exe", 99999, script, MAX_PATH),
+    CHECK(xupdate_create_apply_script(99999, script, MAX_PATH),
           "Generate self-update apply script");
     DeleteFileW(script);
 
@@ -967,7 +1105,7 @@ int main(void) {
     }
 
     /* 14. Clipboard Copy Image (PNG + 24-bit CF_DIB), Copy File (CF_HDROP) & Copy Path */
-    {
+    if (argc < 2 || strcmp(argv[1], "--preserve-clipboard") != 0) {
         XImage *clip_img = ximg_create(4, 2);
         /* Top-left pixel (0,0): opaque red; top-right (3,0): fully transparent (0,0,0,0) */
         clip_img->bgra[0] = 10; clip_img->bgra[1] = 20; clip_img->bgra[2] = 200; clip_img->bgra[3] = 255;

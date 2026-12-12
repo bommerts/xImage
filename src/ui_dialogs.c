@@ -434,7 +434,14 @@ int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags
     st.text_rc.right = client_w - 22;
     st.text_rc.bottom = footer_y - 12;
 
-    if (btn_type == MB_YESNO) {
+    if (btn_type == MB_YESNOCANCEL) {
+        st.default_result = IDYES;
+        st.cancel_result = st.result = IDCANCEL;
+        HWND save = add_btn(dlg, L"Save", IDYES, client_w - 278, footer_y + 11, 82, 30);
+        add_btn(dlg, L"Discard", IDNO, client_w - 188, footer_y + 11, 82, 30);
+        add_btn(dlg, L"Cancel", IDCANCEL, client_w - 98, footer_y + 11, 82, 30);
+        SetFocus(save);
+    } else if (btn_type == MB_YESNO) {
         st.default_result = IDYES;
         st.cancel_result = IDNO;
         st.result = IDNO;
@@ -459,6 +466,41 @@ int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags
     SetWindowLongPtrW(dlg, GWLP_USERDATA, (LONG_PTR)&st);
     run_modal(owner, dlg);
     return st.result;
+}
+
+bool xui_confirm_edits(HWND owner, XEditSession *s) {
+    if (!s->is_dirty) return true;
+    wchar_t msg[MAX_PATH + 80];
+    _snwprintf_s(msg, _countof(msg), _TRUNCATE, L"Save changes to %s before continuing?", PathFindFileNameW(s->source_path));
+    int answer = xui_msgbox(owner, msg, L"Unsaved changes", MB_YESNOCANCEL | MB_ICONWARNING);
+    if (answer == IDNO) return true;
+    if (answer != IDYES) return false;
+    wchar_t saved[MAX_PATH] = {0};
+    if (!ximg_save(s->current, s->source_path, g_settings.default_jpeg_quality)) {
+        if (!xui_dlg_save_as_compare(owner, s->current, s->source_path, saved)) return false;
+    }
+    xsession_mark_saved(s);
+    s->saved_copy = saved[0] && _wcsicmp(saved, s->source_path);
+    return true;
+}
+
+bool xui_transfer_file(HWND owner, const wchar_t *source, const wchar_t *target, bool move) {
+    if (_wcsicmp(source, target) == 0) return false;
+    bool replace = GetFileAttributesW(target) != INVALID_FILE_ATTRIBUTES;
+    if (replace) {
+        wchar_t msg[MAX_PATH + 64];
+        _snwprintf_s(msg, _countof(msg), _TRUNCATE, L"Replace this existing file?\n\n%s", target);
+        if (xui_msgbox(owner, msg, L"File already exists", MB_YESNO | MB_ICONWARNING) != IDYES) return false;
+    }
+    if (move) {
+        DWORD flags = MOVEFILE_COPY_ALLOWED | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (MoveFileExW(source, target, flags)) {
+            xdb_rename_entry(source, target);
+            return true;
+        }
+    } else if (CopyFileW(source, target, !replace)) return true;
+    xui_msgbox(owner, L"Could not transfer the file. Check the destination and permissions.", L"xImage", MB_OK | MB_ICONWARNING);
+    return false;
 }
 
 /* ==================== 2. Resize / Resample (11 Algorithms) ==================== */
@@ -976,14 +1018,16 @@ static void saveas_recompute(SaveAsState *st) {
     wchar_t buf[128];
     _snwprintf_s(buf, 128, _TRUNCATE, L"Quality: %d%%   |   Estimated Output Size: %.1f KB (%zu bytes)",
                  q, st->encoded_sz / 1024.0, st->encoded_sz);
+    if (fi == 5 || fi == 6) wcscpy_s(buf, 128, L"Size estimate unavailable for this format");
     SetWindowTextW(st->lbl_size, buf);
 
     if (st->encoded && st->encoded_sz > 0 && fi != 6) {
         wchar_t tmp[MAX_PATH], tf[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
-        _snwprintf_s(tf, MAX_PATH, _TRUNCATE, L"%sximg_qprev%s", tmp, exts[fi]);
+        if (!GetTempFileNameW(tmp, L"xqp", 0, tf)) return;
         FILE *f = _wfopen(tf, L"wb");
-        if (f) { fwrite(st->encoded, 1, st->encoded_sz, f); fclose(f); st->comp_prev = ximg_load(tf, 0, false); DeleteFileW(tf); }
+        if (f) { fwrite(st->encoded, 1, st->encoded_sz, f); fclose(f); st->comp_prev = ximg_load(tf, 0, false); }
+        DeleteFileW(tf);
     }
 }
 
@@ -1028,13 +1072,16 @@ static LRESULT CALLBACK saveas_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
             ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = hwnd;
             ofn.lpstrFilter = L"All Supported\0*.*\0"; ofn.lpstrFile = out; ofn.nMaxFile = MAX_PATH;
-            ofn.Flags = OFN_OVERWRITEPROMPT;
+            ofn.lpstrDefExt = exts[fi >= 0 && fi < 7 ? fi : 0];
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
             if (GetSaveFileNameW(&ofn)) {
                 int q = (int)SendMessageW(st->sl_qual, TBM_GETPOS, 0, 0);
                 if (ximg_save(st->src, out, q)) {
                     if (st->out_saved) wcscpy_s(st->out_saved, MAX_PATH, out);
                     st->ok = true;
                     DestroyWindow(hwnd);
+                } else {
+                    xui_msgbox(hwnd, L"Could not save this file. Choose a new name and a supported format. Multi-page originals are protected.", L"Save As", MB_OK | MB_ICONWARNING);
                 }
             }
         } else if (id == IDCANCEL) DestroyWindow(hwnd);
@@ -1126,7 +1173,11 @@ static LRESULT CALLBACK compare_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         else if (id >= 500 && id < 504) {
             int k = id - 500;
             if (k < st->count && xui_msgbox(hwnd, L"Delete this image?", L"Cull Image", MB_YESNO | MB_ICONWARNING) == IDYES) {
-                DeleteFileW(st->paths[k]);
+                if (!DeleteFileW(st->paths[k])) {
+                    xui_msgbox(hwnd, L"Could not delete this image.", L"xImage", MB_OK | MB_ICONWARNING);
+                    return 0;
+                }
+                xdb_remove(st->paths[k]);
                 xui_canvas_set_image(st->canvases[k], NULL, true);
             }
         }
@@ -1171,6 +1222,10 @@ void xui_dlg_compare(HWND owner, const wchar_t **paths, int count) {
 typedef struct {
     const wchar_t **paths; int count; int idx;
     XImage *prev_img; XImage *cur_img;
+    HBITMAP frames[3];
+    uint32_t *pixels[3];
+    int frame_w, frame_h;
+    ULONGLONG transition_start;
     int trans_id; bool random_trans; double progress;
     bool playing; bool paused;
     wchar_t music_path[MAX_PATH];
@@ -1189,14 +1244,57 @@ static void slide_start_music(const wchar_t *path) {
     }
 }
 
+static void slide_free_frames(SlideState *st) {
+    for (int i = 0; i < 3; i++) {
+        if (st->frames[i]) DeleteObject(st->frames[i]);
+        st->frames[i] = NULL;
+        st->pixels[i] = NULL;
+    }
+}
+
+static void slide_draw_fit(HDC dc, const XImage *img, int w, int h) {
+    if (!img) return;
+    double scale = fmin((double)w / img->width, (double)h / img->height);
+    int dw = (int)fmax(1, img->width * scale), dh = (int)fmax(1, img->height * scale);
+    ximg_draw_to_hdc(dc, img, (w-dw)/2, (h-dh)/2, dw, dh, true);
+}
+
+/* Fit both images once per transition, then reuse the three screen-sized buffers. */
+static bool slide_prepare_frames(SlideState *st, HDC dc, int w, int h) {
+    if (st->frames[2] && st->frame_w == w && st->frame_h == h) return true;
+    slide_free_frames(st);
+    BITMAPINFO bi = {0};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    for (int i = 0; i < 3; i++) {
+        st->frames[i] = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&st->pixels[i], NULL, 0);
+        if (!st->frames[i]) { slide_free_frames(st); return false; }
+        if (i < 2) {
+            HGDIOBJ prev = SelectObject(dc, st->frames[i]);
+            PatBlt(dc, 0, 0, w, h, BLACKNESS);
+            slide_draw_fit(dc, i ? st->cur_img : st->prev_img, w, h);
+            SelectObject(dc, prev);
+        }
+    }
+    GdiFlush();
+    st->frame_w = w;
+    st->frame_h = h;
+    return true;
+}
+
 static void slide_advance(HWND hwnd, SlideState *st, int delta) {
     if (st->count <= 0) return;
     st->idx = (st->idx + delta + st->count) % st->count;
+    slide_free_frames(st);
     ximg_free(st->prev_img);
     st->prev_img = st->cur_img;
     st->cur_img = ximg_load(st->paths[st->idx], 0, g_settings.auto_rotate_exif);
     st->trans_id = st->random_trans ? (rand() % xslide_get_transition_count()) : st->trans_id;
     st->progress = 0.0;
+    st->transition_start = GetTickCount64();
     SetTimer(hwnd, 2, 25, NULL); /* 40fps transition timer */
     InvalidateRect(hwnd, NULL, FALSE);
 }
@@ -1214,50 +1312,14 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HGDIOBJ ob = SelectObject(mem, bm);
         FillRect(mem, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
-        if (st->prev_img && st->progress < 1.0) {
-            double sc = (double)w / st->prev_img->width; if ((double)h / st->prev_img->height < sc) sc = (double)h / st->prev_img->height;
-            int dw = (int)(st->prev_img->width * sc), dh = (int)(st->prev_img->height * sc);
-            ximg_draw_to_hdc(mem, st->prev_img, (w - dw)/2, (h - dh)/2, dw, dh, true);
-        }
-
         if (st->cur_img) {
             const XSlideshowTransition *tr = xslide_get_transition(st->trans_id);
-            double t = st->progress > 1.0 ? 1.0 : st->progress;
-            double sc = (double)w / st->cur_img->width; if ((double)h / st->cur_img->height < sc) sc = (double)h / st->cur_img->height;
-            int dw = (int)(st->cur_img->width * sc), dh = (int)(st->cur_img->height * sc);
-            int dx = (w - dw)/2, dy = (h - dh)/2;
-
-            int sv = SaveDC(mem);
-            if (t < 1.0) {
-                if (tr->kind == 2) { /* Slide/Push */
-                    double rad = tr->angle_deg * 3.14159265 / 180.0;
-                    dx -= (int)(cos(rad) * w * (1.0 - t));
-                    dy -= (int)(sin(rad) * h * (1.0 - t));
-                } else if (tr->kind == 3) { /* Zoom */
-                    double z = tr->reverse ? (1.4 - 0.4 * t) : (0.25 + 0.75 * t);
-                    dw = (int)(dw * z); dh = (int)(dh * z);
-                    dx = (w - dw)/2; dy = (h - dh)/2;
-                } else if (tr->kind == 5) { /* Iris circle */
-                    int rad = (int)(sqrt((double)w*w + (double)h*h) * 0.55 * t);
-                    HRGN rgn = CreateEllipticRgn(w/2 - rad, h/2 - rad, w/2 + rad, h/2 + rad);
-                    SelectClipRgn(mem, rgn); DeleteObject(rgn);
-                } else if (tr->kind == 4) { /* Blinds */
-                    int slats = tr->segments > 1 ? tr->segments : 6;
-                    HRGN comb = CreateRectRgn(0, 0, 0, 0);
-                    for (int s = 0; s < slats; s++) {
-                        int y0 = (s * h) / slats, sh = (int)((h / (double)slats) * t) + 1;
-                        HRGN r = CreateRectRgn(0, y0, w, y0 + sh);
-                        CombineRgn(comb, comb, r, RGN_OR); DeleteObject(r);
-                    }
-                    SelectClipRgn(mem, comb); DeleteObject(comb);
-                } else { /* Wipe / Split / Fade reveal */
-                    int rw = (int)(w * t);
-                    HRGN rgn = CreateRectRgn(0, 0, rw, h);
-                    SelectClipRgn(mem, rgn); DeleteObject(rgn);
-                }
+            if (st->progress < 1.0 && slide_prepare_frames(st, mem, w, h)) {
+                xslide_render(tr, st->pixels[0], st->pixels[1], st->pixels[2], w, h, st->progress);
+                SelectObject(mem, st->frames[2]);
+            } else {
+                slide_draw_fit(mem, st->cur_img, w, h);
             }
-            ximg_draw_to_hdc(mem, st->cur_img, dx, dy, dw > 0 ? dw : 1, dh > 0 ? dh : 1, true);
-            RestoreDC(mem, sv);
 
             wchar_t cap[256];
             _snwprintf_s(cap, 256, _TRUNCATE, L"[%d/%d] %s  -  #%d %s  (Space: Pause, Esc: Stop)",
@@ -1269,6 +1331,7 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, ob); DeleteObject(bm); DeleteDC(mem);
+        if (st->frames[2]) GdiFlush();
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -1281,8 +1344,14 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER && st && st->playing) {
         if (wp == 1 && !st->paused) slide_advance(hwnd, st, 1);
         else if (wp == 2) {
-            st->progress += 0.06;
-            if (st->progress >= 1.0) { st->progress = 1.0; KillTimer(hwnd, 2); }
+            st->progress = (GetTickCount64() - st->transition_start) / 425.0;
+            if (st->progress >= 1.0) {
+                st->progress = 1.0;
+                KillTimer(hwnd, 2);
+                slide_free_frames(st);
+                ximg_free(st->prev_img);
+                st->prev_img = NULL;
+            }
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
@@ -1327,6 +1396,7 @@ static LRESULT CALLBACK slide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DESTROY && st) {
         KillTimer(hwnd, 1); KillTimer(hwnd, 2);
         slide_stop_music();
+        slide_free_frames(st);
         ximg_free(st->prev_img); ximg_free(st->cur_img);
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -1387,7 +1457,7 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             wcscpy_s(o.format, 16, fmts[fi >= 0 && fi < 7 ? fi : 0]);
             wchar_t b[32];
             GetWindowTextW(st->ed_q, b, 32); o.quality = _wtoi(b); if (o.quality < 10) o.quality = 90;
-            o.overwrite = true;
+            o.overwrite = false;
             o.enable_resize = dlg_chk_is_checked(st->chk_res);
             GetWindowTextW(st->ed_w, b, 32); o.resize_w = _wtoi(b);
             GetWindowTextW(st->ed_h, b, 32); o.resize_h = _wtoi(b);
@@ -1400,7 +1470,7 @@ static LRESULT CALLBACK batch_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int failed = 0;
             int ok = xbatch_convert(st->files, st->count, &o, &failed);
             wchar_t msgb[128];
-            _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Convert complete!\nSucceeded: %d\nFailed: %d", ok, failed);
+            _snwprintf_s(msgb, 128, _TRUNCATE, L"Batch Convert complete!\nSucceeded: %d\nSkipped existing files or failed: %d", ok, failed);
             xui_msgbox(hwnd, msgb, L"Batch Convert", MB_OK | MB_ICONINFORMATION);
         } else if (id == 302) { /* Rename */
             XBatchRenameOpts o; memset(&o, 0, sizeof(o));
@@ -1488,6 +1558,8 @@ void xui_dlg_contact_sheet(HWND owner, const wchar_t **paths, int count, const w
 
     if (xcreate_save_contact_sheet(paths, count, &o, out)) {
         xui_msgbox(owner, L"Contact sheet created successfully!", L"Contact Sheet", MB_OK | MB_ICONINFORMATION);
+    } else {
+        xui_msgbox(owner, L"Could not save every page. Check the output names and permissions.", L"Contact Sheet", MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -1503,8 +1575,12 @@ void xui_dlg_montage(HWND owner, const wchar_t **paths, int count, const wchar_t
 
     wchar_t out[MAX_PATH];
     _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\xImage_Montage.png", default_dir);
-    ximg_save(montage, out, 95);
+    bool ok = ximg_save_ex(montage, out, 95, false);
     ximg_free(montage);
+    if (!ok) {
+        xui_msgbox(owner, L"Could not save the montage. Check whether xImage_Montage.png already exists.", L"Photo Montage", MB_OK | MB_ICONWARNING);
+        return;
+    }
 
     if (xui_msgbox(owner, L"Artistic photo montage saved to xImage_Montage.png!\n\nSet it as your Desktop Wallpaper now?",
                    L"Wallpaper Anywhere", MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -1534,12 +1610,18 @@ void xui_dlg_scanner(HWND owner, const wchar_t *default_dir) {
         _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\ScannedBatch.pdf", default_dir);
         OPENFILENAMEW ofn; memset(&ofn, 0, sizeof(ofn));
         ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = owner;
-        ofn.lpstrFilter = L"PDF Document\0*.pdf\0PNG Image\0*.png\0JPEG Image\0*.jpg\0TIFF\0*.tif\0";
+        ofn.lpstrFilter = cnt > 1 ? L"PDF Document\0*.pdf\0" :
+            L"PDF Document\0*.pdf\0PNG Image\0*.png\0JPEG Image\0*.jpg\0TIFF\0*.tif\0";
         ofn.lpstrFile = out; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_OVERWRITEPROMPT;
-        if (GetSaveFileNameW(&ofn)) {
-            const wchar_t *ext = PathFindExtensionW(out);
-            if (ext && _wcsicmp(ext, L".pdf") == 0) ximg_save_pdf_pages(pages, cnt, out, 90);
-            else ximg_save(pages[0], out, 90);
+        ofn.lpstrDefExt = L"pdf";
+        while (GetSaveFileNameW(&ofn)) {
+            bool pdf = !_wcsicmp(PathFindExtensionW(out), L".pdf");
+            if (cnt > 1 && !pdf) {
+                xui_msgbox(owner, L"Choose a PDF filename to save all pages.", L"Batch Scan", MB_OK | MB_ICONWARNING);
+                continue;
+            }
+            if (pdf ? ximg_save_pdf_pages(pages, cnt, out, 90) : ximg_save(pages[0], out, 90)) break;
+            xui_msgbox(owner, L"Save failed. Choose another destination.", L"Batch Scan", MB_OK | MB_ICONWARNING);
         }
         for (int i = 0; i < cnt; i++) ximg_free(pages[i]);
     }

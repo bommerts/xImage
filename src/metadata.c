@@ -112,8 +112,9 @@ bool xmeta_read_jpeg_comment(const wchar_t *path, char *out_buf, size_t cap) {
 
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
     if (!buf) { fclose(f); return false; }
-    fread(buf, 1, (size_t)sz, f);
+    bool complete = fread(buf, 1, (size_t)sz, f) == (size_t)sz;
     fclose(f);
+    if (!complete) { free(buf); return false; }
 
     bool found = false;
     if (buf[0] == 0xFF && buf[1] == 0xD8) {
@@ -155,8 +156,9 @@ bool xmeta_write_jpeg_comment_lossless(const wchar_t *path, const char *comment)
 
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
     if (!buf) { fclose(f); return false; }
-    fread(buf, 1, (size_t)sz, f);
+    bool complete = fread(buf, 1, (size_t)sz, f) == (size_t)sz;
     fclose(f);
+    if (!complete) { free(buf); return false; }
 
     if (buf[0] != 0xFF || buf[1] != 0xD8) { free(buf); return false; }
 
@@ -238,12 +240,11 @@ bool xmeta_write_jpeg_comment_lossless(const wchar_t *path, const char *comment)
     }
 
     free(buf);
-    FILE *wf = _wfopen(path, L"wb");
-    if (!wf) { free(out); return false; }
-    fwrite(out, 1, opos, wf);
-    fclose(wf);
+    wchar_t tmp[MAX_PATH];
+    FILE *wf = xfile_stage(path, tmp);
+    bool ok = wf && fwrite(out, 1, opos, wf) == opos;
     free(out);
-    return true;
+    return xfile_finish(wf, tmp, path, ok, true);
 }
 
 void xmeta_read(const wchar_t *path, XMetadata *out_meta) {

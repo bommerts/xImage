@@ -264,7 +264,7 @@ typedef struct {
     XLImage *current;
     CGImageRef current_cg;
     XLImage *undo_stack[XIMAGE_MAX_HISTORY];
-    int undo_count;
+    int undo_count, saved_depth;
     XLImage *redo_stack[XIMAGE_MAX_HISTORY];
     int redo_count;
     XLHistogram hist;
@@ -634,23 +634,34 @@ static void mac_thumb_pool_stop(void) {
     g_mac.thumb_pool_ready = false;
 }
 
-static bool save_file_mac(const XLImage *im, const char *path) {
-    if (!im || !path || !path[0]) return false;
-    CGImageRef cg = xl_to_cgimage(im);
-    if (!cg) return false;
+static void show_alert(const char *title, const char *body, const char *open_url);
 
+static CFStringRef save_type(const char *path) {
     const char *dot = strrchr(path, '.');
-    CFStringRef uti = CFSTR("public.png");
-    if (dot && (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0)) uti = CFSTR("public.jpeg");
-    else if (dot && strcasecmp(dot, ".bmp") == 0) uti = CFSTR("com.microsoft.bmp");
-    else if (dot && (strcasecmp(dot, ".tif") == 0 || strcasecmp(dot, ".tiff") == 0)) uti = CFSTR("public.tiff");
+    if (!dot) return NULL;
+    if (xl_is_jpeg(path)) return CFSTR("public.jpeg");
+    if (!strcasecmp(dot, ".png")) return CFSTR("public.png");
+    if (!strcasecmp(dot, ".bmp")) return CFSTR("com.microsoft.bmp");
+    if (!strcasecmp(dot, ".tif") || !strcasecmp(dot, ".tiff")) {
+        CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
+        CGImageSourceRef src = url ? CGImageSourceCreateWithURL(url, NULL) : NULL;
+        bool single = src && CGImageSourceGetCount(src) == 1;
+        if (src) CFRelease(src);
+        if (url) CFRelease(url);
+        if (single) return CFSTR("public.tiff");
+    }
+    return NULL;
+}
 
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-    if (!url) { CGImageRelease(cg); return false; }
-
-    CGImageDestinationRef dst = CGImageDestinationCreateWithURL(url, uti, 1, NULL);
-    CFRelease(url);
-    if (!dst) { CGImageRelease(cg); return false; }
+static bool save_file_mac(const XLImage *im, const char *path, CFStringRef uti) {
+    char tmp[PATH_MAX];
+    if (!uti || !xl_stage_file(path, tmp, sizeof(tmp))) return false;
+    CGImageRef cg = xl_to_cgimage(im);
+    if (!cg) { unlink(tmp); return false; }
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)tmp, strlen(tmp), false);
+    CGImageDestinationRef dst = url ? CGImageDestinationCreateWithURL(url, uti, 1, NULL) : NULL;
+    if (url) CFRelease(url);
+    if (!dst) { CGImageRelease(cg); unlink(tmp); return false; }
 
     double q = g_mac.settings.default_jpeg_quality / 100.0;
     if (q < 0.1) q = 0.1; if (q > 1.0) q = 1.0;
@@ -665,7 +676,44 @@ static bool save_file_mac(const XLImage *im, const char *path) {
     CFRelease(qnum);
     CFRelease(dst);
     CGImageRelease(cg);
-    return ok;
+    return xl_finish_file(tmp, path, ok);
+}
+
+static bool save_current(void) {
+    const char *path = g_mac.current_file;
+    CFStringRef uti = save_type(path);
+    if (!uti) {
+        id panel = msg_id(cls_id("NSSavePanel"), "savePanel");
+        msg_void_id(panel, "setTitle:", ns_str("Save a PNG copy"));
+        msg_void_id(panel, "setNameFieldStringValue:", ns_str("Edited.png"));
+        if (msg_long(panel, "runModal") != X_NS_MODAL_OK) return false;
+        path = msg_cstr(msg_id(msg_id(panel, "URL"), "path"), "UTF8String");
+        if (!path || !strrchr(path, '.') || strcasecmp(strrchr(path, '.'), ".png")) {
+            show_alert("Save failed", "Choose a filename ending in .png.", NULL);
+            return false;
+        }
+        uti = CFSTR("public.png");
+    }
+    if (!save_file_mac(g_mac.current, path, uti)) {
+        show_alert("Save failed", "Check the destination and permissions.", NULL);
+        return false;
+    }
+    g_mac.saved_depth = g_mac.undo_count;
+    return true;
+}
+
+static bool confirm_edits(void) {
+    if (!g_mac.current || g_mac.saved_depth == g_mac.undo_count) return true;
+    id alert = msg_id(msg_id(cls_id("NSAlert"), "alloc"), "init");
+    msg_void_id(alert, "setMessageText:", ns_str("Save your changes?"));
+    msg_void_id(alert, "setInformativeText:", ns_str(g_mac.current_file));
+    msg_id_id(alert, "addButtonWithTitle:", ns_str("Save"));
+    msg_id_id(alert, "addButtonWithTitle:", ns_str("Cancel"));
+    msg_id_id(alert, "addButtonWithTitle:", ns_str("Discard"));
+    long answer = msg_long(alert, "runModal");
+    msg_void(alert, "release");
+    if (answer == X_NS_ALERT_FIRST_BUTTON + 2) { g_mac.saved_depth = g_mac.undo_count; return true; }
+    return answer == X_NS_ALERT_FIRST_BUTTON && save_current();
 }
 
 /* ==================== Status, Undo/Redo, Selection ==================== */
@@ -705,11 +753,13 @@ static void refresh_preview(void) {
 
 static void commit_edit(XLImage *next) {
     if (!next) return;
+    if (g_mac.saved_depth > g_mac.undo_count) g_mac.saved_depth = -1;
     if (g_mac.current) {
         if (g_mac.undo_count >= XIMAGE_MAX_HISTORY) {
             xl_img_free(g_mac.undo_stack[0]);
             memmove(&g_mac.undo_stack[0], &g_mac.undo_stack[1], sizeof(XLImage *) * (XIMAGE_MAX_HISTORY - 1));
             g_mac.undo_count--;
+            if (g_mac.saved_depth >= 0) g_mac.saved_depth--;
         }
         g_mac.undo_stack[g_mac.undo_count++] = g_mac.current;
     }
@@ -723,12 +773,13 @@ static void select_file_index(int idx) {
     if (g_mac.item_count <= 0) return;
     if (idx < 0) idx = g_mac.item_count - 1;
     if (idx >= g_mac.item_count) idx = 0;
+    if (!confirm_edits()) return;
     g_mac.current_idx = idx;
     snprintf(g_mac.current_file, sizeof(g_mac.current_file), "%s", g_mac.items[idx].path);
 
     for (int i = 0; i < g_mac.undo_count; i++) xl_img_free(g_mac.undo_stack[i]);
     for (int i = 0; i < g_mac.redo_count; i++) xl_img_free(g_mac.redo_stack[i]);
-    g_mac.undo_count = g_mac.redo_count = 0;
+    g_mac.saved_depth = g_mac.undo_count = g_mac.redo_count = 0;
     xl_img_free(g_mac.current);
 
     g_mac.current = load_file_mac(g_mac.current_file);
@@ -817,6 +868,10 @@ static void load_folder(const char *folder, const char *select_file) {
 
     DIR *d = opendir(dir_path);
     if (!d) return;
+    if (!confirm_edits()) { closedir(d); return; }
+    for (int i = 0; i < g_mac.undo_count; ++i) xl_img_free(g_mac.undo_stack[i]);
+    for (int i = 0; i < g_mac.redo_count; ++i) xl_img_free(g_mac.redo_stack[i]);
+    g_mac.saved_depth = g_mac.undo_count = g_mac.redo_count = 0;
 
     snprintf(g_mac.current_folder, sizeof(g_mac.current_folder), "%s", dir_path);
     snprintf(g_mac.settings.last_folder, sizeof(g_mac.settings.last_folder), "%s", dir_path);
@@ -1569,7 +1624,7 @@ static void act_undo(id self, SEL _cmd, id sender) {
 static void act_save(id self, SEL _cmd, id sender) {
     (void)self; (void)_cmd; (void)sender;
     if (g_mac.current && g_mac.current_file[0]) {
-        save_file_mac(g_mac.current, g_mac.current_file);
+        save_current();
     }
 }
 
@@ -1680,6 +1735,16 @@ static void del_did_finish_launching(id self, SEL _cmd, id note) {
     }
 }
 
+static BOOL del_should_close(id self, SEL cmd, id window) {
+    (void)self; (void)cmd; (void)window;
+    return confirm_edits() ? YES : NO;
+}
+
+static unsigned long del_should_terminate(id self, SEL cmd, id app) {
+    (void)self; (void)cmd; (void)app;
+    return confirm_edits() ? 1UL : 0UL;
+}
+
 static BOOL del_terminate_after_last_win(id self, SEL _cmd, id app) {
     (void)self; (void)_cmd; (void)app;
     return YES;
@@ -1722,6 +1787,8 @@ static void register_cocoa_classes(void) {
     class_addMethod(del_cls, sel("applicationShouldTerminateAfterLastWindowClosed:"), (IMP)del_terminate_after_last_win, OBJC_BOOL_ENC "@:@");
     class_addMethod(del_cls, sel("windowDidResize:"), (IMP)del_win_resize, "v@:@");
     class_addMethod(del_cls, sel("windowDidExitFullScreen:"), (IMP)del_win_exit_fs, "v@:@");
+    class_addMethod(del_cls, sel("windowShouldClose:"), (IMP)del_should_close, OBJC_BOOL_ENC "@:@");
+    class_addMethod(del_cls, sel("applicationShouldTerminate:"), (IMP)del_should_terminate, "Q@:@");
     class_addMethod(del_cls, sel("windowWillClose:"), (IMP)del_win_will_close, "v@:@");
     class_addMethod(del_cls, sel("actOpenFolder:"), (IMP)act_open_folder, "v@:@");
     class_addMethod(del_cls, sel("actFullscreen:"), (IMP)act_fullscreen, "v@:@");

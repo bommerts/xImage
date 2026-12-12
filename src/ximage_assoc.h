@@ -9,6 +9,31 @@
 #include <stdio.h>
 #include <string.h>
 
+#define XIMAGE_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage"
+
+static bool create_shortcut_lnk(const wchar_t *lnk_path, const wchar_t *target_exe, const wchar_t *work_dir, const wchar_t *desc, const wchar_t *args) {
+    IShellLinkW *psl = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&psl)) || !psl) {
+        return false;
+    }
+    if (FAILED(IShellLinkW_SetPath(psl, target_exe)) ||
+        (args && FAILED(IShellLinkW_SetArguments(psl, args)))) {
+        IShellLinkW_Release(psl);
+        return false;
+    }
+    IShellLinkW_SetWorkingDirectory(psl, work_dir);
+    IShellLinkW_SetDescription(psl, desc);
+
+    IPersistFile *ppf = NULL;
+    bool ok = false;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(psl, &IID_IPersistFile, (void **)&ppf)) && ppf) {
+        ok = SUCCEEDED(IPersistFile_Save(ppf, lnk_path, TRUE));
+        IPersistFile_Release(ppf);
+    }
+    IShellLinkW_Release(psl);
+    return ok;
+}
+
 #define XIMAGE_ASSOC_PROGID      L"xImage.Image"
 #define XIMAGE_ASSOC_APP_NAME    L"xImage"
 #define XIMAGE_ASSOC_APP_EXE     L"xImage.exe"

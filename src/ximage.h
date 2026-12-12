@@ -5,11 +5,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #define XIMAGE_VERSION_MAJOR 1
-#define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 12
-#define XIMAGE_VERSION_STR   L"1.4.12"
+#define XIMAGE_VERSION_MINOR 5
+#define XIMAGE_VERSION_PATCH 0
+#define XIMAGE_VERSION_STR   L"1.5.0"
 
 #define XIMAGE_MAX_HISTORY   30
 #define XIMAGE_MAX_FAVS      16
@@ -123,6 +124,8 @@ typedef struct {
     int redo_count;
     wchar_t source_path[MAX_PATH];
     bool is_dirty;
+    bool saved_copy;
+    int saved_depth; /* -1 when the saved revision is no longer in history */
 } XEditSession;
 
 typedef struct {
@@ -321,6 +324,7 @@ typedef struct {
     char asset_url[512];
     char asset_name[128];
     int64_t asset_size;
+    char sha256[65];
     bool update_available;
 } XUpdateRelease;
 
@@ -435,10 +439,17 @@ void xsettings_get_data_dir(wchar_t *out_dir, size_t cap, const wchar_t *overrid
 void xsettings_load(XSettings *s, const wchar_t *override_data_dir);
 void xsettings_save(const XSettings *s, const wchar_t *override_data_dir);
 void xsettings_set_portable(XSettings *s, bool enabled, const wchar_t *override_app_dir);
+bool xsettings_installed_copy(bool repair);
 bool xsettings_register_file_assocs(const wchar_t *override_exe_path, const wchar_t *override_software_root);
 void xsettings_unregister_file_assocs(const wchar_t *override_software_root);
 bool xsettings_open_default_apps(void);
 
+enum { XDB_TAG = 1, XDB_RATING = 2, XDB_ORDER = 4, XDB_ALL = 7 };
+bool xdb_begin(void);
+bool xdb_end(void);
+void xdb_cancel(void);
+bool xdb_update(const wchar_t *path, bool tagged, int rating, int order, int fields);
+void xdb_remove(const wchar_t *path);
 void xdb_init(const wchar_t *data_dir);
 void xdb_shutdown(void);
 void xdb_get_meta(const wchar_t *file_path, bool *is_tagged, int *rating, int *custom_order);
@@ -490,6 +501,9 @@ XImage *ximg_generate_thumbnail_ex(void *wic_factory, uint8_t *scratch_buf, size
                                    HANDLE cache_io_evt, const wchar_t *path,
                                    int64_t file_size, uint64_t mtime,
                                    int max_w, int max_h, int *orig_w, int *orig_h);
+FILE *xfile_stage(const wchar_t *path, wchar_t tmp[MAX_PATH]);
+bool xfile_finish(FILE *f, const wchar_t *tmp, const wchar_t *path, bool ok, bool replace);
+bool ximg_save_ex(const XImage *img, const wchar_t *path, int quality, bool replace);
 bool ximg_save(const XImage *img, const wchar_t *path, int quality);
 uint8_t *ximg_encode_memory(const XImage *img, const wchar_t *ext, int quality, size_t *out_size);
 bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path, int jpeg_quality);
@@ -508,6 +522,8 @@ bool ximg_copy_text_to_clipboard(HWND owner, const wchar_t *text);
 const wchar_t *xedit_resample_name(XResampleAlg alg);
 void xsession_init(XEditSession *s, XImage *initial, const wchar_t *path);
 void xsession_init_take(XEditSession *s, XImage *initial_owned, const wchar_t *path);
+void xsession_mark_saved(XEditSession *s);
+int xbrowser_reorder(int *indices, bool *selected, int count, int active, int from, int to);
 void xsession_commit(XEditSession *s, XImage *new_img);
 bool xsession_undo(XEditSession *s);
 bool xsession_redo(XEditSession *s);
@@ -551,6 +567,8 @@ int xcreate_export_email(const wchar_t **files, int count, int max_dim, int qual
 /* ==================== slideshow_catalog.c ==================== */
 int xslide_get_transition_count(void);
 const XSlideshowTransition *xslide_get_transition(int index);
+void xslide_render(const XSlideshowTransition *tr, const uint32_t *a, const uint32_t *b,
+                   uint32_t *dst, int w, int h, double t);
 
 /* ==================== tools_hw.c ==================== */
 XImage *xcapture_primary_screen(void);
@@ -566,11 +584,12 @@ bool xexternal_launch(const XExternalEditor *ed, const wchar_t *file_path);
 void xupdate_parse_semver(const char *tag, int *maj, int *min, int *pat);
 bool xupdate_is_newer(int maj, int min, int pat, int cur_maj, int cur_min, int cur_pat);
 bool xupdate_should_check(bool enabled, int interval_hours, int64_t last_check_unix, int64_t now_unix, bool is_startup);
-bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat, XUpdateRelease *out_rel);
+bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat, XUpdateRelease *out_rel, bool installed);
 bool xupdate_check_github(const wchar_t *owner, const wchar_t *repo, XUpdateRelease *out_rel);
+bool xupdate_verify_file(const wchar_t *path, const XUpdateRelease *rel);
 bool xupdate_download_asset(const XUpdateRelease *rel, wchar_t *out_local_path, size_t cap);
-bool xupdate_create_apply_script(const wchar_t *asset_path, const wchar_t *install_dir, const wchar_t *exe_path, DWORD pid, wchar_t *out_script_path, size_t cap);
-bool xupdate_launch_installer(const wchar_t *asset_path);
+bool xupdate_create_apply_script(DWORD pid, wchar_t *out_script_path, size_t cap);
+bool xupdate_launch_installer(const wchar_t *asset_path, const XUpdateRelease *rel);
 
 /* ==================== UI Controls & Dialogs ==================== */
 void xui_canvas_register(HINSTANCE hInst);
@@ -594,6 +613,7 @@ HWND xui_hist_create(HWND parent, HINSTANCE hInst, int id);
 void xui_hist_set_data(HWND hwnd, const XHistogram *hist);
 
 void xui_fullscreen_open(HWND owner, const wchar_t **paths, int count, int start_idx, const wchar_t *folder, const RECT *monitor_rect);
+bool xui_fullscreen_confirm_edits(void);
 void xui_fullscreen_close_active(void);
 HWND xui_fullscreen_get_active(void);
 void xui_fullscreen_get_last_path(wchar_t *out, size_t cap);
@@ -620,6 +640,8 @@ bool xui_dlg_settings(HWND owner);
 int xui_dlg_update_available(HWND owner, const XUpdateRelease *rel);
 XImage *xui_dlg_capture_overlay(HWND owner, const XImage *full_screen, bool freehand);
 bool xui_dlg_input_text(HWND owner, const wchar_t *title, const wchar_t *prompt, wchar_t *buf, size_t cap);
+bool xui_confirm_edits(HWND owner, XEditSession *s);
+bool xui_transfer_file(HWND owner, const wchar_t *source, const wchar_t *target, bool move);
 int xui_msgbox(HWND owner, const wchar_t *text, const wchar_t *title, UINT flags);
 
 #endif /* XIMAGE_H */

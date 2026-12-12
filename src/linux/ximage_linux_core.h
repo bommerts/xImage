@@ -6,9 +6,9 @@
 #include <stddef.h>
 
 #define XIMAGE_VERSION_MAJOR 1
-#define XIMAGE_VERSION_MINOR 4
-#define XIMAGE_VERSION_PATCH 12
-#define XIMAGE_VERSION_STR   "1.4.12"
+#define XIMAGE_VERSION_MINOR 5
+#define XIMAGE_VERSION_PATCH 0
+#define XIMAGE_VERSION_STR   "1.5.0"
 #define XIMAGE_MAX_HISTORY   25
 
 typedef enum {
@@ -119,6 +119,8 @@ XLImage *xl_redeye_remove(const XLImage *src, int x, int y, int w, int h);
 void     xl_histogram(const XLImage *img, XLHistogram *out);
 
 /* Metadata & lossless JPEG comment */
+bool xl_stage_file(const char *path, char *tmp, size_t cap);
+bool xl_finish_file(const char *tmp, const char *path, bool ok);
 bool xl_is_supported_ext(const char *path);
 bool xl_is_jpeg(const char *path);
 bool xl_read_jpeg_comment(const char *path, char *out, size_t cap);

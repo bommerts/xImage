@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #include "ximage_linux_core.h"
 #include <ctype.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -559,6 +562,36 @@ void xl_histogram(const XLImage *img, XLHistogram *h) {
     h->mean_lum = tot > 0 ? (double)lsum / tot : 0.0;
 }
 
+bool xl_stage_file(const char *path, char *tmp, size_t cap) {
+    struct stat st;
+    if (!path || !path[0]) return false;
+    if (lstat(path, &st) == 0) {
+        if (!S_ISREG(st.st_mode) || access(path, W_OK)) return false;
+    } else if (errno != ENOENT) return false;
+    int n = snprintf(tmp, cap, "%s.ximage-XXXXXX", path);
+    if (n < 0 || (size_t)n >= cap) return false;
+    int fd = mkstemp(tmp);
+    if (fd < 0) return false;
+    if (close(fd)) { unlink(tmp); return false; }
+    return true;
+}
+
+bool xl_finish_file(const char *tmp, const char *path, bool ok) {
+    int fd = open(tmp, O_RDWR);
+    struct stat st;
+    if (fd < 0) ok = false;
+    else {
+        if (lstat(path, &st) == 0) {
+            if (!S_ISREG(st.st_mode) || fchmod(fd, st.st_mode & 0777)) ok = false;
+        } else if (errno != ENOENT) ok = false;
+        if (fstat(fd, &st) || st.st_size == 0 || fsync(fd)) ok = false;
+        if (close(fd)) ok = false;
+    }
+    if (ok && rename(tmp, path) == 0) return true;
+    unlink(tmp);
+    return false;
+}
+
 bool xl_is_supported_ext(const char *path) {
     const char *dot = strrchr(path, '.');
     if (!dot) return false;
@@ -583,7 +616,8 @@ bool xl_read_jpeg_comment(const char *path, char *out, size_t cap) {
     fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
     if (sz < 4) { fclose(f); return false; }
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    fread(buf, 1, (size_t)sz, f); fclose(f);
+    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return false; }
+    fclose(f);
     bool found = false;
     if (buf[0] == 0xFF && buf[1] == 0xD8) {
         size_t pos = 2;
@@ -612,11 +646,13 @@ bool xl_write_jpeg_comment_lossless(const char *path, const char *comment) {
     fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
     if (sz < 4) { fclose(f); return false; }
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    fread(buf, 1, (size_t)sz, f); fclose(f);
+    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return false; }
+    fclose(f);
     if (buf[0] != 0xFF || buf[1] != 0xD8) { free(buf); return false; }
 
     size_t clen = comment ? strlen(comment) : 0; if (clen > 65533) clen = 65533;
     uint8_t *out = (uint8_t *)malloc((size_t)sz + clen + 16);
+    if (!out) { free(buf); return false; }
     size_t op = 0, pos = 2; bool wrote = false;
     out[op++] = 0xFF; out[op++] = 0xD8;
     while (pos < (size_t)sz) {
@@ -641,6 +677,7 @@ bool xl_write_jpeg_comment_lossless(const char *path, const char *comment) {
             memcpy(out+op, buf+ms, (size_t)sz - ms); op += (size_t)sz - ms; break;
         }
         if (m >= 0xD0 && m <= 0xD7) { memcpy(out+op, buf+ms, pos - ms); op += pos - ms; continue; }
+        if (pos + 2 > (size_t)sz) { free(out); free(buf); return false; }
         int sl = (buf[pos] << 8) | buf[pos + 1]; size_t end = pos + (size_t)sl;
         if (sl < 2 || end > (size_t)sz) { memcpy(out+op, buf+ms, (size_t)sz - ms); op += (size_t)sz - ms; break; }
         if (m == 0xFE) {
@@ -653,9 +690,13 @@ bool xl_write_jpeg_comment_lossless(const char *path, const char *comment) {
         pos = end;
     }
     free(buf);
-    FILE *wf = fopen(path, "wb"); if (!wf) { free(out); return false; }
-    fwrite(out, 1, op, wf); fclose(wf); free(out);
-    return true;
+    char tmp[PATH_MAX];
+    if (!xl_stage_file(path, tmp, sizeof(tmp))) { free(out); return false; }
+    FILE *wf = fopen(tmp, "wb");
+    bool ok = wf && fwrite(out, 1, op, wf) == op;
+    if (wf && fclose(wf)) ok = false;
+    free(out);
+    return xl_finish_file(tmp, path, ok);
 }
 
 void xl_settings_defaults(XLSettings *s) {

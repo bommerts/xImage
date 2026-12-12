@@ -17,7 +17,7 @@
 #include <string.h>
 #include "../src/ximage_assoc.h"
 
-#define SETUP_VERSION_STR   L"1.4.12"
+#define SETUP_VERSION_STR   L"1.5.0"
 #define IDI_APP_ICON        101
 #define IDR_XIMAGE_PAYLOAD  500
 #define SETUP_CLASS         L"xImageSetupWindowClass"
@@ -118,25 +118,6 @@ static void ensure_dir_recursive(const wchar_t *path) {
     CreateDirectoryW(tmp, NULL);
 }
 
-static bool create_shortcut_lnk(const wchar_t *lnk_path, const wchar_t *target_exe, const wchar_t *work_dir, const wchar_t *desc) {
-    IShellLinkW *psl = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&psl)) || !psl) {
-        return false;
-    }
-    IShellLinkW_SetPath(psl, target_exe);
-    IShellLinkW_SetWorkingDirectory(psl, work_dir);
-    IShellLinkW_SetDescription(psl, desc);
-
-    IPersistFile *ppf = NULL;
-    bool ok = false;
-    if (SUCCEEDED(IShellLinkW_QueryInterface(psl, &IID_IPersistFile, (void **)&ppf)) && ppf) {
-        ok = SUCCEEDED(IPersistFile_Save(ppf, lnk_path, TRUE));
-        IPersistFile_Release(ppf);
-    }
-    IShellLinkW_Release(psl);
-    return ok;
-}
-
 static void write_reg_sz(HKEY key, const wchar_t *name, const wchar_t *val) {
     RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)val, (DWORD)((wcslen(val) + 1) * sizeof(wchar_t)));
 }
@@ -150,11 +131,15 @@ static bool extract_payload_exe(const wchar_t *dest_exe) {
     const void *data = LockResource(hMem);
     if (!data || sz == 0) return false;
 
-    FILE *f = _wfopen(dest_exe, L"wb");
-    if (!f) return false;
-    bool ok = (fwrite(data, 1, sz, f) == sz);
-    fclose(f);
-    return ok;
+    wchar_t dir[MAX_PATH], tmp[MAX_PATH];
+    wcscpy_s(dir, MAX_PATH, dest_exe);
+    if (!PathRemoveFileSpecW(dir) || !GetTempFileNameW(dir, L"xim", 0, tmp)) return false;
+    FILE *f = _wfopen(tmp, L"wb");
+    bool ok = f && fwrite(data, 1, sz, f) == sz;
+    if (f && fclose(f)) ok = false;
+    if (ok && MoveFileExW(tmp, dest_exe, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(tmp);
+    return false;
 }
 
 static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk_start, bool reg_assoc,
@@ -173,7 +158,10 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
     }
 
     if (_wcsicmp(self_path, uninst_dest) != 0) {
-        CopyFileW(self_path, uninst_dest, FALSE);
+        if (!CopyFileW(self_path, uninst_dest, FALSE)) {
+            wcscpy_s(err_buf, err_cap, L"Could not write the uninstaller.");
+            return false;
+        }
     }
 
     /* Desktop shortcut */
@@ -181,11 +169,19 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
         wchar_t desk[MAX_PATH], lnk[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desk))) {
             _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", desk);
-            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor");
+            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor", NULL);
         }
     }
 
     /* Start Menu shortcuts */
+    if (!mk_start) {
+        wchar_t progs[MAX_PATH], ulnk[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, progs)) &&
+            _snwprintf_s(ulnk, MAX_PATH, _TRUNCATE, L"%s\\xImage\\Uninstall xImage.lnk", progs) > 0 &&
+            PathFileExistsW(ulnk)) {
+            create_shortcut_lnk(ulnk, uninst_dest, install_dir, L"Uninstall xImage", L"--uninstall");
+        }
+    }
     if (mk_start) {
         wchar_t progs[MAX_PATH], sm_dir[MAX_PATH], lnk[MAX_PATH], ulnk[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, progs))) {
@@ -193,8 +189,11 @@ static bool perform_install(const wchar_t *install_dir, bool mk_desktop, bool mk
             ensure_dir_recursive(sm_dir);
             _snwprintf_s(lnk, MAX_PATH, _TRUNCATE, L"%s\\xImage.lnk", sm_dir);
             _snwprintf_s(ulnk, MAX_PATH, _TRUNCATE, L"%s\\Uninstall xImage.lnk", sm_dir);
-            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor");
-            create_shortcut_lnk(ulnk, uninst_dest, install_dir, L"Uninstall xImage");
+            create_shortcut_lnk(lnk, exe_dest, install_dir, L"xImage Image Viewer & Editor", NULL);
+            if (!create_shortcut_lnk(ulnk, uninst_dest, install_dir, L"Uninstall xImage", L"--uninstall")) {
+                wcscpy_s(err_buf, err_cap, L"Could not create the uninstall shortcut.");
+                return false;
+            }
         }
     }
 
@@ -651,7 +650,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     if (is_silent) {
         wchar_t dir[MAX_PATH], err[512];
         get_default_install_dir(dir, MAX_PATH);
-        bool ok = perform_install(dir, true, true, true, NULL, 0, err, 512);
+        bool updating = wcsstr(lpCmdLine, L"--update") != NULL;
+        if (updating) {
+            DWORD size = sizeof(dir);
+            if (RegGetValueW(HKEY_CURRENT_USER, XIMAGE_UNINSTALL_KEY, L"InstallLocation", RRF_RT_REG_SZ,
+                             NULL, dir, &size) != ERROR_SUCCESS || !dir[0]) return 1;
+        }
+        /* In-place updates retain shortcuts and association preferences. */
+        bool ok = perform_install(dir, !updating, !updating, !updating, NULL, 0, err, 512);
         DeleteObject(g_ui.br_bg); DeleteObject(g_ui.br_input);
         DeleteObject(g_ui.font_title); DeleteObject(g_ui.font_ui); DeleteObject(g_ui.font_bold);
         CoUninitialize();

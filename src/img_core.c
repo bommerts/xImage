@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <share.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +77,27 @@ static IWICImagingFactory *create_wic_factory(void) {
     return SUCCEEDED(hr) ? factory : NULL;
 }
 
+/* Stage beside the destination so a failed encoder, flush or rename leaves the original intact. */
+FILE *xfile_stage(const wchar_t *path, wchar_t tmp[MAX_PATH]) {
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetFullPathNameW(path, MAX_PATH, dir, NULL);
+    if (!n || n >= MAX_PATH || !PathRemoveFileSpecW(dir) ||
+        !GetTempFileNameW(dir, L"xim", 0, tmp)) return NULL;
+    FILE *f = _wfopen(tmp, L"wb");
+    if (!f) DeleteFileW(tmp);
+    return f;
+}
+
+bool xfile_finish(FILE *f, const wchar_t *tmp, const wchar_t *path, bool ok, bool replace) {
+    if (!f) return false;
+    ok = ok && !ferror(f) && fflush(f) == 0 && _commit(_fileno(f)) == 0;
+    if (fclose(f) != 0) ok = false;
+    DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (ok && MoveFileExW(tmp, path, flags)) return true;
+    DeleteFileW(tmp);
+    return false;
+}
+
 /* Pure-C TGA decoder (uncompressed & RLE 24/32-bit) */
 static XImage *load_tga_native(const wchar_t *path) {
     FILE *f = _wfopen(path, L"rb");
@@ -141,8 +163,10 @@ static XImage *load_tga_native(const wchar_t *path) {
     return img;
 }
 
-static bool save_tga_native(const XImage *img, const wchar_t *path) {
-    FILE *f = _wfopen(path, L"wb");
+static bool save_tga_native(const XImage *img, const wchar_t *path, bool replace) {
+    if (img->width > 65535 || img->height > 65535) return false;
+    wchar_t tmp[MAX_PATH];
+    FILE *f = xfile_stage(path, tmp);
     if (!f) return false;
     uint8_t hdr[18] = {0};
     hdr[2] = 2; /* uncompressed truecolor */
@@ -152,10 +176,9 @@ static bool save_tga_native(const XImage *img, const wchar_t *path) {
     hdr[15] = (uint8_t)((img->height >> 8) & 0xFF);
     hdr[16] = 32;
     hdr[17] = 0x28; /* top-left origin + 8-bit alpha */
-    fwrite(hdr, 1, 18, f);
-    fwrite(img->bgra, 1, (size_t)img->stride * (size_t)img->height, f);
-    fclose(f);
-    return true;
+    size_t size = (size_t)img->stride * img->height;
+    bool ok = fwrite(hdr, 1, 18, f) == 18 && fwrite(img->bgra, 1, size, f) == size;
+    return xfile_finish(f, tmp, path, ok, replace);
 }
 
 /* Pure-C PCX decoder (24-bit 3-plane RLE) */
@@ -250,18 +273,23 @@ static XImage *apply_exif_orientation(XImage *img, int orientation) {
     return img;
 }
 
-int ximg_get_frame_count(const wchar_t *path) {
+static int read_frame_count(const wchar_t *path) {
     IWICImagingFactory *factory = create_wic_factory();
-    if (!factory) return 1;
+    if (!factory) return 0;
     IWICBitmapDecoder *decoder = NULL;
-    UINT count = 1;
+    UINT count = 0;
     if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(
             factory, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) {
-        IWICBitmapDecoder_GetFrameCount(decoder, &count);
+        if (FAILED(IWICBitmapDecoder_GetFrameCount(decoder, &count))) count = 0;
         IWICBitmapDecoder_Release(decoder);
     }
     IWICImagingFactory_Release(factory);
-    return count > 0 ? (int)count : 1;
+    return (int)count;
+}
+
+int ximg_get_frame_count(const wchar_t *path) {
+    int count = read_frame_count(path);
+    return count > 0 ? count : 1;
 }
 
 static XImage *decode_wic_frame(IWICImagingFactory *factory, IWICBitmapFrameDecode *frame) {
@@ -587,9 +615,9 @@ void ximg_free_animation(XAnimFrame *frames, int count) {
 }
 
 static const GUID *ext_to_wic_container(const wchar_t *ext) {
-    if (!ext) return &GUID_ContainerFormatPng;
+    if (!ext) return NULL;
     if (ext[0] == L'.') ext++;
-    if (_wcsicmp(ext, L"jpg") == 0 || _wcsicmp(ext, L"jpeg") == 0 || _wcsicmp(ext, L"jpe") == 0)
+    if (_wcsicmp(ext, L"jpg") == 0 || _wcsicmp(ext, L"jpeg") == 0 || _wcsicmp(ext, L"jpe") == 0 || _wcsicmp(ext, L"jfif") == 0)
         return &GUID_ContainerFormatJpeg;
     if (_wcsicmp(ext, L"bmp") == 0 || _wcsicmp(ext, L"dib") == 0)
         return &GUID_ContainerFormatBmp;
@@ -597,7 +625,7 @@ static const GUID *ext_to_wic_container(const wchar_t *ext) {
         return &GUID_ContainerFormatTiff;
     if (_wcsicmp(ext, L"gif") == 0)
         return &GUID_ContainerFormatGif;
-    return &GUID_ContainerFormatPng;
+    return _wcsicmp(ext, L"png") == 0 ? &GUID_ContainerFormatPng : NULL;
 }
 
 static uint8_t *encode_memory_with_factory(IWICImagingFactory *factory, const XImage *img,
@@ -605,82 +633,66 @@ static uint8_t *encode_memory_with_factory(IWICImagingFactory *factory, const XI
     if (out_size) *out_size = 0;
     if (!factory || !img || !img->bgra) return NULL;
 
+    const GUID *container = ext_to_wic_container(ext);
+    uint64_t size = (uint64_t)img->stride * img->height;
+    if (!container || size > UINT32_MAX) return NULL;
     IStream *stream = NULL;
+    IWICBitmapEncoder *encoder = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    IWICBitmap *source = NULL;
+    IWICBitmapSource *converted = NULL;
+    IPropertyBag2 *props = NULL;
     uint8_t *result = NULL;
-    if (SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
-        const GUID *container = ext_to_wic_container(ext);
-        IWICBitmapEncoder *encoder = NULL;
-        if (SUCCEEDED(IWICImagingFactory_CreateEncoder(factory, container, NULL, &encoder))) {
-            if (SUCCEEDED(IWICBitmapEncoder_Initialize(encoder, stream, WICBitmapEncoderNoCache))) {
-                IWICBitmapFrameEncode *frame = NULL;
-                IPropertyBag2 *props = NULL;
-                if (SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(encoder, &frame, &props))) {
-                    if (props && IsEqualGUID(container, &GUID_ContainerFormatJpeg)) {
-                        PROPBAG2 opt;
-                        memset(&opt, 0, sizeof(opt));
-                        opt.pstrName = L"ImageQuality";
-                        VARIANT v;
-                        VariantInit(&v);
-                        v.vt = VT_R4;
-                        v.fltVal = (float)(quality < 1 ? 1 : (quality > 100 ? 100 : quality)) / 100.0f;
-                        IPropertyBag2_Write(props, 1, &opt, &v);
-                    }
-                    if (SUCCEEDED(IWICBitmapFrameEncode_Initialize(frame, props))) {
-                        IWICBitmapFrameEncode_SetSize(frame, (UINT)img->width, (UINT)img->height);
-                        WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
-                        if (IsEqualGUID(container, &GUID_ContainerFormatJpeg)) {
-                            pf = GUID_WICPixelFormat24bppBGR;
-                        }
-                        IWICBitmapFrameEncode_SetPixelFormat(frame, &pf);
+    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream)) ||
+        FAILED(IWICImagingFactory_CreateEncoder(factory, container, NULL, &encoder)) ||
+        FAILED(IWICBitmapEncoder_Initialize(encoder, stream, WICBitmapEncoderNoCache)) ||
+        FAILED(IWICBitmapEncoder_CreateNewFrame(encoder, &frame, &props))) goto done;
 
-                        if (IsEqualGUID(&pf, &GUID_WICPixelFormat24bppBGR)) {
-                            int bgr_stride = ((img->width * 3) + 3) & ~3;
-                            uint8_t *bgr = (uint8_t *)malloc((size_t)bgr_stride * (size_t)img->height);
-                            if (bgr) {
-                                for (int y = 0; y < img->height; y++) {
-                                    const uint8_t *src_row = img->bgra + y * img->stride;
-                                    uint8_t *dst_row = bgr + y * bgr_stride;
-                                    for (int x = 0; x < img->width; x++) {
-                                        dst_row[x * 3 + 0] = src_row[x * 4 + 0];
-                                        dst_row[x * 3 + 1] = src_row[x * 4 + 1];
-                                        dst_row[x * 3 + 2] = src_row[x * 4 + 2];
-                                    }
-                                }
-                                IWICBitmapFrameEncode_WritePixels(frame, (UINT)img->height, (UINT)bgr_stride, (UINT)(bgr_stride * img->height), bgr);
-                                free(bgr);
-                            }
-                        } else {
-                            IWICBitmapFrameEncode_WritePixels(frame, (UINT)img->height, (UINT)img->stride, (UINT)(img->stride * img->height), img->bgra);
-                        }
-                        IWICBitmapFrameEncode_Commit(frame);
-                        IWICBitmapEncoder_Commit(encoder);
-                    }
-                    if (props) IPropertyBag2_Release(props);
-                    IWICBitmapFrameEncode_Release(frame);
-                }
-            }
-            IWICBitmapEncoder_Release(encoder);
+    if (IsEqualGUID(container, &GUID_ContainerFormatJpeg)) {
+        pf = GUID_WICPixelFormat24bppBGR;
+        if (props) {
+            PROPBAG2 opt = {0};
+            opt.pstrName = L"ImageQuality";
+            VARIANT v;
+            VariantInit(&v);
+            v.vt = VT_R4;
+            v.fltVal = (float)(quality < 1 ? 1 : (quality > 100 ? 100 : quality)) / 100.0f;
+            if (FAILED(IPropertyBag2_Write(props, 1, &opt, &v))) goto done;
         }
-
-        HGLOBAL hMem = NULL;
-        if (SUCCEEDED(GetHGlobalFromStream(stream, &hMem)) && hMem) {
-            STATSTG st;
-            if (SUCCEEDED(IStream_Stat(stream, &st, STATFLAG_NONAME)) && st.cbSize.QuadPart > 0) {
-                size_t sz = (size_t)st.cbSize.QuadPart;
-                void *ptr = GlobalLock(hMem);
-                if (ptr) {
-                    result = (uint8_t *)malloc(sz);
-                    if (result) {
-                        memcpy(result, ptr, sz);
-                        if (out_size) *out_size = sz;
-                    }
-                    GlobalUnlock(hMem);
-                }
-            }
-        }
-        IStream_Release(stream);
     }
+    if (FAILED(IWICBitmapFrameEncode_Initialize(frame, props)) ||
+        FAILED(IWICBitmapFrameEncode_SetSize(frame, img->width, img->height)) ||
+        FAILED(IWICBitmapFrameEncode_SetPixelFormat(frame, &pf)) ||
+        FAILED(IWICImagingFactory_CreateBitmapFromMemory(factory, img->width, img->height,
+               &GUID_WICPixelFormat32bppBGRA, img->stride, (UINT)size, img->bgra, &source)) ||
+        FAILED(WICConvertBitmapSource(&pf, (IWICBitmapSource *)source, &converted)) ||
+        FAILED(IWICBitmapFrameEncode_WriteSource(frame, converted, NULL)) ||
+        FAILED(IWICBitmapFrameEncode_Commit(frame)) ||
+        FAILED(IWICBitmapEncoder_Commit(encoder))) goto done;
 
+    HGLOBAL mem = NULL;
+    STATSTG stat;
+    if (SUCCEEDED(GetHGlobalFromStream(stream, &mem)) && mem &&
+        SUCCEEDED(IStream_Stat(stream, &stat, STATFLAG_NONAME)) && stat.cbSize.QuadPart > 0) {
+        size_t len = (size_t)stat.cbSize.QuadPart;
+        void *bytes = GlobalLock(mem);
+        if (bytes) {
+            result = (uint8_t *)malloc(len);
+            if (result) {
+                memcpy(result, bytes, len);
+                if (out_size) *out_size = len;
+            }
+            GlobalUnlock(mem);
+        }
+    }
+done:
+    if (converted) IWICBitmapSource_Release(converted);
+    if (source) IWICBitmap_Release(source);
+    if (props) IPropertyBag2_Release(props);
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
     return result;
 }
 
@@ -1164,14 +1176,15 @@ XImage *ximg_generate_thumbnail(const wchar_t *path, int max_size, int *orig_w, 
 }
 
 /* Pure-C multi-page PDF 1.4 writer (embeds each page as DCTDecode JPEG stream) */
-bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path, int jpeg_quality) {
+static bool save_pdf(XImage **pages, int page_count, const wchar_t *pdf_path, int jpeg_quality, bool replace) {
     if (!pages || page_count <= 0) return false;
-    FILE *f = _wfopen(pdf_path, L"wb");
+    wchar_t tmp[MAX_PATH];
+    FILE *f = xfile_stage(pdf_path, tmp);
     if (!f) return false;
 
     int total_objs = 2 + page_count * 3;
     long *offsets = (long *)calloc((size_t)(total_objs + 1), sizeof(long));
-    if (!offsets) { fclose(f); return false; }
+    if (!offsets) return xfile_finish(f, tmp, pdf_path, false, replace);
 
     fprintf(f, "%%PDF-1.4\n%%\xE2\xE3\xCF\xD3\n");
 
@@ -1187,7 +1200,10 @@ bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path
         XImage *pg = pages[i];
         size_t jpg_sz = 0;
         uint8_t *jpg = ximg_encode_memory(pg, L".jpg", jpeg_quality, &jpg_sz);
-        if (!jpg) continue;
+        if (!jpg) {
+            free(offsets);
+            return xfile_finish(f, tmp, pdf_path, false, replace);
+        }
 
         int page_id = 3 + i * 3;
         int img_id = page_id + 1;
@@ -1203,9 +1219,13 @@ bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path
         offsets[img_id] = ftell(f);
         fprintf(f, "%d 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %zu >>\nstream\n",
                 img_id, pg->width, pg->height, jpg_sz);
-        fwrite(jpg, 1, jpg_sz, f);
-        fprintf(f, "\nendstream\nendobj\n");
+        bool written = fwrite(jpg, 1, jpg_sz, f) == jpg_sz;
         free(jpg);
+        if (!written || ftell(f) < 0) {
+            free(offsets);
+            return xfile_finish(f, tmp, pdf_path, false, replace);
+        }
+        fprintf(f, "\nendstream\nendobj\n");
 
         char content[128];
         int clen = snprintf(content, sizeof(content), "q\n%.2f 0 0 %.2f 0 0 cm\n/Im0 Do\nQ\n", pt_w, pt_h);
@@ -1221,30 +1241,39 @@ bool ximg_save_pdf_pages(XImage **pages, int page_count, const wchar_t *pdf_path
     fprintf(f, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%ld\n%%%%EOF\n", total_objs + 1, xref_pos);
 
     free(offsets);
-    fclose(f);
-    return true;
+    return xfile_finish(f, tmp, pdf_path, xref_pos > 0, replace);
+}
+
+bool ximg_save_pdf_pages(XImage **pages, int count, const wchar_t *path, int quality) {
+    return save_pdf(pages, count, path, quality, true);
+}
+
+bool ximg_save_ex(const XImage *img, const wchar_t *path, int quality, bool replace) {
+    if (!img || !img->bgra || !path || !path[0]) return false;
+    const wchar_t *ext = PathFindExtensionW(path);
+    if (!ext || !ext[0]) return false;
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+        if (!replace) return false;
+        if ((!_wcsicmp(ext, L".gif") || !_wcsicmp(ext, L".tif") || !_wcsicmp(ext, L".tiff")) &&
+            read_frame_count(path) != 1) return false;
+    }
+    if (_wcsicmp(ext, L".tga") == 0) return save_tga_native(img, path, replace);
+    if (_wcsicmp(ext, L".pdf") == 0) {
+        XImage *arr[1] = { (XImage *)img };
+        return save_pdf(arr, 1, path, quality, replace);
+    }
+    size_t sz = 0;
+    uint8_t *bytes = ximg_encode_memory(img, ext, quality, &sz);
+    if (!bytes || !sz) { free(bytes); return false; }
+    wchar_t tmp[MAX_PATH];
+    FILE *f = xfile_stage(path, tmp);
+    bool ok = f && fwrite(bytes, 1, sz, f) == sz;
+    free(bytes);
+    return xfile_finish(f, tmp, path, ok, replace);
 }
 
 bool ximg_save(const XImage *img, const wchar_t *path, int quality) {
-    if (!img || !path) return false;
-    const wchar_t *ext = PathFindExtensionW(path);
-    if (is_psd_ext(ext)) return false; /* Never silently overwrite a layered PSD/PSB with flat PNG bytes */
-    if (ext && _wcsicmp(ext, L".tga") == 0) return save_tga_native(img, path);
-    if (ext && _wcsicmp(ext, L".pdf") == 0) {
-        XImage *arr[1] = { (XImage *)img };
-        return ximg_save_pdf_pages(arr, 1, path, quality);
-    }
-
-    size_t sz = 0;
-    uint8_t *bytes = ximg_encode_memory(img, ext, quality, &sz);
-    if (!bytes || sz == 0) { free(bytes); return false; }
-
-    FILE *f = _wfopen(path, L"wb");
-    if (!f) { free(bytes); return false; }
-    bool ok = (fwrite(bytes, 1, sz, f) == sz);
-    fclose(f);
-    free(bytes);
-    return ok;
+    return ximg_save_ex(img, path, quality, true);
 }
 
 void ximg_draw_checkerboard(HDC hdc, int dx, int dy, int dw, int dh) {

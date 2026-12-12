@@ -1,5 +1,6 @@
 #include "linux/ximage_linux_core.h"
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +15,27 @@ int main(void) {
     CHECK(s.update_check_interval_hours == 24, "Linux defaults to 24h update interval");
     CHECK(s.esc_to_exit, "Linux defaults to Esc-to-exit enabled");
 
-    const char *dir = "/tmp/ximage_linux_test_cfg";
+    char dir[] = "/tmp/ximage_test_XXXXXX";
+    if (!mkdtemp(dir)) return 1;
+    char original[256], tmp[300];
+    snprintf(original, sizeof(original), "%s/photo.jpg", dir);
+    FILE *f = fopen(original, "wb");
+    if (!f) return 1;
+    fputs("A", f);
+    fclose(f);
+    for (int success = 0; success <= 1; success++) {
+        if (!xl_stage_file(original, tmp, sizeof(tmp))) return 1;
+        f = fopen(tmp, "wb");
+        if (!f) return 1;
+        fputs("B", f);
+        fclose(f);
+        CHECK(xl_finish_file(tmp, original, success) == success, "Finish reports write status");
+        CHECK(access(tmp, F_OK) != 0, "Temporary file removed");
+        f = fopen(original, "rb");
+        CHECK(f && fgetc(f) == (success ? 'B' : 'A'), "Only successful saves replace original");
+        if (f) fclose(f);
+    }
+    unlink(original);
     s.theme_mode = XTHEME_DARK;
     s.esc_to_exit = false;
     s.update_check_interval_hours = 168;
@@ -70,6 +91,9 @@ int main(void) {
           strcmp(rel.dmg_name, "xImage-2.0.0-macos-universal.dmg") == 0,
           "GitHub release .deb and .dmg parser works");
 
+    snprintf(original, sizeof(original), "%s/xImage.ini", dir);
+    unlink(original);
+    rmdir(dir);
     xl_img_free(im);
     printf("xImage Linux Tests: %d checks run, %d failed.\n", g_run, g_fail);
     return g_fail == 0 ? 0 : 1;

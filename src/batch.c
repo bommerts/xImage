@@ -101,13 +101,8 @@ int xbatch_convert(const wchar_t **files, int count, const XBatchConvertOpts *op
         wchar_t stem[MAX_PATH], out_path[MAX_PATH];
         get_stem(files[i], stem, MAX_PATH);
         const wchar_t *fmt = opts->format[0] == L'.' ? opts->format + 1 : opts->format;
-        _snwprintf_s(out_path, MAX_PATH, _TRUNCATE, L"%s\\%s.%s", opts->out_dir, stem, fmt);
-
-        if (!opts->overwrite && GetFileAttributesW(out_path) != INVALID_FILE_ATTRIBUTES) {
-            ximg_free(img);
-            continue;
-        }
-        if (ximg_save(img, out_path, opts->quality)) ok++;
+        int n = _snwprintf_s(out_path, MAX_PATH, _TRUNCATE, L"%s\\%s.%s", opts->out_dir, stem, fmt);
+        if (n > 0 && _wcsicmp(files[i], out_path) != 0 && ximg_save_ex(img, out_path, opts->quality, opts->overwrite)) ok++;
         else fail++;
         ximg_free(img);
     }
@@ -137,11 +132,16 @@ int xbatch_rename(const wchar_t **files, int count, const XBatchRenameOpts *opts
     int ok = 0, fail = 0;
     if (!files || count <= 0 || !opts) { if (out_failed) *out_failed = 0; return 0; }
 
-    typedef struct { wchar_t orig[MAX_PATH], temp[MAX_PATH], dest[MAX_PATH]; bool moved; } RenPlan;
+    typedef struct { wchar_t orig[MAX_PATH], temp[MAX_PATH], dest[MAX_PATH]; bool moved, placed; } RenPlan;
     RenPlan *plans = (RenPlan *)calloc((size_t)count, sizeof(RenPlan));
     if (!plans) { if (out_failed) *out_failed = count; return 0; }
 
     int step = opts->step < 1 ? 1 : opts->step;
+    if (!xdb_begin()) {
+        free(plans);
+        if (out_failed) *out_failed = count;
+        return 0;
+    }
     for (int i = 0; i < count; i++) {
         wcscpy_s(plans[i].orig, MAX_PATH, files[i]);
         wchar_t dir[MAX_PATH];
@@ -155,23 +155,35 @@ int xbatch_rename(const wchar_t **files, int count, const XBatchRenameOpts *opts
         if (opts->case_mode == 1) _wcslwr_s(stem, MAX_PATH);
         else if (opts->case_mode == 2) _wcsupr_s(stem, MAX_PATH);
 
-        _snwprintf_s(plans[i].dest, MAX_PATH, _TRUNCATE, L"%s\\%s%s", dir, stem, ext ? ext : L"");
-        _snwprintf_s(plans[i].temp, MAX_PATH, _TRUNCATE, L"%s\\.ximg_ren_%u_%d%s", dir, GetTickCount(), i, ext ? ext : L"");
-
-        if (_wcsicmp(plans[i].orig, plans[i].dest) == 0) continue;
-        if (MoveFileW(plans[i].orig, plans[i].temp)) plans[i].moved = true;
-        else fail++;
+        if (!stem[0] || wcspbrk(stem, L"\\/:*?\"<>|") ||
+            _snwprintf_s(plans[i].dest, MAX_PATH, _TRUNCATE, L"%s\\%s%s", dir, stem, ext ? ext : L"") < 0 ||
+            _snwprintf_s(plans[i].temp, MAX_PATH, _TRUNCATE, L"%s\\.ximg_ren_%u_%d%s", dir, GetTickCount(), i, ext ? ext : L"") < 0) {
+            fail++;
+            break;
+        }
+        if (!wcscmp(plans[i].orig, plans[i].dest)) continue;
+        if (!MoveFileW(plans[i].orig, plans[i].temp)) { fail++; break; }
+        plans[i].moved = true;
+        xdb_rename_entry(plans[i].orig, plans[i].temp);
     }
 
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; !fail && i < count; i++) {
         if (!plans[i].moved) continue;
-        if (MoveFileW(plans[i].temp, plans[i].dest)) {
-            xdb_rename_entry(plans[i].orig, plans[i].dest);
-            ok++;
-        } else {
-            MoveFileW(plans[i].temp, plans[i].orig); /* rollback */
-            fail++;
-        }
+        if (!MoveFileW(plans[i].temp, plans[i].dest)) { fail++; break; }
+        plans[i].placed = true;
+        xdb_rename_entry(plans[i].temp, plans[i].dest);
+        ok++;
+    }
+
+    /* Restore via temporary names too. A destination can be another source. */
+    if (fail) xdb_cancel();
+    if (fail || !xdb_end()) {
+        for (int i = 0; i < count; i++)
+            if (plans[i].placed) MoveFileW(plans[i].dest, plans[i].temp);
+        for (int i = 0; i < count; i++)
+            if (plans[i].moved) MoveFileW(plans[i].temp, plans[i].orig);
+        fail = count;
+        ok = 0;
     }
 
     free(plans);
@@ -320,7 +332,7 @@ bool xcreate_save_contact_sheet(const wchar_t **files, int count, const XContact
         for (int p = 0; p < pages_cnt; p++) {
             wchar_t pp[MAX_PATH];
             _snwprintf_s(pp, MAX_PATH, _TRUNCATE, L"%s\\%s_page%d%s", dir, stem, p + 1, ext ? ext : L".png");
-            if (!ximg_save(pages[p], pp, 92)) ok = false;
+            if (!ximg_save_ex(pages[p], pp, 92, false)) ok = false;
         }
     }
 

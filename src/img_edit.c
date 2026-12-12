@@ -33,13 +33,36 @@ void xsession_init_take(XEditSession *s, XImage *initial_owned, const wchar_t *p
     s->is_dirty = false;
 }
 
+void xsession_mark_saved(XEditSession *s) {
+    s->saved_depth = s->undo_count;
+    s->saved_copy = false;
+    s->is_dirty = false;
+}
+
+int xbrowser_reorder(int *indices, bool *selected, int count, int active, int from, int to) {
+    if (from < 0 || to < 0 || from >= count || to >= count || from == to) return active;
+    int item = indices[from], step = from < to ? 1 : -1;
+    bool flag = selected[from];
+    for (int i = from; i != to; i += step) {
+        indices[i] = indices[i + step];
+        selected[i] = selected[i + step];
+    }
+    indices[to] = item;
+    selected[to] = flag;
+    if (active == from) return to;
+    if ((active > from && active <= to) || (active < from && active >= to)) return active - step;
+    return active;
+}
+
 void xsession_commit(XEditSession *s, XImage *new_img) {
     if (!s || !new_img) return;
+    if (s->saved_depth > s->undo_count) s->saved_depth = -1;
     if (s->current) {
         if (s->undo_count >= XIMAGE_MAX_HISTORY) {
             ximg_free(s->undo_stack[0]);
             memmove(&s->undo_stack[0], &s->undo_stack[1], sizeof(XImage *) * (XIMAGE_MAX_HISTORY - 1));
             s->undo_count--;
+            if (s->saved_depth >= 0) s->saved_depth--;
         }
         s->undo_stack[s->undo_count++] = s->current;
     }
@@ -54,7 +77,7 @@ bool xsession_undo(XEditSession *s) {
     if (s->redo_count < XIMAGE_MAX_HISTORY) s->redo_stack[s->redo_count++] = s->current;
     else ximg_free(s->current);
     s->current = s->undo_stack[--s->undo_count];
-    s->is_dirty = (s->undo_count > 0);
+    s->is_dirty = (s->undo_count != s->saved_depth);
     return true;
 }
 
@@ -63,7 +86,7 @@ bool xsession_redo(XEditSession *s) {
     if (s->undo_count < XIMAGE_MAX_HISTORY) s->undo_stack[s->undo_count++] = s->current;
     else ximg_free(s->current);
     s->current = s->redo_stack[--s->redo_count];
-    s->is_dirty = true;
+    s->is_dirty = (s->undo_count != s->saved_depth);
     return true;
 }
 

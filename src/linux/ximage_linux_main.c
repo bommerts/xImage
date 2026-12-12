@@ -40,7 +40,7 @@ typedef struct {
 
     XLImage *current;
     XLImage *undo_stack[XIMAGE_MAX_HISTORY];
-    int undo_count;
+    int undo_count, saved_depth;
     XLImage *redo_stack[XIMAGE_MAX_HISTORY];
     int redo_count;
     char current_file[1024];
@@ -157,23 +157,62 @@ static XLImage *load_file_xl(const char *path) {
 static GdkPixbuf *xl_to_pixbuf(const XLImage *im) {
     if (!im) return NULL;
     GdkPixbuf *pb = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, im->width, im->height);
+    if (!pb) return NULL;
     guchar *dst = gdk_pixbuf_get_pixels(pb);
     int rs = gdk_pixbuf_get_rowstride(pb);
     for (int y = 0; y < im->height; y++) memcpy(dst + y * rs, im->rgba + y * im->stride, (size_t)im->width * 4);
     return pb;
 }
 
-static bool save_file_xl(const XLImage *im, const char *path) {
-    GdkPixbuf *pb = xl_to_pixbuf(im);
-    if (!pb) return false;
+static bool save_current(void) {
+    const char *path = g_ctx.current_file;
     const char *dot = strrchr(path, '.');
-    const char *type = (dot && (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0)) ? "jpeg"
-                     : (dot && strcasecmp(dot, ".bmp") == 0 ? "bmp" : "png");
-    GError *err = NULL;
-    gboolean ok = gdk_pixbuf_save(pb, path, type, &err, NULL);
-    if (err) g_error_free(err);
-    g_object_unref(pb);
-    return ok != FALSE;
+    const char *type = xl_is_jpeg(path) ? "jpeg" :
+        dot && !strcasecmp(dot, ".bmp") ? "bmp" :
+        dot && !strcasecmp(dot, ".png") ? "png" : NULL;
+    char *copy = NULL;
+    if (!type) {
+        GtkWidget *dlg = gtk_file_chooser_dialog_new("Save a PNG copy", GTK_WINDOW(g_ctx.win),
+            GTK_FILE_CHOOSER_ACTION_SAVE, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, NULL);
+        gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dlg), TRUE);
+        gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), g_ctx.current_folder);
+        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), "Edited.png");
+        if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT)
+            copy = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        gtk_widget_destroy(dlg);
+        if (!copy) return false;
+        path = copy;
+        type = "png";
+    }
+    char tmp[PATH_MAX];
+    GdkPixbuf *pb = xl_to_pixbuf(g_ctx.current);
+    bool ok = false;
+    if (pb && (!copy || (strrchr(copy, '.') && !strcasecmp(strrchr(copy, '.'), ".png"))) &&
+        xl_stage_file(path, tmp, sizeof(tmp))) {
+        ok = xl_finish_file(tmp, path, gdk_pixbuf_save(pb, tmp, type, NULL, NULL));
+    }
+    if (pb) g_object_unref(pb);
+    g_free(copy);
+    if (ok) g_ctx.saved_depth = g_ctx.undo_count;
+    else {
+        GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(g_ctx.win), GTK_DIALOG_MODAL,
+            GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Save failed. Check the file extension and permissions.");
+        gtk_dialog_run(GTK_DIALOG(dlg));
+        gtk_widget_destroy(dlg);
+    }
+    return ok;
+}
+
+static bool confirm_edits(void) {
+    if (!g_ctx.current || g_ctx.saved_depth == g_ctx.undo_count) return true;
+    GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(g_ctx.win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+        GTK_BUTTONS_NONE, "Save changes to %s?", g_ctx.current_file);
+    gtk_dialog_add_buttons(GTK_DIALOG(dlg), "_Cancel", GTK_RESPONSE_CANCEL, "_Discard", GTK_RESPONSE_REJECT,
+                           "_Save", GTK_RESPONSE_ACCEPT, NULL);
+    gint answer = gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+    if (answer == GTK_RESPONSE_REJECT) { g_ctx.saved_depth = g_ctx.undo_count; return true; }
+    return answer == GTK_RESPONSE_ACCEPT && save_current();
 }
 
 /* ==================== Undo / Redo & Refresh ==================== */
@@ -202,11 +241,13 @@ static void refresh_preview(void) {
 
 static void commit_edit(XLImage *next) {
     if (!next) return;
+    if (g_ctx.saved_depth > g_ctx.undo_count) g_ctx.saved_depth = -1;
     if (g_ctx.current) {
         if (g_ctx.undo_count >= XIMAGE_MAX_HISTORY) {
             xl_img_free(g_ctx.undo_stack[0]);
             memmove(&g_ctx.undo_stack[0], &g_ctx.undo_stack[1], sizeof(XLImage *) * (XIMAGE_MAX_HISTORY - 1));
             g_ctx.undo_count--;
+            if (g_ctx.saved_depth >= 0) g_ctx.saved_depth--;
         }
         g_ctx.undo_stack[g_ctx.undo_count++] = g_ctx.current;
     }
@@ -218,11 +259,12 @@ static void commit_edit(XLImage *next) {
 
 static void select_file_index(int idx) {
     if (idx < 0 || idx >= g_ctx.file_count) return;
+    if (!confirm_edits()) return;
     g_ctx.current_idx = idx;
     snprintf(g_ctx.current_file, sizeof(g_ctx.current_file), "%s", g_ctx.folder_files[idx]);
     for (int i = 0; i < g_ctx.undo_count; i++) xl_img_free(g_ctx.undo_stack[i]);
     for (int i = 0; i < g_ctx.redo_count; i++) xl_img_free(g_ctx.redo_stack[i]);
-    g_ctx.undo_count = g_ctx.redo_count = 0;
+    g_ctx.saved_depth = g_ctx.undo_count = g_ctx.redo_count = 0;
     xl_img_free(g_ctx.current);
     g_ctx.current = load_file_xl(g_ctx.current_file);
     g_ctx.fit_mode = true;
@@ -445,9 +487,16 @@ static void linux_thumb_pool_stop(void) {
     g_ctx.thumb_pool_ready = false;
 }
 
-static void load_folder(const char *folder) {
+static void load_folder(const char *input) {
+    char folder[1024];
+    if (!input || strlen(input) >= sizeof(folder)) return;
+    snprintf(folder, sizeof(folder), "%s", input);
     DIR *d = opendir(folder);
     if (!d) return;
+    if (!confirm_edits()) { closedir(d); return; }
+    for (int i = 0; i < g_ctx.undo_count; ++i) xl_img_free(g_ctx.undo_stack[i]);
+    for (int i = 0; i < g_ctx.redo_count; ++i) xl_img_free(g_ctx.redo_stack[i]);
+    g_ctx.saved_depth = g_ctx.undo_count = g_ctx.redo_count = 0;
     snprintf(g_ctx.current_folder, sizeof(g_ctx.current_folder), "%s", folder);
     snprintf(g_ctx.settings.last_folder, sizeof(g_ctx.settings.last_folder), "%s", folder);
     gtk_entry_set_text(GTK_ENTRY(g_ctx.addr_entry), folder);
@@ -518,7 +567,12 @@ static void load_folder(const char *folder) {
     free(old_paths);
 
     if (g_ctx.file_count > 0) select_file_index(0);
-    else update_status();
+    else {
+        xl_img_free(g_ctx.current);
+        g_ctx.current = NULL;
+        g_ctx.current_file[0] = 0;
+        refresh_preview();
+    }
 }
 
 /* ==================== Toolbar Actions & GitHub Auto-Update ==================== */
@@ -748,7 +802,7 @@ static void on_gray(GtkWidget *w, gpointer d)  { (void)w; (void)d; if (g_ctx.cur
 static void on_sepia(GtkWidget *w, gpointer d) { (void)w; (void)d; if (g_ctx.current) commit_edit(xl_sepia(g_ctx.current)); }
 static void on_auto(GtkWidget *w, gpointer d)  { (void)w; (void)d; if (g_ctx.current) commit_edit(xl_auto_level(g_ctx.current)); }
 static void on_undo(GtkWidget *w, gpointer d)  { (void)w; (void)d; if (g_ctx.undo_count > 0) { g_ctx.redo_stack[g_ctx.redo_count++] = g_ctx.current; g_ctx.current = g_ctx.undo_stack[--g_ctx.undo_count]; refresh_preview(); } }
-static void on_save(GtkWidget *w, gpointer d)  { (void)w; (void)d; if (g_ctx.current && g_ctx.current_file[0]) save_file_xl(g_ctx.current, g_ctx.current_file); }
+static void on_save(GtkWidget *w, gpointer d)  { (void)w; (void)d; if (g_ctx.current && g_ctx.current_file[0]) save_current(); }
 static void on_update(GtkWidget *w, gpointer d){ (void)w; (void)d; check_github_updates_interactive(g_ctx.win); }
 static void on_theme_cycle(GtkWidget *w, gpointer d) {
     (void)w; (void)d;
@@ -821,6 +875,7 @@ static void on_addr_enter(GtkEntry *e, gpointer d) { (void)d; load_folder(gtk_en
 
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *ev, gpointer d) {
     (void)ev; (void)d;
+    if (!confirm_edits()) return TRUE;
     if (!g_ctx.is_fullscreen) {
         gint x, y, ww, hh;
         gtk_window_get_position(GTK_WINDOW(w), &x, &y);

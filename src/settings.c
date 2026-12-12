@@ -5,15 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wctype.h>
+#include <wchar.h>
+#include <errno.h>
+#include <winsqlite/winsqlite3.h>
 
 XSettings g_settings;
 
-static XFileMeta *g_meta_items = NULL;
-static int g_meta_count = 0;
-static int g_meta_cap = 0;
-static int32_t *g_meta_ht = NULL;
-static int g_meta_ht_cap = 0;
-static wchar_t g_db_path[MAX_PATH] = {0};
+static sqlite3 *db;
+static sqlite3_stmt *get_meta, *put_meta;
+static bool db_failed;
 static wchar_t g_thumb_dir[MAX_PATH] = {0};
 
 static void get_exe_dir(wchar_t *out_dir, size_t cap) {
@@ -422,157 +422,142 @@ void xsettings_set_portable(XSettings *s, bool enabled, const wchar_t *override_
 
 /* ==================== File Metadata Database (Tags, Ratings, Order) ==================== */
 
-static uint32_t xdb_hash_path(const wchar_t *p) {
-    uint32_t h = 2166136261u;
-    if (p) {
-        for (; *p; p++) {
-            wchar_t c = (wchar_t)towlower((wint_t)*p);
-            h ^= (uint32_t)(c & 0xFFu);
-            h *= 16777619u;
-            h ^= (uint32_t)((c >> 8) & 0xFFu);
-            h *= 16777619u;
-        }
-    }
-    return h;
+/* Keep each edit in a row, so concurrent windows never save stale folder snapshots. */
+static int path_compare(void *unused, int n, const void *a, int m, const void *b) {
+    (void)unused;
+    return CompareStringOrdinal(a, n / 2, b, m / 2, TRUE) - CSTR_EQUAL;
 }
 
-static void xdb_ht_rebuild(void) {
-    int want = 128;
-    while (want < g_meta_count * 2 + 32) want <<= 1;
-    int32_t *ht = (int32_t *)malloc(sizeof(int32_t) * (size_t)want);
-    if (!ht) return;
-    for (int i = 0; i < want; i++) ht[i] = -1;
-    uint32_t mask = (uint32_t)(want - 1);
-    for (int i = 0; i < g_meta_count; i++) {
-        uint32_t slot = xdb_hash_path(g_meta_items[i].file_path) & mask;
-        while (ht[slot] != -1) slot = (slot + 1u) & mask;
-        ht[slot] = i;
-    }
-    free(g_meta_ht);
-    g_meta_ht = ht;
-    g_meta_ht_cap = want;
+static bool db_exec(const char *sql) {
+    return db && sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
 }
 
-static void xdb_save_file(void) {
-    if (!g_db_path[0]) return;
-    FILE *f = _wfopen(g_db_path, L"wb");
-    if (!f) return;
-    uint32_t magic = 0x584D4442; /* 'XMDB' */
-    uint32_t ver = 1;
-    uint32_t cnt = (uint32_t)g_meta_count;
-    fwrite(&magic, sizeof(magic), 1, f);
-    fwrite(&ver, sizeof(ver), 1, f);
-    fwrite(&cnt, sizeof(cnt), 1, f);
-    if (cnt > 0) {
-        fwrite(g_meta_items, sizeof(XFileMeta), cnt, f);
+bool xdb_begin(void) {
+    if (!db_exec("BEGIN IMMEDIATE")) return false;
+    db_failed = false;
+    return true;
+}
+
+void xdb_cancel(void) {
+    db_exec("ROLLBACK");
+}
+
+bool xdb_end(void) {
+    if (!db_failed && db_exec("COMMIT")) return true;
+    xdb_cancel();
+    return false;
+}
+
+static bool db_bind(sqlite3_stmt *st, int i, const wchar_t *path) {
+    return path && sqlite3_bind_text16(st, i, path, -1, SQLITE_TRANSIENT) == SQLITE_OK;
+}
+
+bool xdb_update(const wchar_t *path, bool tagged, int rating, int order, int fields) {
+    if (!put_meta) return false;
+    if (rating < 0) rating = 0;
+    if (rating > 5) rating = 5;
+    bool ok = db_bind(put_meta, 1, path) &&
+              sqlite3_bind_int(put_meta, 2, tagged) == SQLITE_OK &&
+              sqlite3_bind_int(put_meta, 3, rating) == SQLITE_OK &&
+              sqlite3_bind_int(put_meta, 4, order) == SQLITE_OK &&
+              sqlite3_bind_int(put_meta, 5, fields) == SQLITE_OK &&
+              sqlite3_step(put_meta) == SQLITE_DONE;
+    sqlite3_reset(put_meta);
+    if (!ok) db_failed = true;
+    return ok;
+}
+
+void xdb_set_meta(const wchar_t *path, bool tagged, int rating, int order) {
+    xdb_update(path, tagged, rating, order, XDB_ALL);
+}
+
+static bool import_legacy(const wchar_t *dir) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &st, NULL) != SQLITE_OK) return false;
+    int version = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
+    sqlite3_finalize(st);
+    if (version != 0) return version == 1;
+
+    wchar_t path[MAX_PATH];
+    if (_snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\xImage_meta.db", dir) < 0) return false;
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return errno == ENOENT;
+    uint32_t header[3];
+    bool ok = fread(header, sizeof(header), 1, f) == 1 && header[0] == 0x584D4442 &&
+              header[1] == 1 && header[2] <= 500000;
+    XFileMeta item;
+    for (uint32_t i = 0; ok && i < header[2]; ++i) {
+        ok = fread(&item, sizeof(item), 1, f) == 1 &&
+             wmemchr(item.file_path, 0, MAX_PATH) &&
+             xdb_update(item.file_path, item.is_tagged, item.rating, item.custom_order, XDB_ALL);
     }
     fclose(f);
+    return ok;
 }
 
 void xdb_init(const wchar_t *data_dir) {
     xdb_shutdown();
     CreateDirectoryW(data_dir, NULL);
-    _snwprintf_s(g_db_path, MAX_PATH, _TRUNCATE, L"%s\\xImage_meta.db", data_dir);
     _snwprintf_s(g_thumb_dir, MAX_PATH, _TRUNCATE, L"%s\\thumbcache", data_dir);
-    CreateDirectoryW(g_thumb_dir, NULL);
     xthumb_cache_init(g_thumb_dir);
-
-    FILE *f = _wfopen(g_db_path, L"rb");
-    if (!f) return;
-    uint32_t magic = 0, ver = 0, cnt = 0;
-    if (fread(&magic, sizeof(magic), 1, f) == 1 && magic == 0x584D4442 &&
-        fread(&ver, sizeof(ver), 1, f) == 1 && ver == 1 &&
-        fread(&cnt, sizeof(cnt), 1, f) == 1 && cnt < 500000) {
-        g_meta_items = (XFileMeta *)malloc(sizeof(XFileMeta) * (cnt + 16));
-        if (g_meta_items) {
-            g_meta_cap = (int)cnt + 16;
-            g_meta_count = (int)fread(g_meta_items, sizeof(XFileMeta), cnt, f);
-            xdb_ht_rebuild();
-        }
-    }
-    fclose(f);
+    wchar_t path[MAX_PATH];
+    if (_snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\xImage_meta.sqlite", data_dir) < 0 ||
+        sqlite3_open16(path, &db) != SQLITE_OK) goto fail;
+    sqlite3_busy_timeout(db, 5000);
+    /* Cap at 512 MiB with default 4 KiB pages. Reclaim empty pages on commit. */
+    if (sqlite3_create_collation16(db, L"winpath", SQLITE_UTF16, NULL, path_compare) != SQLITE_OK ||
+        !db_exec("PRAGMA page_size=4096; PRAGMA max_page_count=131072; PRAGMA auto_vacuum=FULL;"
+                 "PRAGMA journal_mode=DELETE; PRAGMA journal_size_limit=0;") ||
+        !xdb_begin() ||
+        !db_exec("CREATE TABLE IF NOT EXISTS meta(path TEXT PRIMARY KEY COLLATE winpath,"
+                 "tag INTEGER, rating INTEGER, position INTEGER) WITHOUT ROWID;"
+                 "CREATE TRIGGER IF NOT EXISTS prune_update AFTER UPDATE ON meta "
+                 "WHEN new.tag=0 AND new.rating=0 AND new.position=0 BEGIN DELETE FROM meta WHERE path=new.path; END;"
+                 "CREATE TRIGGER IF NOT EXISTS prune_insert AFTER INSERT ON meta "
+                 "WHEN new.tag=0 AND new.rating=0 AND new.position=0 BEGIN DELETE FROM meta WHERE path=new.path; END;") ||
+        sqlite3_prepare_v2(db, "SELECT tag,rating,position FROM meta WHERE path=?1", -1, &get_meta, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, "INSERT INTO meta VALUES(?1,?2,?3,?4) ON CONFLICT(path) DO UPDATE SET "
+                          "tag=CASE WHEN ?5&1 THEN ?2 ELSE tag END,"
+                          "rating=CASE WHEN ?5&2 THEN ?3 ELSE rating END,"
+                          "position=CASE WHEN ?5&4 THEN ?4 ELSE position END", -1, &put_meta, NULL) != SQLITE_OK ||
+        !import_legacy(data_dir) || !db_exec("PRAGMA user_version=1") || !xdb_end()) goto fail;
+    return;
+fail:
+    xdb_shutdown();
 }
 
 void xdb_shutdown(void) {
     xthumb_cache_shutdown();
-    free(g_meta_items);
-    free(g_meta_ht);
-    g_meta_items = NULL;
-    g_meta_ht = NULL;
-    g_meta_count = 0;
-    g_meta_cap = 0;
-    g_meta_ht_cap = 0;
+    sqlite3_finalize(get_meta);
+    sqlite3_finalize(put_meta);
+    get_meta = put_meta = NULL;
+    sqlite3_close(db);
+    db = NULL;
 }
 
-static int xdb_find_index(const wchar_t *file_path) {
-    if (g_meta_count == 0) return -1;
-    if (g_meta_ht && g_meta_ht_cap > 0) {
-        uint32_t mask = (uint32_t)(g_meta_ht_cap - 1);
-        uint32_t slot = xdb_hash_path(file_path) & mask;
-        for (int step = 0; step < g_meta_ht_cap; step++) {
-            int32_t idx = g_meta_ht[slot];
-            if (idx < 0) return -1;
-            if (_wcsicmp(g_meta_items[idx].file_path, file_path) == 0) return idx;
-            slot = (slot + 1u) & mask;
-        }
-        return -1;
-    }
-    for (int i = 0; i < g_meta_count; i++) {
-        if (_wcsicmp(g_meta_items[i].file_path, file_path) == 0) return i;
-    }
-    return -1;
+void xdb_get_meta(const wchar_t *file_path, bool *tagged, int *rating, int *order) {
+    bool found = get_meta && db_bind(get_meta, 1, file_path) && sqlite3_step(get_meta) == SQLITE_ROW;
+    if (tagged) *tagged = found && sqlite3_column_int(get_meta, 0);
+    if (rating) *rating = found ? sqlite3_column_int(get_meta, 1) : 0;
+    if (order) *order = found ? sqlite3_column_int(get_meta, 2) : 0;
+    if (get_meta) sqlite3_reset(get_meta);
 }
 
-void xdb_get_meta(const wchar_t *file_path, bool *is_tagged, int *rating, int *custom_order) {
-    int idx = xdb_find_index(file_path);
-    if (idx >= 0) {
-        if (is_tagged) *is_tagged = g_meta_items[idx].is_tagged;
-        if (rating) *rating = g_meta_items[idx].rating;
-        if (custom_order) *custom_order = g_meta_items[idx].custom_order;
-    } else {
-        if (is_tagged) *is_tagged = false;
-        if (rating) *rating = 0;
-        if (custom_order) *custom_order = 0;
-    }
-}
-
-void xdb_set_meta(const wchar_t *file_path, bool is_tagged, int rating, int custom_order) {
-    if (rating < 0) rating = 0;
-    if (rating > 5) rating = 5;
-    int idx = xdb_find_index(file_path);
-    if (idx < 0) {
-        if (g_meta_count >= g_meta_cap) {
-            int new_cap = g_meta_cap ? g_meta_cap * 2 : 64;
-            XFileMeta *tmp = (XFileMeta *)realloc(g_meta_items, sizeof(XFileMeta) * new_cap);
-            if (!tmp) return;
-            g_meta_items = tmp;
-            g_meta_cap = new_cap;
-        }
-        idx = g_meta_count++;
-        memset(&g_meta_items[idx], 0, sizeof(XFileMeta));
-        wcscpy_s(g_meta_items[idx].file_path, MAX_PATH, file_path);
-        if (!g_meta_ht || g_meta_count * 2 >= g_meta_ht_cap) {
-            xdb_ht_rebuild();
-        } else {
-            uint32_t mask = (uint32_t)(g_meta_ht_cap - 1);
-            uint32_t slot = xdb_hash_path(file_path) & mask;
-            while (g_meta_ht[slot] != -1) slot = (slot + 1u) & mask;
-            g_meta_ht[slot] = idx;
-        }
-    }
-    g_meta_items[idx].is_tagged = is_tagged;
-    g_meta_items[idx].rating = rating;
-    g_meta_items[idx].custom_order = custom_order;
-    xdb_save_file();
+static void change_path(const wchar_t *path, const wchar_t *new_path) {
+    sqlite3_stmt *st = NULL;
+    const char *sql = new_path ? "UPDATE OR REPLACE meta SET path=?2 WHERE path=?1" : "DELETE FROM meta WHERE path=?1";
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK ||
+        !db_bind(st, 1, path) || (new_path && !db_bind(st, 2, new_path)) ||
+        sqlite3_step(st) != SQLITE_DONE) db_failed = true;
+    sqlite3_finalize(st);
 }
 
 void xdb_rename_entry(const wchar_t *old_path, const wchar_t *new_path) {
-    int idx = xdb_find_index(old_path);
-    if (idx >= 0) {
-        wcscpy_s(g_meta_items[idx].file_path, MAX_PATH, new_path);
-        xdb_ht_rebuild();
-        xdb_save_file();
-    }
+    change_path(old_path, new_path);
+}
+
+void xdb_remove(const wchar_t *path) {
+    change_path(path, NULL);
 }
 
 void xdb_clear_thumb_cache(void) {
@@ -582,6 +567,31 @@ void xdb_clear_thumb_cache(void) {
 /* ==================== Windows File Associations (Open With / Default Apps) ==================== */
 
 #include "ximage_assoc.h"
+
+/* Older versions installed updates from a ZIP. Only repair the registered installation. */
+bool xsettings_installed_copy(bool repair) {
+    wchar_t dir[MAX_PATH], exe[MAX_PATH];
+    DWORD bytes = sizeof(dir);
+    if (RegGetValueW(HKEY_CURRENT_USER, XIMAGE_UNINSTALL_KEY, L"InstallLocation", RRF_RT_REG_SZ,
+                     NULL, dir, &bytes) != ERROR_SUCCESS || !dir[0] ||
+        !GetModuleFileNameW(NULL, exe, MAX_PATH) || !PathRemoveFileSpecW(exe) || _wcsicmp(exe, dir)) return false;
+    if (!repair) return true;
+    wchar_t ver[64] = {0};
+    bytes = sizeof(ver);
+    RegGetValueW(HKEY_CURRENT_USER, XIMAGE_UNINSTALL_KEY, L"DisplayVersion", RRF_RT_REG_SZ, NULL, ver, &bytes);
+    if (_wcsicmp(ver, XIMAGE_VERSION_STR)) {
+        wchar_t progs[MAX_PATH], link[MAX_PATH], target[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, progs)) &&
+            _snwprintf_s(link, MAX_PATH, _TRUNCATE, L"%s\\xImage\\Uninstall xImage.lnk", progs) > 0 &&
+            _snwprintf_s(target, MAX_PATH, _TRUNCATE, L"%s\\xImage-Uninstall.exe", dir) > 0 &&
+            PathFileExistsW(link) && PathFileExistsW(target)) {
+            create_shortcut_lnk(link, target, dir, L"Uninstall xImage", L"--uninstall");
+        }
+        RegSetKeyValueW(HKEY_CURRENT_USER, XIMAGE_UNINSTALL_KEY, L"DisplayVersion", REG_SZ,
+                        XIMAGE_VERSION_STR, sizeof(XIMAGE_VERSION_STR));
+    }
+    return true;
+}
 
 bool xsettings_register_file_assocs(const wchar_t *override_exe_path, const wchar_t *override_software_root) {
     wchar_t exe[MAX_PATH] = {0};

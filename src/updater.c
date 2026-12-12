@@ -1,5 +1,6 @@
 #include "ximage.h"
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,72 +56,72 @@ static bool json_extract_string(const char *json, const char *key, char *out, si
         }
     }
     out[pos] = 0;
-    return true;
+    return *p == '"';
 }
 
-static bool ends_with_ci(const char *s, const char *suffix) {
-    size_t sl = strlen(s), su = strlen(suffix);
-    if (sl < su) return false;
-    return _stricmp(s + sl - su, suffix) == 0;
-}
-
-static bool contains_ci(const char *hay, const char *needle) {
-    if (!hay || !needle || !needle[0]) return false;
-    size_t nlen = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        if (_strnicmp(p, needle, nlen) == 0) return true;
+/* Extract one asset at a time. An uploader object or another asset must never supply its digest. */
+static const char *asset_end(const char *p) {
+    int depth = 0;
+    bool quoted = false;
+    for (; *p; ++p) {
+        if (quoted && *p == '\\' && p[1]) { ++p; continue; }
+        if (*p == '"') quoted = !quoted;
+        if (!quoted && *p == '{') ++depth;
+        if (!quoted && *p == '}' && --depth == 0) return p + 1;
     }
-    return false;
+    return NULL;
 }
 
-bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat, XUpdateRelease *out_rel) {
+bool xupdate_parse_release_json(const char *json, int cur_maj, int cur_min, int cur_pat,
+                          XUpdateRelease *out_rel, bool installed) {
     if (!json || !out_rel) return false;
     memset(out_rel, 0, sizeof(*out_rel));
     if (!json_extract_string(json, "tag_name", out_rel->tag_name, sizeof(out_rel->tag_name))) return false;
     json_extract_string(json, "name", out_rel->title, sizeof(out_rel->title));
     json_extract_string(json, "body", out_rel->notes, sizeof(out_rel->notes));
     json_extract_string(json, "html_url", out_rel->html_url, sizeof(out_rel->html_url));
-
-    /* Prefer matching-arch standard Windows .zip (non-portable), falling back to matching .exe */
-    const char *assets = strstr(json, "\"assets\"");
-    if (assets) {
+    const char *ver = out_rel->tag_name;
+    if (*ver == 'v' || *ver == 'V') ++ver;
+    if (!*ver || strspn(ver, "0123456789.") != strlen(ver)) return false;
+    char expected[128];
 #if defined(_M_ARM64) || defined(__aarch64__)
-        const bool want_arm64 = true;
+    snprintf(expected, sizeof(expected), installed ? "xImage-Setup-%s-arm64.exe" : "xImage-ARM64-%s-win.zip", ver);
 #else
-        const bool want_arm64 = false;
+    snprintf(expected, sizeof(expected), installed ? "xImage-Setup-%s.exe" : "xImage-%s-win-x64.zip", ver);
 #endif
-        int best_rank = -1;
-        const char *scan = assets;
-        while ((scan = strstr(scan, "\"browser_download_url\"")) != NULL) {
-            char url[512] = {0};
-            if (json_extract_string(scan, "browser_download_url", url, sizeof(url))) {
-                const char *slash = strrchr(url, '/');
-                const char *name = slash ? slash + 1 : "xImage-update.zip";
-                bool is_zip = ends_with_ci(url, ".zip");
-                bool is_exe = ends_with_ci(url, ".exe");
-                bool is_win = contains_ci(name, "win") || is_exe;
-                bool is_portable = contains_ci(name, "portable");
-                bool is_arm64 = contains_ci(name, "arm64");
-
-                if (want_arm64 != is_arm64) {
-                    scan += 22;
-                    continue;
-                }
-
-                int rank = -1;
-                if (is_zip && is_win && !is_portable) rank = 4;
-                else if (is_exe) rank = 3;
-                else if (is_zip && is_win) rank = 2;
-                else if (is_zip && !is_portable) rank = 1;
-
-                if (rank > best_rank) {
-                    best_rank = rank;
-                    strcpy_s(out_rel->asset_url, sizeof(out_rel->asset_url), url);
-                    strcpy_s(out_rel->asset_name, sizeof(out_rel->asset_name), name);
-                }
+    const char *assets = strstr(json, "\"assets\"");
+    const char *scan = assets ? strchr(assets, '[') : NULL;
+    if (scan) ++scan;
+    while (scan) {
+        scan += strspn(scan, " \t\r\n,");
+        if (*scan == ']') break;
+        if (*scan != '{') return false;
+        const char *end = asset_end(scan);
+        if (!end) return false;
+        size_t len = (size_t)(end - scan);
+        char *asset = (char *)malloc(len + 1);
+        if (!asset) return false;
+        memcpy(asset, scan, len);
+        asset[len] = 0;
+        char url[512] = {0};
+        if (json_extract_string(asset, "browser_download_url", url, sizeof(url))) {
+            const char *name = strrchr(url, '/');
+            if (name && !_stricmp(name + 1, expected) && !_strnicmp(url, "https://github.com/", 19)) {
+                strcpy_s(out_rel->asset_url, sizeof(out_rel->asset_url), url);
+                strcpy_s(out_rel->asset_name, sizeof(out_rel->asset_name), name + 1);
+                const char *size = strstr(asset, "\"size\"");
+                if (size && (size = strchr(size + 6, ':'))) out_rel->asset_size = _strtoi64(size + 1, NULL, 10);
+                char digest[80] = {0};
+                if (json_extract_string(asset, "digest", digest, sizeof(digest)) &&
+                    !strncmp(digest, "sha256:", 7) && strlen(digest + 7) == 64 &&
+                    strspn(digest + 7, "0123456789abcdefABCDEF") == 64)
+                    strcpy_s(out_rel->sha256, sizeof(out_rel->sha256), digest + 7);
+                free(asset);
+                break;
             }
-            scan += 22;
         }
+        free(asset);
+        scan = end;
     }
 
     xupdate_parse_semver(out_rel->tag_name, &out_rel->major, &out_rel->minor, &out_rel->patch);
@@ -167,7 +168,10 @@ bool xupdate_check_github(const wchar_t *owner, const wchar_t *repo, XUpdateRele
                 char *buf = (char *)malloc(cap);
                 if (buf) {
                     DWORD avail = 0;
-                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    bool complete = false;
+                    while (WinHttpQueryDataAvailable(hReq, &avail)) {
+                        if (avail == 0) { complete = true; break; }
+                        if (len + avail > 4 * 1024 * 1024) break;
                         if (len + avail + 1 > cap) {
                             cap = (len + avail + 1) * 2;
                             char *nb = (char *)realloc(buf, cap);
@@ -179,7 +183,8 @@ bool xupdate_check_github(const wchar_t *owner, const wchar_t *repo, XUpdateRele
                         len += rd;
                     }
                     buf[len] = 0;
-                    ok = xupdate_parse_release_json(buf, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH, out_rel);
+                    ok = complete && xupdate_parse_release_json(buf, XIMAGE_VERSION_MAJOR, XIMAGE_VERSION_MINOR, XIMAGE_VERSION_PATCH,
+                                                   out_rel, !g_settings.portable_mode && xsettings_installed_copy(false));
                     free(buf);
                 }
             }
@@ -192,112 +197,122 @@ bool xupdate_check_github(const wchar_t *owner, const wchar_t *repo, XUpdateRele
     return ok;
 }
 
-bool xupdate_download_asset(const XUpdateRelease *rel, wchar_t *out_local_path, size_t cap) {
-    if (!rel || !rel->asset_url[0] || !out_local_path) return false;
-
-    wchar_t wurl[512];
-    MultiByteToWideChar(CP_UTF8, 0, rel->asset_url, -1, wurl, 512);
-
-    URL_COMPONENTS uc;
-    memset(&uc, 0, sizeof(uc));
-    uc.dwStructSize = sizeof(uc);
-    wchar_t host[256] = {0}, url_path[512] = {0};
-    uc.lpszHostName = host; uc.dwHostNameLength = 256;
-    uc.lpszUrlPath = url_path; uc.dwUrlPathLength = 512;
-    if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) return false;
-
-    wchar_t tmp[MAX_PATH], wname[128];
-    GetTempPathW(MAX_PATH, tmp);
-    MultiByteToWideChar(CP_UTF8, 0, rel->asset_name[0] ? rel->asset_name : "xImage-update.zip", -1, wname, 128);
-    _snwprintf_s(out_local_path, cap, _TRUNCATE, L"%s%s", tmp, wname);
-
-    HINTERNET hSess = WinHttpOpen(L"xImage/" XIMAGE_VERSION_STR, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
-    if (!hSess) return false;
-    HINTERNET hConn = WinHttpConnect(hSess, host, uc.nPort, 0);
-    if (!hConn) { WinHttpCloseHandle(hSess); return false; }
-
-    DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", url_path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-    bool ok = false;
-    if (hReq) {
-        add_github_auth_header(hReq);
-        if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, NULL, 0, 0, 0) &&
-            WinHttpReceiveResponse(hReq, NULL)) {
-            DWORD status = 0, ssz = sizeof(status);
-            WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &ssz, NULL);
-            if (status >= 200 && status < 300) {
-                FILE *f = _wfopen(out_local_path, L"wb");
-                if (f) {
-                    uint8_t chunk[32768];
-                    DWORD avail = 0;
-                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-                        while (avail > 0) {
-                            DWORD to_read = avail > sizeof(chunk) ? (DWORD)sizeof(chunk) : avail;
-                            DWORD rd = 0;
-                            if (!WinHttpReadData(hReq, chunk, to_read, &rd) || rd == 0) break;
-                            fwrite(chunk, 1, rd, f);
-                            avail -= rd;
-                        }
-                    }
-                    fclose(f);
-                    ok = true;
-                }
-            }
-        }
-        WinHttpCloseHandle(hReq);
+bool xupdate_verify_file(const wchar_t *path, const XUpdateRelease *rel) {
+    if (!rel || rel->asset_size <= 0 || strlen(rel->sha256) != 64) return false;
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return false;
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) == 0 &&
+              BCryptCreateHash(alg, &hash, NULL, 0, NULL, 0, 0) == 0;
+    uint8_t buffer[32768], digest[32];
+    size_t n;
+    int64_t total = 0;
+    while (ok && (n = fread(buffer, 1, sizeof(buffer), f)) != 0) {
+        total += n;
+        ok = total <= rel->asset_size && BCryptHashData(hash, buffer, (ULONG)n, 0) == 0;
     }
+    ok = ok && feof(f) && !ferror(f) && total == rel->asset_size &&
+         BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0;
+    if (hash) BCryptDestroyHash(hash);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    fclose(f);
+    if (!ok) return false;
+    char actual[65];
+    for (int i = 0; i < 32; ++i) snprintf(actual + 2*i, 3, "%02x", digest[i]);
+    return !_stricmp(actual, rel->sha256);
+}
 
-    WinHttpCloseHandle(hConn);
-    WinHttpCloseHandle(hSess);
+bool xupdate_download_asset(const XUpdateRelease *rel, wchar_t *out_local_path, size_t cap) {
+    if (!rel || !out_local_path || !cap || !rel->asset_name[0] || strlen(rel->sha256) != 64 ||
+        rel->asset_size <= 0 || rel->asset_size > 128 * 1024 * 1024 ||
+        _strnicmp(rel->asset_url, "https://github.com/", 19)) return false;
+    out_local_path[0] = 0;
+    wchar_t tmp[MAX_PATH], url[512], name[128], path[MAX_PATH];
+    DWORD len = GetTempPathW(MAX_PATH, tmp);
+    if (!len || len >= MAX_PATH ||
+        !MultiByteToWideChar(CP_UTF8, 0, rel->asset_url, -1, url, 512) ||
+        !MultiByteToWideChar(CP_UTF8, 0, rel->asset_name, -1, name, 128) ||
+        PathFindFileNameW(name) != name ||
+        _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s%lu-%llu-%s", tmp, GetCurrentProcessId(), GetTickCount64(), name) < 0 ||
+        wcslen(path) >= cap) return false;
+    HINTERNET session = WinHttpOpen(L"xImage/" XIMAGE_VERSION_STR, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+    if (!session) return false;
+    WinHttpSetTimeouts(session, 8000, 8000, 10000, 30000);
+    HINTERNET conn = WinHttpConnect(session, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", url + 18, NULL, WINHTTP_NO_REFERER,
+                                              WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : NULL;
+    DWORD status = 0, size = sizeof(status);
+    bool ok = req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, NULL, 0, 0, 0) &&
+              WinHttpReceiveResponse(req, NULL) &&
+              WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &size, NULL) &&
+              status == 200;
+    FILE *f = ok ? _wfopen(path, L"wbx") : NULL;
+    if (f) {
+        uint8_t chunk[32768];
+        int64_t total = 0;
+        for (;;) {
+            DWORD rd = 0;
+            if (!WinHttpReadData(req, chunk, sizeof(chunk), &rd)) { ok = false; break; }
+            if (rd == 0) break;
+            total += rd;
+            if (total > rel->asset_size || fwrite(chunk, 1, rd, f) != rd) { ok = false; break; }
+        }
+        if (fclose(f) || total != rel->asset_size) ok = false;
+        if (ok && xupdate_verify_file(path, rel)) wcscpy_s(out_local_path, cap, path);
+        else DeleteFileW(path);
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (conn) WinHttpCloseHandle(conn);
+    WinHttpCloseHandle(session);
+    return out_local_path[0] != 0;
+}
+
+bool xupdate_create_apply_script(DWORD pid, wchar_t *out_script_path, size_t cap) {
+    wchar_t tmp[MAX_PATH];
+    DWORD len = GetTempPathW(MAX_PATH, tmp);
+    if (!len || len >= MAX_PATH ||
+        _snwprintf_s(out_script_path, cap, _TRUNCATE, L"%sxImage_apply_update_%lu_%llu.ps1",
+                     tmp, pid, GetTickCount64()) < 0) return false;
+    FILE *f = _wfopen(out_script_path, L"wbx");
+    if (!f) return false;
+    /* Paths are parameters so apostrophes, brackets and non-ASCII names stay literal. */
+    fprintf(f, "param([string]$asset,[string]$exe,[string]$digest)\r\n"
+               "$ErrorActionPreference = 'Stop'\r\n"
+               "try {\r\n"
+               "  if (Get-Process -Id %lu -ErrorAction SilentlyContinue) { Wait-Process -Id %lu -Timeout 60 }\r\n"
+               "  if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }\r\n"
+               "  if ($asset.EndsWith('.zip')) {\r\n"
+               "    $stage = Join-Path ([IO.Path]::GetDirectoryName($exe)) ([guid]::NewGuid().ToString('N'))\r\n"
+               "    try {\r\n"
+               "      Expand-Archive -LiteralPath $asset -DestinationPath $stage\r\n"
+               "      [IO.File]::Replace((Join-Path $stage 'xImage.exe'), $exe, (Join-Path $stage 'previous.exe'))\r\n"
+               "    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }\r\n"
+               "  } else {\r\n"
+               "    $p = Start-Process -FilePath $asset -ArgumentList '/S --update' -WindowStyle Hidden -Wait -PassThru\r\n"
+               "    if ($p.ExitCode -ne 0) { throw 'Installation failed' }\r\n"
+               "  }\r\n"
+               "  Start-Process -FilePath $exe\r\n"
+               "} finally { Remove-Item -LiteralPath $asset,$PSCommandPath -Force -ErrorAction SilentlyContinue }\r\n",
+               (unsigned long)pid, (unsigned long)pid);
+    bool ok = !ferror(f);
+    if (fclose(f)) ok = false;
+    if (!ok) DeleteFileW(out_script_path);
     return ok;
 }
 
-bool xupdate_create_apply_script(const wchar_t *asset_path, const wchar_t *install_dir, const wchar_t *exe_path,
-                                 DWORD pid, wchar_t *out_script_path, size_t cap) {
-    wchar_t tmp[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmp);
-    _snwprintf_s(out_script_path, cap, _TRUNCATE, L"%sxImage_apply_update_%u.ps1", tmp, GetTickCount());
-
-    FILE *f = _wfopen(out_script_path, L"wb");
-    if (!f) return false;
-
-    const wchar_t *ext = PathFindExtensionW(asset_path);
-    bool is_zip = (ext && _wcsicmp(ext, L".zip") == 0);
-
-    char a_utf8[512], d_utf8[512], e_utf8[512];
-    WideCharToMultiByte(CP_UTF8, 0, asset_path, -1, a_utf8, 512, NULL, NULL);
-    WideCharToMultiByte(CP_UTF8, 0, install_dir, -1, d_utf8, 512, NULL, NULL);
-    WideCharToMultiByte(CP_UTF8, 0, exe_path, -1, e_utf8, 512, NULL, NULL);
-
-    fprintf(f, "$ErrorActionPreference = 'Stop'\r\n");
-    fprintf(f, "try { Wait-Process -Id %lu -Timeout 15 -ErrorAction SilentlyContinue } catch {}\r\n", (unsigned long)pid);
-    fprintf(f, "Start-Sleep -Milliseconds 600\r\n");
-    if (is_zip) {
-        fprintf(f, "Expand-Archive -Path '%s' -DestinationPath '%s' -Force\r\n", a_utf8, d_utf8);
-        fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
-    } else if (strstr(a_utf8, "Setup") != NULL || strstr(a_utf8, "setup") != NULL) {
-        fprintf(f, "Start-Process -FilePath '%s' -ArgumentList '/S' -Wait\r\n", a_utf8);
-        fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
-    } else {
-        fprintf(f, "Copy-Item -Path '%s' -Destination '%s' -Force\r\n", a_utf8, e_utf8);
-        fprintf(f, "Start-Process -FilePath '%s'\r\n", e_utf8);
-    }
-    fclose(f);
-    return true;
-}
-
-bool xupdate_launch_installer(const wchar_t *asset_path) {
-    wchar_t exe_path[MAX_PATH], install_dir[MAX_PATH], script_path[MAX_PATH];
-    GetModuleFileNameW(NULL, exe_path, MAX_PATH);
-    wcscpy_s(install_dir, MAX_PATH, exe_path);
-    PathRemoveFileSpecW(install_dir);
-
-    if (!xupdate_create_apply_script(asset_path, install_dir, exe_path, GetCurrentProcessId(), script_path, MAX_PATH)) {
+bool xupdate_launch_installer(const wchar_t *asset_path, const XUpdateRelease *rel) {
+    wchar_t exe_path[MAX_PATH], script_path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+    if (!n || n >= MAX_PATH || !xupdate_verify_file(asset_path, rel) ||
+        !xupdate_create_apply_script(GetCurrentProcessId(), script_path, MAX_PATH)) {
+        DeleteFileW(asset_path);
         return false;
     }
-
-    wchar_t cmd[1024];
-    _snwprintf_s(cmd, 1024, _TRUNCATE, L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%s\"", script_path);
+    wchar_t cmd[1280];
+    _snwprintf_s(cmd, _countof(cmd), _TRUNCATE,
+        L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%s\" \"%s\" \"%s\" %hs",
+        script_path, asset_path, exe_path, rel->sha256);
 
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -309,5 +324,7 @@ bool xupdate_launch_installer(const wchar_t *asset_path) {
         CloseHandle(pi.hProcess);
         return true;
     }
+    DeleteFileW(script_path);
+    DeleteFileW(asset_path);
     return false;
 }

@@ -10,4 +10,6 @@ out/
 PortableData/
 portable.txt
 xImage_meta.ini
+xImage_meta.db
+xImage_meta.sqlite*
 thumbcache/

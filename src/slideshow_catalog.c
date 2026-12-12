@@ -1,4 +1,6 @@
 #include "ximage.h"
+#include <math.h>
+#include <string.h>
 
 /* 156 distinct categorized slideshow transitions matching FastStone Image Viewer (150+) */
 static const XSlideshowTransition g_transitions[] = {
@@ -185,4 +187,174 @@ const XSlideshowTransition *xslide_get_transition(int index) {
     int cnt = xslide_get_transition_count();
     if (index < 0 || index >= cnt) index = 0;
     return &g_transitions[index];
+}
+
+/* Frames are already fitted to the display, including the letterbox bars. */
+static uint32_t slide_mix(uint32_t a, uint32_t b, double t) {
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    unsigned k = (unsigned)(t * 256), j = 256 - k;
+    unsigned rb = ((a & 0xff00ff) * j + (b & 0xff00ff) * k) >> 8;
+    unsigned g = ((a & 0xff00) * j + (b & 0xff00) * k) >> 8;
+    return (rb & 0xff00ff) | (g & 0xff00) | 0xff000000u;
+}
+
+static uint32_t slide_sample(const uint32_t *frame, int w, int h, double x, double y, uint32_t outside) {
+    if (x < 0 || x >= 1 || y < 0 || y >= 1) return outside;
+    return frame[(size_t)(y * h) * w + (int)(x * w)];
+}
+
+static double slide_noise(uint32_t seed) {
+    /* Stable for each pixel or bar throughout a transition. */
+    seed = (seed ^ (seed >> 16)) * 0x7feb352du;
+    seed = (seed ^ (seed >> 15)) * 0x846ca68bu;
+    return (seed ^ (seed >> 16)) / 4294967296.0;
+}
+
+static double iris_distance(int shape, double u, double v, double aspect) {
+    double x = fabs(u), y = fabs(v), hi = x > y ? x : y, lo = x < y ? x : y;
+    switch (shape) {
+    case 1: return sqrt((x*x*aspect*aspect + y*y) / (aspect*aspect + 1));
+    case 2: return sqrt((x*x + y*y) * 0.5);
+    case 3: return hi;
+    case 4: return (x + y) * 0.5;
+    case 5: return lo;
+    case 6: return (hi + 1.7 * lo) / 2.7;
+    case 7: return sqrt(sqrt((x*x*x*x + y*y*y*y) * 0.5));
+    case 8: return (hi + 0.414214 * lo) / 1.414214;
+    case 9: case 10: {
+        double z = shape == 9 ? v : -v;
+        return z > 2*x - z ? z / 3 : (2*x - z) / 3;
+    }
+    default: return hi;
+    }
+}
+
+void xslide_render(const XSlideshowTransition *tr, const uint32_t *a, const uint32_t *b,
+                   uint32_t *dst, int w, int h, double t) {
+    if (!tr || !a || !b || !dst || w <= 0 || h <= 0) return;
+    if (t <= 0 || t >= 1) {
+        memcpy(dst, t <= 0 ? a : b, (size_t)w * h * sizeof(*dst));
+        return;
+    }
+    const double tau = 6.283185307179586, aspect = (double)w / h;
+    const int id = tr->id, n = tr->segments;
+    const bool rev = tr->reverse;
+    const double angle = tr->angle_deg * tau / 360 * (tr->kind == 9 ? 1 - t : 1);
+    const double cs = cos(angle), sn = sin(angle), dx = round(cs), dy = round(sn);
+    const double scale = id == 81 ? 1 - (1-t)*(1-t)*cos(tau*t) : (rev ? 1-t : t);
+    const double flip = fabs(cos(tau * t / 2));
+    for (int j = 0; j < h; j++) {
+        double y = (j + 0.5) / h, v = 2*y - 1;
+        for (int i = 0; i < w; i++) {
+            double x = (i + 0.5) / w, u = 2*x - 1;
+            size_t k = (size_t)j * w + i;
+            uint32_t old = a[k], next = b[k];
+            double d = x;
+            if (id <= 10 || id == 82) {
+                if (id == 2) {
+                    dst[k] = slide_mix(old, next, 6*t - 5*slide_noise((uint32_t)k));
+                    continue;
+                }
+                if (id >= 3 && id <= 5) {
+                    uint32_t color = id == 3 ? 0 : id == 4 ? 0xffffff : 0x404040;
+                    dst[k] = t < 0.5 ? slide_mix(old, color, 2*t) : slide_mix(color, next, 2*t-1);
+                    continue;
+                }
+                if (id == 7 || id == 8 || id == 82) {
+                    double z = id == 7 ? 0.7 + 0.3*t : 1.3 - 0.3*t;
+                    next = slide_sample(b,w,h,0.5+u/(2*z),0.5+v/(2*z),0);
+                    if (id == 82) old = slide_sample(a,w,h,0.5+u/(2+0.8*t),0.5+v/(2+0.8*t),0);
+                } else if (id == 9 || id == 10) {
+                    old = slide_sample(a,w,h,x-0.25*dx*t,y,0);
+                    next = slide_sample(b,w,h,x+0.25*dx*(1-t),y,0);
+                }
+                dst[k] = slide_mix(old, next, t);
+                if (id == 6) dst[k] = slide_mix(dst[k], 0xffffff, 3*t*(1-t));
+                continue;
+            }
+            switch (tr->kind) {
+            case 1:
+                d = 0.5 + 0.5*(cs*u+sn*v)/(fabs(cs)+fabs(sn));
+                if (n == 2) {
+                    dst[k] = slide_mix(old, next, 7*t - 6*d);
+                    continue;
+                }
+                if (n == 4) d = 2*d - floor(2*d);
+                break;
+            case 2:
+                if (n == 4) dst[k] = slide_sample(a,w,h,x-dx*t,y-dy*t,next);
+                else {
+                    if (n == 1) old = slide_mix(old, 0, t);
+                    if (n == 2) old = slide_sample(a,w,h,x-dx*t,y-dy*t,0);
+                    dst[k] = slide_sample(b,w,h,x+dx*(1-t),y+dy*(1-t),old);
+                }
+                continue;
+            case 3: {
+                double cx = n == 2 ? (id-69)%2 : 0.5;
+                double cy = n == 2 ? ((id-69)/2)%2 : 0.5;
+                double sx = n == 3 && dy ? x : cx + (x-cx)/scale;
+                double sy = n == 3 && dx ? y : cy + (y-cy)/scale;
+                dst[k] = slide_sample(rev ? a : b,w,h,sx,sy,rev ? next : old);
+                continue;
+            }
+            case 4:
+                d = (dy ? y : x) * n;
+                d -= floor(d);
+                break;
+            case 5:
+                d = iris_distance(n, u, v, aspect);
+                break;
+            case 6:
+                if (id >= 133) d = fabs(u + (id == 133 ? v : -v)) * 0.5;
+                else if (id >= 131) {
+                    double gap = (rev ? 1-t : t);
+                    double sx = x + (u < 0 ? gap : -gap)*0.5;
+                    double sy = y + (v < 0 ? gap : -gap)*0.5;
+                    dst[k] = fabs(u) < gap || fabs(v) < gap ? (rev ? old : next) :
+                        slide_sample(rev ? b : a,w,h,sx,sy,0);
+                    continue;
+                }
+                else if (n == 2) d = fabs(dx ? u : v);
+                else {
+                    double z = dx ? u : v;
+                    double gap = rev ? 1-t : t;
+                    double q = (fabs(z) - gap) / (n == 4 ? 1-gap : 1);
+                    double pos = 0.5 + (z < 0 ? -q : q)*0.5;
+                    dst[k] = q < 0 ? (rev ? old : next) :
+                        slide_sample(rev ? b : a,w,h,dx ? pos : x,dx ? y : pos,0);
+                    continue;
+                }
+                break;
+            case 7: {
+                int col = (int)(x*n), row = (int)(y*n);
+                if (id <= 138) d = (((row+col)&1) + x*n-col) * 0.5;
+                else if (id <= 140) d = (row + col + (x*n-col + y*n-row)*0.5) / (2*n-1);
+                else if (id <= 142) {
+                    double pos = dx ? x : y;
+                    d = ((dx ? row : col)&1) ? pos : 1-pos;
+                } else d = slide_noise((uint32_t)(dx ? row : col));
+                break;
+            }
+            case 8:
+                d = atan2(u*aspect,-v) / tau;
+                if (id == 150) d = fabs(d)*2;
+                else { d *= n; d -= floor(d); }
+                break;
+            case 9:
+                if (n == 1) {
+                    double sx = (cs*u-sn*v/aspect)/(2*t);
+                    double sy = (sn*u*aspect+cs*v)/(2*t);
+                    dst[k] = slide_sample(b,w,h,0.5+sx,0.5+sy,old);
+                } else if (flip < 0.0001) dst[k] = 0;
+                else {
+                    double sx = tr->angle_deg ? x : 0.5+u/(2*flip);
+                    double sy = tr->angle_deg ? 0.5+v/(2*flip) : y;
+                    dst[k] = slide_sample(t < 0.5 ? a : b,w,h,sx,sy,0);
+                }
+                continue;
+            }
+            dst[k] = (rev ? 1-d : d) < t ? next : old;
+        }
+    }
 }
