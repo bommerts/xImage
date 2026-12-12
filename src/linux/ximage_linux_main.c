@@ -1,4 +1,6 @@
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "ximage_linux_core.h"
 #include "psd_codec.h"
 #include <gtk/gtk.h>
@@ -27,7 +29,7 @@ typedef struct {
 typedef struct {
     XLSettings settings;
     char data_dir[1024];
-    char current_folder[1024];
+    char current_folder[PATH_MAX];
 
     GtkWidget *win;
     GtkWidget *addr_entry;
@@ -43,7 +45,7 @@ typedef struct {
     int undo_count, saved_depth;
     XLImage *redo_stack[XIMAGE_MAX_HISTORY];
     int redo_count;
-    char current_file[1024];
+    char current_file[PATH_MAX];
     XLHistogram hist;
 
     double zoom;
@@ -218,7 +220,7 @@ static bool confirm_edits(void) {
 /* ==================== Undo / Redo & Refresh ==================== */
 
 static void update_status(void) {
-    char buf[512];
+    char buf[PATH_MAX + 128];
     const char *tmode = g_ctx.settings.theme_mode == XTHEME_LIGHT ? "Light"
                       : (g_ctx.settings.theme_mode == XTHEME_DARK ? "Dark" : "Follow System");
     if (g_ctx.current) {
@@ -285,7 +287,8 @@ static gboolean on_draw_preview(GtkWidget *w, cairo_t *cr, gpointer data) {
     GdkPixbuf *pb = xl_to_pixbuf(g_ctx.current);
     double sc = g_ctx.fit_mode ? fmin((double)aw / g_ctx.current->width, (double)ah / g_ctx.current->height) : g_ctx.zoom;
     int dw = (int)(g_ctx.current->width * sc), dh = (int)(g_ctx.current->height * sc);
-    if (dw < 1) dw = 1; if (dh < 1) dh = 1;
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
     GdkPixbuf *scaled = gdk_pixbuf_scale_simple(pb, dw, dh, GDK_INTERP_BILINEAR);
     int ox = (aw - dw) / 2, oy = (ah - dh) / 2;
     gdk_cairo_set_source_pixbuf(cr, scaled, ox, oy);
@@ -387,7 +390,7 @@ static gboolean on_linux_thumb_ready(gpointer data) {
 static void *linux_thumb_worker(void *arg) {
     (void)arg;
     for (;;) {
-        char path[1024] = {0};
+        char path[PATH_MAX] = {0};
         int gen = 0, idx = -1, tsz = 160;
 
         pthread_mutex_lock(&g_ctx.thumb_mu);
@@ -488,8 +491,8 @@ static void linux_thumb_pool_stop(void) {
 }
 
 static void load_folder(const char *input) {
-    char folder[1024];
-    if (!input || strlen(input) >= sizeof(folder)) return;
+    char folder[PATH_MAX];
+    if (!input || !input[0] || strlen(input) >= sizeof(folder)) return;
     snprintf(folder, sizeof(folder), "%s", input);
     DIR *d = opendir(folder);
     if (!d) return;
@@ -517,7 +520,9 @@ static void load_folder(const char *input) {
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
-        char full[1024]; snprintf(full, sizeof(full), "%s/%s", folder, ent->d_name);
+        char full[PATH_MAX];
+        int len = snprintf(full, sizeof(full), "%s%s%s", folder, folder[strlen(folder)-1] == '/' ? "" : "/", ent->d_name);
+        if (len < 0 || (size_t)len >= sizeof(full)) continue;
         struct stat st; if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) continue;
         if (!xl_is_supported_ext(full)) continue;
         if (g_ctx.file_count >= cap) { cap *= 2; g_ctx.folder_files = (char **)realloc(g_ctx.folder_files, sizeof(char *) * (size_t)cap); }
@@ -978,12 +983,13 @@ int main(int argc, char **argv) {
     gtk_widget_show_all(g_ctx.win);
     const char *start = (argc > 1) ? argv[1] : g_ctx.settings.last_folder;
     struct stat st_arg;
-    char start_dir[1024] = {0};
-    char initial_file[1024] = {0};
+    char start_dir[PATH_MAX] = {0};
+    char initial_file[PATH_MAX] = {0};
     if (start && stat(start, &st_arg) == 0 && S_ISREG(st_arg.st_mode)) {
-        char resolved[PATH_MAX];
-        if (realpath(start, resolved)) snprintf(initial_file, sizeof(initial_file), "%s", resolved);
-        else snprintf(initial_file, sizeof(initial_file), "%s", start);
+        if (!realpath(start, initial_file)) {
+            if (strlen(start) >= sizeof(initial_file)) return 1;
+            memcpy(initial_file, start, strlen(start) + 1);
+        }
         snprintf(start_dir, sizeof(start_dir), "%s", initial_file);
         char *sl = strrchr(start_dir, '/');
         if (sl) { if (sl == start_dir) sl[1] = 0; else *sl = 0; }

@@ -1,4 +1,6 @@
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "ximage_linux_core.h"
 #include <ctype.h>
 #include <fcntl.h>
@@ -302,7 +304,8 @@ XLImage *xl_levels(const XLImage *src, int in_b, double mid_g, int in_w, int out
     uint8_t lut[256];
     for (int i = 0; i < 256; i++) {
         double t = (double)(i - in_b) / (double)(in_w - in_b);
-        if (t < 0) t = 0; if (t > 1) t = 1;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
         lut[i] = clamp8(out_b + pow(t, ig) * (out_w - out_b));
     }
     size_t n = (size_t)dst->width * (size_t)dst->height * 4;
@@ -555,8 +558,10 @@ void xl_histogram(const XLImage *img, XLHistogram *h) {
     free(seen);
     int mx = 1;
     for (int i = 0; i < 256; i++) {
-        if (h->red[i]>mx) mx=h->red[i]; if (h->green[i]>mx) mx=h->green[i];
-        if (h->blue[i]>mx) mx=h->blue[i]; if (h->lum[i]>mx) mx=h->lum[i];
+        if (h->red[i] > mx) mx = h->red[i];
+        if (h->green[i] > mx) mx = h->green[i];
+        if (h->blue[i] > mx) mx = h->blue[i];
+        if (h->lum[i] > mx) mx = h->lum[i];
     }
     h->max_count = mx; h->unique_colors = uniq; h->total_pixels = tot;
     h->mean_lum = tot > 0 ? (double)lsum / tot : 0.0;
@@ -756,7 +761,7 @@ void xl_settings_load(XLSettings *s, const char *override_data_dir) {
     else xl_settings_data_dir(dir, sizeof(dir), NULL);
     snprintf(ini, sizeof(ini), "%s/xImage.ini", dir);
     FILE *f = fopen(ini, "r"); if (!f) return;
-    char line[1200];
+    char line[PATH_MAX + 128];
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '='); if (!eq) continue;
         *eq = 0; char *k = line, *v = eq + 1;
@@ -774,7 +779,7 @@ void xl_settings_load(XLSettings *s, const char *override_data_dir) {
         else if (strcmp(k, "GitHubRepo") == 0) snprintf(s->github_repo, sizeof(s->github_repo), "%s", v);
         else if (strcmp(k, "ThumbSize") == 0) s->thumb_size = clampi(atoi(v), 96, 280);
         else if (strcmp(k, "ShowFolders") == 0) s->show_folders = atoi(v) != 0;
-        else if (strcmp(k, "LastFolder") == 0) snprintf(s->last_folder, sizeof(s->last_folder), "%s", v);
+        else if (strcmp(k, "LastFolder") == 0 && vl < sizeof(s->last_folder)) memcpy(s->last_folder, v, vl + 1);
         else if (strcmp(k, "HasWinPlacement") == 0) s->has_win_placement = atoi(v) != 0;
         else if (strcmp(k, "WinX") == 0) s->win_x = atoi(v);
         else if (strcmp(k, "WinY") == 0) s->win_y = atoi(v);
@@ -800,29 +805,6 @@ void xl_settings_save(const XLSettings *s, const char *override_data_dir) {
     fprintf(f, "HasWinPlacement=%d\nWinX=%d\nWinY=%d\nWinW=%d\nWinH=%d\nWinMax=%d\nEscToExit=%d\nExtEditor=%s\n",
             s->has_win_placement ? 1 : 0, s->win_x, s->win_y, s->win_w, s->win_h, s->win_maximized ? 1 : 0,
             s->esc_to_exit ? 1 : 0, s->external_editor);
-    fclose(f);
-}
-
-void xl_meta_get(const char *data_dir, const char *file_path, bool *tagged, int *rating) {
-    if (tagged) *tagged = false; if (rating) *rating = 0;
-    char db[1024]; snprintf(db, sizeof(db), "%s/meta.tsv", data_dir);
-    FILE *f = fopen(db, "r"); if (!f) return;
-    char line[1200];
-    while (fgets(line, sizeof(line), f)) {
-        int t = 0, r = 0; char p[1024] = {0};
-        if (sscanf(line, "%d\t%d\t%1023[^\r\n]", &t, &r, p) == 3 && strcmp(p, file_path) == 0) {
-            if (tagged) *tagged = t != 0;
-            if (rating) *rating = clampi(r, 0, 5);
-        }
-    }
-    fclose(f);
-}
-
-void xl_meta_set(const char *data_dir, const char *file_path, bool tagged, int rating) {
-    mkdir_p(data_dir);
-    char db[1024]; snprintf(db, sizeof(db), "%s/meta.tsv", data_dir);
-    FILE *f = fopen(db, "a"); if (!f) return;
-    fprintf(f, "%d\t%d\t%s\n", tagged ? 1 : 0, clampi(rating, 0, 5), file_path);
     fclose(f);
 }
 
@@ -864,7 +846,8 @@ static bool jstr(const char *json, const char *key, char *out, size_t cap) {
     char pat[128]; snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char *p = strstr(json, pat); if (!p) return false;
     p += strlen(pat); while (*p == ' ' || *p == ':' || *p == '\t') p++;
-    if (*p != '"') return false; p++;
+    if (*p != '"') return false;
+    p++;
     size_t n = 0;
     while (*p && *p != '"' && n + 1 < cap) { if (*p == '\\' && p[1]) p++; out[n++] = *p++; }
     out[n] = 0;

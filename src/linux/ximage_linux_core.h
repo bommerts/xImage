@@ -2,6 +2,7 @@
 #define XIMAGE_LINUX_CORE_H
 
 #include <stdint.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -68,7 +69,7 @@ typedef struct {
     bool show_folders;
     int sort_field;
     bool sort_desc;
-    char last_folder[1024];
+    char last_folder[PATH_MAX];
     bool magnifier_enabled;
     int magnifier_size;
     double magnifier_zoom;
@@ -131,8 +132,6 @@ void xl_settings_defaults(XLSettings *s);
 void xl_settings_data_dir(char *out, size_t cap, const char *override_app_dir);
 void xl_settings_load(XLSettings *s, const char *override_data_dir);
 void xl_settings_save(const XLSettings *s, const char *override_data_dir);
-void xl_meta_get(const char *data_dir, const char *file_path, bool *tagged, int *rating);
-void xl_meta_set(const char *data_dir, const char *file_path, bool tagged, int rating);
 
 /* Batch rename & slideshow transitions (156) */
 void xl_expand_rename_template(const char *tmpl, const char *file_path, int seq, char *out, size_t cap);

@@ -885,8 +885,8 @@ static void load_folder(const char *folder, const char *select_file) {
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
         char full[PATH_MAX];
-        if (strcmp(dir_path, "/") == 0) snprintf(full, sizeof(full), "/%s", ent->d_name);
-        else snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
+        int len = snprintf(full, sizeof(full), "%s%s%s", dir_path, !strcmp(dir_path, "/") ? "" : "/", ent->d_name);
+        if (len < 0 || (size_t)len >= sizeof(full)) continue;
 
         struct stat st;
         if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) continue;

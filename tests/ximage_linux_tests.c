@@ -42,9 +42,12 @@ int main(void) {
     s.last_update_check_unix = 1700000456;
     s.has_win_placement = true;
     s.win_x = 100; s.win_y = 60; s.win_w = 1440; s.win_h = 900; s.win_maximized = true;
+    memset(s.last_folder, 'x', sizeof(s.last_folder) - 1);
+    s.last_folder[sizeof(s.last_folder) - 1] = 0;
     xl_settings_save(&s, dir);
     XLSettings r;
     xl_settings_load(&r, dir);
+    CHECK(!strcmp(r.last_folder, s.last_folder), "Long folder names survive a settings round trip");
     CHECK(r.theme_mode == XTHEME_DARK && !r.esc_to_exit && r.update_check_interval_hours == 168 &&
           r.last_update_check_unix == 1700000456 &&
           r.has_win_placement && r.win_w == 1440 && r.win_h == 900 && r.win_maximized,
