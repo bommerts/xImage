@@ -3249,6 +3249,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 }
                 MSG queued;
                 while (PeekMessageW(&queued, hwnd, WM_APP_PREVIEW_READY, WM_APP_PREVIEW_READY, PM_REMOVE)) {
+                    /* WM_QUIT bypasses the filter. WM_DESTROY posts it again after cleanup. */
+                    if (queued.message != WM_APP_PREVIEW_READY || !queued.lParam) continue;
                     PreviewLoadResult *res = (PreviewLoadResult *)queued.lParam;
                     ximg_free(res->img);
                     ximg_free_animation(res->anim, res->anim_count);

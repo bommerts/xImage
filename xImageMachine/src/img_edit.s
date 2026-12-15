@@ -1,0 +1,5960 @@
+# xImageMachine | Windows x64
+# Filtered resampling, lighting, curves, retouching, special effects and annotations.
+# Local jumps use labels so the assembler can choose 8-bit or 32-bit offsets.
+
+    .def @feat.00; .scl 3; .type 0; .endef
+    .globl @feat.00
+@feat.00 = 0
+    .file "img_edit.s"
+
+# xedit_resample_name(alg)
+    .def xedit_resample_name; .scl 2; .type 32; .endef
+    .text
+    .globl xedit_resample_name
+    .p2align 2
+xedit_resample_name:
+    .byte 0x83,0xf9,0x0a                       # cmp ecx, 10
+    jbe .LBB0_2
+    .byte 0x48,0x8d,0x05 ; .long W_Lanczos3_Sharpest_190a1cbc-.-4 # lea rax, [rip + W_Lanczos3_Sharpest_190a1cbc]
+    .byte 0xc3                                 # ret
+.LBB0_2:
+    .byte 0x89,0xc8                            # mov eax, ecx
+    .byte 0x48,0x8d,0x0d ; .long xedit_resample_name.names-.-4 # lea rcx, [rip + xedit_resample_name.names]
+    .byte 0x48,0x8b,0x04,0xc1                  # mov rax, qword ptr [rcx + 8*rax]
+    .byte 0xc3                                 # ret
+
+# xedit_resize(src, dst_w, dst_h, alg)
+    .def xedit_resize; .scl 2; .type 32; .endef
+    .globl __real@3fe0000000000000
+
+    .section .rdata,"dr",discard,__real@3fe0000000000000
+    .p2align 3, 0x0
+__real@3fe0000000000000:
+    .quad 0x3fe0000000000000              # double 0.5
+    .globl __real@3ff0000000000000
+
+    .section .rdata,"dr",discard,__real@3ff0000000000000
+    .p2align 3, 0x0
+__real@3ff0000000000000:
+    .quad 0x3ff0000000000000              # double 1
+    .globl __xmm@00000000000000004530000043300000
+
+    .section .rdata,"dr",discard,__xmm@00000000000000004530000043300000
+    .p2align 4, 0x0
+__xmm@00000000000000004530000043300000:
+    .long 1127219200                      # 0x43300000
+    .long 1160773632                      # 0x45300000
+    .long 0                               # 0x0
+    .long 0                               # 0x0
+    .globl __xmm@45300000000000004330000000000000
+
+    .section .rdata,"dr",discard,__xmm@45300000000000004330000000000000
+    .p2align 4, 0x0
+__xmm@45300000000000004330000000000000:
+    .quad 0x4330000000000000              # double 4503599627370496
+    .quad 0x4530000000000000              # double 1.9342813113834067E+25
+    .globl __real@bfe0000000000000
+
+    .section .rdata,"dr",discard,__real@bfe0000000000000
+    .p2align 3, 0x0
+__real@bfe0000000000000:
+    .quad 0xbfe0000000000000              # double -0.5
+    .globl __xmm@7fffffffffffffff7fffffffffffffff
+
+    .section .rdata,"dr",discard,__xmm@7fffffffffffffff7fffffffffffffff
+    .p2align 4, 0x0
+__xmm@7fffffffffffffff7fffffffffffffff:
+    .quad 0x7fffffffffffffff              # double NaN
+    .quad 0x7fffffffffffffff              # double NaN
+    .globl __real@3e112e0be826d695
+
+    .section .rdata,"dr",discard,__real@3e112e0be826d695
+    .p2align 3, 0x0
+__real@3e112e0be826d695:
+    .quad 0x3e112e0be826d695              # double 1.0000000000000001E-9
+    .globl __real@406fe00000000000
+
+    .section .rdata,"dr",discard,__real@406fe00000000000
+    .p2align 3, 0x0
+__real@406fe00000000000:
+    .quad 0x406fe00000000000              # double 255
+    .text
+    .globl xedit_resize
+    .p2align 2
+xedit_resize:
+    .seh_proc xedit_resize
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xf8,0x00,0x00,0x00   # sub rsp, 248
+    .seh_stackalloc 248
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xe0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 224], xmm15
+    .seh_savexmm xmm15, 224
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xd0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 208], xmm14
+    .seh_savexmm xmm14, 208
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm13
+    .seh_savexmm xmm13, 192
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0xb0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 176], xmm12
+    .seh_savexmm xmm12, 176
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm11
+    .seh_savexmm xmm11, 160
+    .byte 0x66,0x44,0x0f,0x7f,0x94,0x24,0x90,0x00,0x00,0x00 # movdqa xmmword ptr [rsp + 144], xmm10
+    .seh_savexmm xmm10, 144
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm9
+    .seh_savexmm xmm9, 128
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x70   # movapd xmmword ptr [rsp + 112], xmm8
+    .seh_savexmm xmm8, 112
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x60        # movapd xmmword ptr [rsp + 96], xmm7
+    .seh_savexmm xmm7, 96
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm6
+    .seh_savexmm xmm6, 80
+    .seh_endprologue
+    .byte 0x49,0x89,0xcf                       # mov r15, rcx
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x85,0xd2                            # test edx, edx
+    .byte 0x0f,0x9e,0xc1                       # setle cl
+    .byte 0x44,0x89,0x44,0x24,0x28             # mov dword ptr [rsp + 40], r8d
+    .byte 0x45,0x85,0xc0                       # test r8d, r8d
+    .byte 0x41,0x0f,0x9e,0xc0                  # setle r8b
+    .byte 0x41,0x08,0xc8                       # or r8b, cl
+    .byte 0x41,0x08,0xc0                       # or r8b, al
+    je .LBB1_1
+.LBB1_6:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB1_7:
+    .byte 0x0f,0x28,0x74,0x24,0x50             # movaps xmm6, xmmword ptr [rsp + 80]
+    .byte 0x0f,0x28,0x7c,0x24,0x60             # movaps xmm7, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x70        # movaps xmm8, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x80,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x90,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xc0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xe0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 224]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xf8,0x00,0x00,0x00   # add rsp, 248
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB1_1:
+    .byte 0x44,0x89,0xcb                       # mov ebx, r9d
+    .byte 0x41,0x39,0x17                       # cmp dword ptr [r15], edx
+    jne .LBB1_3
+    .byte 0x8b,0x44,0x24,0x28                  # mov eax, dword ptr [rsp + 40]
+    .byte 0x41,0x39,0x47,0x04                  # cmp dword ptr [r15 + 4], eax
+    jne .LBB1_3
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x0f,0x28,0x74,0x24,0x50             # movaps xmm6, xmmword ptr [rsp + 80]
+    .byte 0x0f,0x28,0x7c,0x24,0x60             # movaps xmm7, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x70        # movaps xmm8, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x80,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x90,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xc0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xe0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 224]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xf8,0x00,0x00,0x00   # add rsp, 248
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xe9 ; .long ximg_clone-.-4          # jmp ximg_clone
+.LBB1_3:
+    .byte 0x83,0xfb,0x0a                       # cmp ebx, 10
+    jne .LBB1_4
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x44,0x8b,0x44,0x24,0x28             # mov r8d, dword ptr [rsp + 40]
+    .byte 0x0f,0x28,0x74,0x24,0x50             # movaps xmm6, xmmword ptr [rsp + 80]
+    .byte 0x0f,0x28,0x7c,0x24,0x60             # movaps xmm7, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x70        # movaps xmm8, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x80,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x90,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xc0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xe0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 224]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xf8,0x00,0x00,0x00   # add rsp, 248
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xe9 ; .long machine_nearest-.-4     # jmp machine_nearest
+.LBB1_4:
+    .byte 0x41,0x8b,0x47,0x04                  # mov eax, dword ptr [r15 + 4]
+    .byte 0x89,0xd1                            # mov ecx, edx
+    .byte 0x89,0xd5                            # mov ebp, edx
+    .byte 0x89,0xc2                            # mov edx, eax
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x49,0x89,0xc6                       # mov r14, rax
+    .byte 0x89,0xee                            # mov esi, ebp
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x8b,0x54,0x24,0x28                  # mov edx, dword ptr [rsp + 40]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0x4d,0x85,0xf6                       # test r14, r14
+    .byte 0x0f,0x95,0xc0                       # setne al
+    .byte 0x48,0x85,0xff                       # test rdi, rdi
+    .byte 0x0f,0x95,0xc1                       # setne cl
+    .byte 0x84,0xc8                            # test al, cl
+    je .LBB1_5
+    .byte 0x4c,0x89,0x74,0x24,0x38             # mov qword ptr [rsp + 56], r14
+    .byte 0xf2,0x44,0x0f,0x10,0x25 ; .long __real@3fe0000000000000-.-4 # movsd xmm12, qword ptr [rip + 0.5]
+    .byte 0x66,0x41,0x0f,0x28,0xf4             # movapd xmm6, xmm12
+    .byte 0x83,0xfb,0x08                       # cmp ebx, 8
+    ja .LBB1_10
+    .byte 0x89,0xd8                            # mov eax, ebx
+    .byte 0x48,0x8d,0x0d ; .long .Lswitch.table.xedit_resize-.-4 # lea rcx, [rip + .Lswitch.table.xedit_resize]
+    .byte 0xf2,0x0f,0x10,0x34,0xc1             # movsd xmm6, qword ptr [rcx + 8*rax]
+.LBB1_10:
+    .byte 0x48,0x89,0x7c,0x24,0x40             # mov qword ptr [rsp + 64], rdi
+    .byte 0xf2,0x45,0x0f,0x2a,0x2f             # cvtsi2sd xmm13, dword ptr [r15]
+    .byte 0xf2,0x0f,0x2a,0xc6                  # cvtsi2sd xmm0, esi
+    .byte 0xf2,0x44,0x0f,0x5e,0xe8             # divsd xmm13, xmm0
+    .byte 0x66,0x45,0x0f,0x28,0xf5             # movapd xmm14, xmm13
+    .byte 0xf2,0x44,0x0f,0x5f,0x35 ; .long __real@3ff0000000000000-.-4 # maxsd xmm14, qword ptr [rip + 1]
+    .byte 0x66,0x44,0x0f,0x28,0xfe             # movapd xmm15, xmm6
+    .byte 0xf2,0x45,0x0f,0x59,0xfe             # mulsd xmm15, xmm14
+    .byte 0x89,0xf0                            # mov eax, esi
+    .byte 0x48,0x89,0x44,0x24,0x48             # mov qword ptr [rsp + 72], rax
+    .byte 0x31,0xed                            # xor ebp, ebp
+    .byte 0x66,0x45,0x0f,0xef,0xd2             # pxor xmm10, xmm10
+    .byte 0x66,0x0f,0x57,0xff                  # xorpd xmm7, xmm7
+    .byte 0xf2,0x44,0x0f,0x10,0x1d ; .long __real@406fe00000000000-.-4 # movsd xmm11, qword ptr [rip + 255]
+    .byte 0x31,0xc0                            # xor eax, eax
+    jmp .LBB1_11
+    .p2align 4
+.LBB1_21:
+    .byte 0x4c,0x89,0xe1                       # mov rcx, r12
+    .byte 0xe8 ; .long free-.-4                # call free
+    .byte 0x48,0x8b,0x44,0x24,0x30             # mov rax, qword ptr [rsp + 48]
+    .byte 0x48,0xff,0xc0                       # inc rax
+    .byte 0x48,0x3b,0x44,0x24,0x48             # cmp rax, qword ptr [rsp + 72]
+    je .LBB1_22
+.LBB1_11:  # loop
+    .byte 0x48,0x89,0x44,0x24,0x30             # mov qword ptr [rsp + 48], rax
+    .byte 0x66,0x48,0x0f,0x6e,0xc0             # movq xmm0, rax
+    .byte 0x66,0x0f,0x62,0x05 ; .long __xmm@00000000000000004530000043300000-.-4 # punpckldq xmm0, xmmword ptr [rip + __xmm@00000000000000004530000043300000]
+    .byte 0x66,0x0f,0x5c,0x05 ; .long __xmm@45300000000000004330000000000000-.-4 # subpd xmm0, xmmword ptr [rip + __xmm@45300000000000004330000000000000]
+    .byte 0x66,0x44,0x0f,0x28,0xc0             # movapd xmm8, xmm0
+    .byte 0x66,0x44,0x0f,0x15,0xc0             # unpckhpd xmm8, xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xc0             # addsd xmm8, xmm0
+    .byte 0xf2,0x45,0x0f,0x58,0xc4             # addsd xmm8, xmm12
+    .byte 0xf2,0x45,0x0f,0x59,0xc5             # mulsd xmm8, xmm13
+    .byte 0xf2,0x44,0x0f,0x58,0x05 ; .long __real@bfe0000000000000-.-4 # addsd xmm8, qword ptr [rip + -0.5]
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xf2,0x41,0x0f,0x5c,0xc7             # subsd xmm0, xmm15
+    .byte 0xe8 ; .long floor-.-4               # call floor
+    .byte 0xf2,0x0f,0x2c,0xf8                  # cvttsd2si edi, xmm0
+    .byte 0x66,0x41,0x0f,0x28,0xc7             # movapd xmm0, xmm15
+    .byte 0xf2,0x41,0x0f,0x58,0xc0             # addsd xmm0, xmm8
+    .byte 0xe8 ; .long ceil-.-4                # call ceil
+    .byte 0xf2,0x44,0x0f,0x2c,0xf0             # cvttsd2si r14d, xmm0
+    .byte 0x41,0x29,0xfe                       # sub r14d, edi
+    .byte 0x41,0x8d,0x46,0x01                  # lea eax, [r14 + 1]
+    .byte 0x48,0x63,0xf0                       # movsxd rsi, eax
+    .byte 0x48,0x8d,0x0c,0xf5,0x00,0x00,0x00,0x00 # lea rcx, [8*rsi]
+    .byte 0xe8 ; .long malloc-.-4              # call malloc
+    .byte 0x49,0x89,0xc4                       # mov r12, rax
+    .byte 0x89,0xf6                            # mov esi, esi
+    .byte 0x89,0xff                            # mov edi, edi
+    .byte 0x66,0x45,0x0f,0x57,0xc9             # xorpd xmm9, xmm9
+    .byte 0x41,0x81,0xfe,0xfe,0xff,0xff,0x7f   # cmp r14d, 2147483646
+    ja .LBB1_14
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    .p2align 4
+.LBB1_13:                               .byte 0x42,0x8d,0x04,0x2f                  # lea eax, [rdi + r13]
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x28,0xc8             # movapd xmm1, xmm8
+    .byte 0xf2,0x0f,0x5c,0xc8                  # subsd xmm1, xmm0
+    .byte 0xf2,0x41,0x0f,0x5e,0xce             # divsd xmm1, xmm14
+    .byte 0x89,0xd9                            # mov ecx, ebx
+    .byte 0xe8 ; .long filter_eval-.-4         # call filter_eval
+    .byte 0xf2,0x43,0x0f,0x11,0x04,0xec        # movsd qword ptr [r12 + 8*r13], xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xc8             # addsd xmm9, xmm0
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x4c,0x39,0xee                       # cmp rsi, r13
+    jne .LBB1_13
+.LBB1_14:
+    .byte 0x66,0x41,0x0f,0x28,0xc1             # movapd xmm0, xmm9
+    .byte 0x66,0x0f,0x54,0x05 ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm0, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0xf2,0x0f,0xc2,0x05 ; .long __real@3e112e0be826d695-.-5 ; .byte 0x01 # cmpltsd xmm0, qword ptr [rip + 1e-09]
+    .byte 0x45,0x8b,0x6f,0x04                  # mov r13d, dword ptr [r15 + 4]
+    .byte 0x45,0x85,0xed                       # test r13d, r13d
+    jle .LBB1_21
+    .byte 0x66,0x0f,0x28,0xc8                  # movapd xmm1, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3ff0000000000000-.-4 # movsd xmm2, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x54,0xca                  # andpd xmm1, xmm2
+    .byte 0x66,0x41,0x0f,0x55,0xc1             # andnpd xmm0, xmm9
+    .byte 0x66,0x0f,0x56,0xc1                  # orpd xmm0, xmm1
+    .byte 0x48,0x8b,0x44,0x24,0x30             # mov rax, qword ptr [rsp + 48]
+    .byte 0x8d,0x04,0x85,0x00,0x00,0x00,0x00   # lea eax, [4*rax]
+    .byte 0x48,0x98                            # cdqe
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    jmp .LBB1_16
+    .p2align 4
+.LBB1_42:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_45:
+    .byte 0x44,0x88,0x44,0x02,0x03             # mov byte ptr [rdx + rax + 3], r8b
+    .byte 0xff,0xc1                            # inc ecx
+    .byte 0x45,0x8b,0x6f,0x04                  # mov r13d, dword ptr [r15 + 4]
+    .byte 0x44,0x39,0xe9                       # cmp ecx, r13d
+    jge .LBB1_21
+.LBB1_16:                               .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .byte 0x41,0x81,0xfe,0xfe,0xff,0xff,0x7f   # cmp r14d, 2147483646
+    ja .LBB1_19
+    .byte 0x41,0x8b,0x57,0x08                  # mov edx, dword ptr [r15 + 8]
+    .byte 0x0f,0xaf,0xd1                       # imul edx, ecx
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x49,0x03,0x57,0x10                  # add rdx, qword ptr [r15 + 16]
+    .byte 0x45,0x8b,0x07                       # mov r8d, dword ptr [r15]
+    .byte 0x41,0xff,0xc8                       # dec r8d
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .p2align 4
+.LBB1_18:                               .byte 0x46,0x8d,0x14,0x0f                  # lea r10d, [rdi + r9]
+    .byte 0x45,0x39,0xc2                       # cmp r10d, r8d
+    .byte 0x45,0x89,0xc3                       # mov r11d, r8d
+    .byte 0x45,0x0f,0x4c,0xda                  # cmovl r11d, r10d
+    .byte 0x41,0xc1,0xe3,0x02                  # shl r11d, 2
+    .byte 0x45,0x85,0xd2                       # test r10d, r10d
+    .byte 0x44,0x0f,0x48,0xdd                  # cmovs r11d, ebp
+    .byte 0x4d,0x63,0xd3                       # movsxd r10, r11d
+    .byte 0x66,0x42,0x0f,0x6e,0x1c,0x12        # movd xmm3, dword ptr [rdx + r10]
+    .byte 0x66,0x41,0x0f,0x60,0xda             # punpcklbw xmm3, xmm10
+    .byte 0x66,0x41,0x0f,0x61,0xda             # punpcklwd xmm3, xmm10
+    .byte 0x66,0x0f,0x70,0xe3,0xee             # pshufd xmm4, xmm3, 238
+    .byte 0xf3,0x0f,0xe6,0xe4                  # cvtdq2pd xmm4, xmm4
+    .byte 0xf3,0x0f,0xe6,0xdb                  # cvtdq2pd xmm3, xmm3
+    .byte 0xf2,0x43,0x0f,0x10,0x2c,0xcc        # movsd xmm5, qword ptr [r12 + 8*r9]
+    .byte 0x66,0x0f,0x14,0xed                  # unpcklpd xmm5, xmm5
+    .byte 0x66,0x0f,0x59,0xdd                  # mulpd xmm3, xmm5
+    .byte 0x66,0x0f,0x58,0xd3                  # addpd xmm2, xmm3
+    .byte 0x66,0x0f,0x59,0xec                  # mulpd xmm5, xmm4
+    .byte 0x66,0x0f,0x58,0xcd                  # addpd xmm1, xmm5
+    .byte 0x49,0xff,0xc1                       # inc r9
+    .byte 0x4c,0x39,0xce                       # cmp rsi, r9
+    jne .LBB1_18
+.LBB1_19:
+    .byte 0x66,0x0f,0x28,0xda                  # movapd xmm3, xmm2
+    .byte 0xf2,0x0f,0x5e,0xd8                  # divsd xmm3, xmm0
+    .byte 0x66,0x0f,0x2e,0xfb                  # ucomisd xmm7, xmm3
+    jae .LBB1_20
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xdb             # ucomisd xmm3, xmm11
+    jae .LBB1_33
+    .byte 0xf2,0x41,0x0f,0x58,0xdc             # addsd xmm3, xmm12
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB1_33
+    .p2align 4
+.LBB1_20:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_33:
+    .byte 0x4c,0x8b,0x4c,0x24,0x38             # mov r9, qword ptr [rsp + 56]
+    .byte 0x41,0x8b,0x51,0x08                  # mov edx, dword ptr [r9 + 8]
+    .byte 0x0f,0xaf,0xd1                       # imul edx, ecx
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x49,0x03,0x51,0x10                  # add rdx, qword ptr [r9 + 16]
+    .byte 0x44,0x88,0x04,0x02                  # mov byte ptr [rdx + rax], r8b
+    .byte 0x66,0x0f,0x15,0xd2                  # unpckhpd xmm2, xmm2
+    .byte 0xf2,0x0f,0x5e,0xd0                  # divsd xmm2, xmm0
+    .byte 0x66,0x0f,0x2e,0xfa                  # ucomisd xmm7, xmm2
+    jae .LBB1_34
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd3             # ucomisd xmm2, xmm11
+    jae .LBB1_37
+    .byte 0xf2,0x41,0x0f,0x58,0xd4             # addsd xmm2, xmm12
+    .byte 0xf2,0x44,0x0f,0x2c,0xc2             # cvttsd2si r8d, xmm2
+    jmp .LBB1_37
+    .p2align 4
+.LBB1_34:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_37:
+    .byte 0x44,0x88,0x44,0x02,0x01             # mov byte ptr [rdx + rax + 1], r8b
+    .byte 0x66,0x0f,0x28,0xd1                  # movapd xmm2, xmm1
+    .byte 0xf2,0x0f,0x5e,0xd0                  # divsd xmm2, xmm0
+    .byte 0x66,0x0f,0x2e,0xfa                  # ucomisd xmm7, xmm2
+    jae .LBB1_38
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd3             # ucomisd xmm2, xmm11
+    jae .LBB1_41
+    .byte 0xf2,0x41,0x0f,0x58,0xd4             # addsd xmm2, xmm12
+    .byte 0xf2,0x44,0x0f,0x2c,0xc2             # cvttsd2si r8d, xmm2
+    jmp .LBB1_41
+    .p2align 4
+.LBB1_38:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_41:
+    .byte 0x44,0x88,0x44,0x02,0x02             # mov byte ptr [rdx + rax + 2], r8b
+    .byte 0x66,0x0f,0x15,0xc9                  # unpckhpd xmm1, xmm1
+    .byte 0xf2,0x0f,0x5e,0xc8                  # divsd xmm1, xmm0
+    .byte 0x66,0x0f,0x2e,0xf9                  # ucomisd xmm7, xmm1
+    jae .LBB1_42
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xcb             # ucomisd xmm1, xmm11
+    jae .LBB1_45
+    .byte 0xf2,0x41,0x0f,0x58,0xcc             # addsd xmm1, xmm12
+    .byte 0xf2,0x44,0x0f,0x2c,0xc1             # cvttsd2si r8d, xmm1
+    jmp .LBB1_45
+.LBB1_5:
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x89,0xf9                       # mov rcx, rdi
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    jmp .LBB1_6
+.LBB1_22:
+    .byte 0x45,0x0f,0x57,0xd2                  # xorps xmm10, xmm10
+    .byte 0xf2,0x45,0x0f,0x2a,0xd5             # cvtsi2sd xmm10, r13d
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0x44,0x24,0x28        # cvtsi2sd xmm0, dword ptr [rsp + 40]
+    .byte 0xf2,0x44,0x0f,0x5e,0xd0             # divsd xmm10, xmm0
+    .byte 0x66,0x45,0x0f,0x28,0xe2             # movapd xmm12, xmm10
+    .byte 0xf2,0x44,0x0f,0x5f,0x25 ; .long __real@3ff0000000000000-.-4 # maxsd xmm12, qword ptr [rip + 1]
+    .byte 0xf2,0x41,0x0f,0x59,0xf4             # mulsd xmm6, xmm12
+    .byte 0x31,0xf6                            # xor esi, esi
+    .byte 0x66,0x0f,0x57,0xff                  # xorpd xmm7, xmm7
+    .byte 0xf2,0x44,0x0f,0x10,0x2d ; .long __real@3fe0000000000000-.-4 # movsd xmm13, qword ptr [rip + 0.5]
+    .byte 0x66,0x45,0x0f,0x57,0xf6             # xorpd xmm14, xmm14
+    .byte 0x66,0x45,0x0f,0x57,0xc9             # xorpd xmm9, xmm9
+    .byte 0xc7,0x44,0x24,0x2c,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 44], 0
+    jmp .LBB1_23
+    .p2align 4
+.LBB1_46:
+    .byte 0x4c,0x89,0xe1                       # mov rcx, r12
+    .byte 0xe8 ; .long free-.-4                # call free
+    .byte 0xf2,0x44,0x0f,0x58,0x0d ; .long __real@3ff0000000000000-.-4 # addsd xmm9, qword ptr [rip + 1]
+    .byte 0x8b,0x44,0x24,0x2c                  # mov eax, dword ptr [rsp + 44]
+    .byte 0xff,0xc0                            # inc eax
+    .byte 0x89,0x44,0x24,0x2c                  # mov dword ptr [rsp + 44], eax
+    .byte 0x3b,0x44,0x24,0x28                  # cmp eax, dword ptr [rsp + 40]
+    je .LBB1_47
+.LBB1_23:  # loop
+    .byte 0x66,0x45,0x0f,0x28,0xc1             # movapd xmm8, xmm9
+    .byte 0xf2,0x45,0x0f,0x58,0xc5             # addsd xmm8, xmm13
+    .byte 0xf2,0x45,0x0f,0x59,0xc2             # mulsd xmm8, xmm10
+    .byte 0xf2,0x44,0x0f,0x58,0x05 ; .long __real@bfe0000000000000-.-4 # addsd xmm8, qword ptr [rip + -0.5]
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xf2,0x0f,0x5c,0xc6                  # subsd xmm0, xmm6
+    .byte 0xe8 ; .long floor-.-4               # call floor
+    .byte 0xf2,0x0f,0x2c,0xf8                  # cvttsd2si edi, xmm0
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xf2,0x41,0x0f,0x58,0xc0             # addsd xmm0, xmm8
+    .byte 0xe8 ; .long ceil-.-4                # call ceil
+    .byte 0xf2,0x44,0x0f,0x2c,0xf0             # cvttsd2si r14d, xmm0
+    .byte 0x41,0x29,0xfe                       # sub r14d, edi
+    .byte 0x41,0x8d,0x46,0x01                  # lea eax, [r14 + 1]
+    .byte 0x4c,0x63,0xe8                       # movsxd r13, eax
+    .byte 0x4a,0x8d,0x0c,0xed,0x00,0x00,0x00,0x00 # lea rcx, [8*r13]
+    .byte 0xe8 ; .long malloc-.-4              # call malloc
+    .byte 0x49,0x89,0xc4                       # mov r12, rax
+    .byte 0x44,0x89,0xed                       # mov ebp, r13d
+    .byte 0x89,0xff                            # mov edi, edi
+    .byte 0x66,0x45,0x0f,0x57,0xff             # xorpd xmm15, xmm15
+    .byte 0x41,0x81,0xfe,0xfe,0xff,0xff,0x7f   # cmp r14d, 2147483646
+    ja .LBB1_26
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    .p2align 4
+.LBB1_25:                               .byte 0x42,0x8d,0x04,0x2f                  # lea eax, [rdi + r13]
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x28,0xc8             # movapd xmm1, xmm8
+    .byte 0xf2,0x0f,0x5c,0xc8                  # subsd xmm1, xmm0
+    .byte 0xf2,0x41,0x0f,0x5e,0xcc             # divsd xmm1, xmm12
+    .byte 0x89,0xd9                            # mov ecx, ebx
+    .byte 0xe8 ; .long filter_eval-.-4         # call filter_eval
+    .byte 0xf2,0x43,0x0f,0x11,0x04,0xec        # movsd qword ptr [r12 + 8*r13], xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xf8             # addsd xmm15, xmm0
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x4c,0x39,0xed                       # cmp rbp, r13
+    jne .LBB1_25
+.LBB1_26:
+    .byte 0x66,0x41,0x0f,0x28,0xc7             # movapd xmm0, xmm15
+    .byte 0x66,0x0f,0x54,0x05 ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm0, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0xf2,0x0f,0xc2,0x05 ; .long __real@3e112e0be826d695-.-5 ; .byte 0x01 # cmpltsd xmm0, qword ptr [rip + 1e-09]
+    .byte 0x66,0x0f,0x28,0xc8                  # movapd xmm1, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3ff0000000000000-.-4 # movsd xmm2, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x54,0xca                  # andpd xmm1, xmm2
+    .byte 0x66,0x41,0x0f,0x55,0xc7             # andnpd xmm0, xmm15
+    .byte 0x66,0x0f,0x56,0xc1                  # orpd xmm0, xmm1
+    .byte 0x48,0x8b,0x4c,0x24,0x40             # mov rcx, qword ptr [rsp + 64]
+    .byte 0x8b,0x41,0x08                       # mov eax, dword ptr [rcx + 8]
+    .byte 0x0f,0xaf,0x44,0x24,0x2c             # imul eax, dword ptr [rsp + 44]
+    .byte 0x48,0x98                            # cdqe
+    .byte 0x48,0x03,0x41,0x10                  # add rax, qword ptr [rcx + 16]
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0x4c,0x89,0x74,0x24,0x30             # mov qword ptr [rsp + 48], r14
+    jmp .LBB1_27
+    .p2align 4
+.LBB1_59:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_62:
+    .byte 0x44,0x88,0x44,0x10,0x03             # mov byte ptr [rax + rdx + 3], r8b
+    .byte 0x48,0xff,0xc1                       # inc rcx
+    .byte 0x48,0x3b,0x4c,0x24,0x48             # cmp rcx, qword ptr [rsp + 72]
+    je .LBB1_46
+.LBB1_27:                               .byte 0x41,0x81,0xfe,0xff,0xff,0xff,0x7f   # cmp r14d, 2147483647
+    jae .LBB1_28
+    .byte 0x4c,0x89,0xfa                       # mov rdx, r15
+    .byte 0x41,0x89,0xdf                       # mov r15d, ebx
+    .byte 0x49,0x89,0xd6                       # mov r14, rdx
+    .byte 0x8b,0x5a,0x04                       # mov ebx, dword ptr [rdx + 4]
+    .byte 0xff,0xcb                            # dec ebx
+    .byte 0x4c,0x8b,0x44,0x24,0x38             # mov r8, qword ptr [rsp + 56]
+    .byte 0x45,0x8b,0x48,0x08                  # mov r9d, dword ptr [r8 + 8]
+    .byte 0x8d,0x14,0x8d,0x00,0x00,0x00,0x00   # lea edx, [4*rcx]
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x4d,0x8b,0x50,0x10                  # mov r10, qword ptr [r8 + 16]
+    .byte 0x49,0x01,0xd2                       # add r10, rdx
+    .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0x45,0x31,0xdb                       # xor r11d, r11d
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .p2align 4
+.LBB1_64:                               .byte 0x46,0x8d,0x2c,0x1f                  # lea r13d, [rdi + r11]
+    .byte 0x41,0x39,0xdd                       # cmp r13d, ebx
+    .byte 0x41,0x89,0xd8                       # mov r8d, ebx
+    .byte 0x45,0x0f,0x4c,0xc5                  # cmovl r8d, r13d
+    .byte 0x45,0x85,0xed                       # test r13d, r13d
+    .byte 0x44,0x0f,0x48,0xc6                  # cmovs r8d, esi
+    .byte 0x45,0x0f,0xaf,0xc1                  # imul r8d, r9d
+    .byte 0x4d,0x63,0xc0                       # movsxd r8, r8d
+    .byte 0x66,0x43,0x0f,0x6e,0x1c,0x02        # movd xmm3, dword ptr [r10 + r8]
+    .byte 0x66,0x41,0x0f,0x60,0xde             # punpcklbw xmm3, xmm14
+    .byte 0x66,0x41,0x0f,0x61,0xde             # punpcklwd xmm3, xmm14
+    .byte 0x66,0x0f,0x70,0xe3,0xee             # pshufd xmm4, xmm3, 238
+    .byte 0xf3,0x0f,0xe6,0xe4                  # cvtdq2pd xmm4, xmm4
+    .byte 0xf3,0x0f,0xe6,0xdb                  # cvtdq2pd xmm3, xmm3
+    .byte 0xf2,0x43,0x0f,0x10,0x2c,0xdc        # movsd xmm5, qword ptr [r12 + 8*r11]
+    .byte 0x66,0x0f,0x14,0xed                  # unpcklpd xmm5, xmm5
+    .byte 0x66,0x0f,0x59,0xdd                  # mulpd xmm3, xmm5
+    .byte 0x66,0x0f,0x58,0xd3                  # addpd xmm2, xmm3
+    .byte 0x66,0x0f,0x59,0xec                  # mulpd xmm5, xmm4
+    .byte 0x66,0x0f,0x58,0xcd                  # addpd xmm1, xmm5
+    .byte 0x49,0xff,0xc3                       # inc r11
+    .byte 0x4c,0x39,0xdd                       # cmp rbp, r11
+    jne .LBB1_64
+    .byte 0x44,0x89,0xfb                       # mov ebx, r15d
+    .byte 0x4d,0x89,0xf7                       # mov r15, r14
+    .byte 0x4c,0x8b,0x74,0x24,0x30             # mov r14, qword ptr [rsp + 48]
+    jmp .LBB1_29
+    .p2align 4
+.LBB1_28:
+    .byte 0x8d,0x14,0x8d,0x00,0x00,0x00,0x00   # lea edx, [4*rcx]
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+.LBB1_29:
+    .byte 0x66,0x0f,0x28,0xda                  # movapd xmm3, xmm2
+    .byte 0xf2,0x0f,0x5e,0xd8                  # divsd xmm3, xmm0
+    .byte 0x66,0x0f,0x2e,0xfb                  # ucomisd xmm7, xmm3
+    jae .LBB1_30
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xdb             # ucomisd xmm3, xmm11
+    jae .LBB1_50
+    .byte 0xf2,0x41,0x0f,0x58,0xdd             # addsd xmm3, xmm13
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB1_50
+    .p2align 4
+.LBB1_30:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_50:
+    .byte 0x44,0x88,0x04,0x10                  # mov byte ptr [rax + rdx], r8b
+    .byte 0x66,0x0f,0x15,0xd2                  # unpckhpd xmm2, xmm2
+    .byte 0xf2,0x0f,0x5e,0xd0                  # divsd xmm2, xmm0
+    .byte 0x66,0x0f,0x2e,0xfa                  # ucomisd xmm7, xmm2
+    jae .LBB1_51
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd3             # ucomisd xmm2, xmm11
+    jae .LBB1_54
+    .byte 0xf2,0x41,0x0f,0x58,0xd5             # addsd xmm2, xmm13
+    .byte 0xf2,0x44,0x0f,0x2c,0xc2             # cvttsd2si r8d, xmm2
+    jmp .LBB1_54
+    .p2align 4
+.LBB1_51:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_54:
+    .byte 0x44,0x88,0x44,0x10,0x01             # mov byte ptr [rax + rdx + 1], r8b
+    .byte 0x66,0x0f,0x28,0xd1                  # movapd xmm2, xmm1
+    .byte 0xf2,0x0f,0x5e,0xd0                  # divsd xmm2, xmm0
+    .byte 0x66,0x0f,0x2e,0xfa                  # ucomisd xmm7, xmm2
+    jae .LBB1_55
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd3             # ucomisd xmm2, xmm11
+    jae .LBB1_58
+    .byte 0xf2,0x41,0x0f,0x58,0xd5             # addsd xmm2, xmm13
+    .byte 0xf2,0x44,0x0f,0x2c,0xc2             # cvttsd2si r8d, xmm2
+    jmp .LBB1_58
+    .p2align 4
+.LBB1_55:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB1_58:
+    .byte 0x44,0x88,0x44,0x10,0x02             # mov byte ptr [rax + rdx + 2], r8b
+    .byte 0x66,0x0f,0x15,0xc9                  # unpckhpd xmm1, xmm1
+    .byte 0xf2,0x0f,0x5e,0xc8                  # divsd xmm1, xmm0
+    .byte 0x66,0x0f,0x2e,0xf9                  # ucomisd xmm7, xmm1
+    jae .LBB1_59
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xcb             # ucomisd xmm1, xmm11
+    jae .LBB1_62
+    .byte 0xf2,0x41,0x0f,0x58,0xcd             # addsd xmm1, xmm13
+    .byte 0xf2,0x44,0x0f,0x2c,0xc1             # cvttsd2si r8d, xmm1
+    jmp .LBB1_62
+.LBB1_47:
+    .byte 0x48,0x8b,0x4c,0x24,0x38             # mov rcx, qword ptr [rsp + 56]
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x8b,0x44,0x24,0x40             # mov rax, qword ptr [rsp + 64]
+    jmp .LBB1_7
+    .seh_endproc
+
+# filter_eval(alg, x)
+    .def filter_eval; .scl 3; .type 32; .endef
+    .globl __real@3ff8000000000000
+
+    .section .rdata,"dr",discard,__real@3ff8000000000000
+    .p2align 3, 0x0
+__real@3ff8000000000000:
+    .quad 0x3ff8000000000000              # double 1.5
+    .globl __real@bff8000000000000
+
+    .section .rdata,"dr",discard,__real@bff8000000000000
+    .p2align 3, 0x0
+__real@bff8000000000000:
+    .quad 0xbff8000000000000              # double -1.5
+    .globl __real@3fe8000000000000
+
+    .section .rdata,"dr",discard,__real@3fe8000000000000
+    .p2align 3, 0x0
+__real@3fe8000000000000:
+    .quad 0x3fe8000000000000              # double 0.75
+    .globl __real@c008000000000000
+
+    .section .rdata,"dr",discard,__real@c008000000000000
+    .p2align 3, 0x0
+__real@c008000000000000:
+    .quad 0xc008000000000000              # double -3
+    .globl __real@4000000000000000
+
+    .section .rdata,"dr",discard,__real@4000000000000000
+    .p2align 3, 0x0
+__real@4000000000000000:
+    .quad 0x4000000000000000              # double 2
+    .globl __real@4018000000000000
+
+    .section .rdata,"dr",discard,__real@4018000000000000
+    .p2align 3, 0x0
+__real@4018000000000000:
+    .quad 0x4018000000000000              # double 6
+    .globl __real@c028000000000000
+
+    .section .rdata,"dr",discard,__real@c028000000000000
+    .p2align 3, 0x0
+__real@c028000000000000:
+    .quad 0xc028000000000000              # double -12
+    .globl __real@4020000000000000
+
+    .section .rdata,"dr",discard,__real@4020000000000000
+    .p2align 3, 0x0
+__real@4020000000000000:
+    .quad 0x4020000000000000              # double 8
+    .globl __real@4008000000000000
+
+    .section .rdata,"dr",discard,__real@4008000000000000
+    .p2align 3, 0x0
+__real@4008000000000000:
+    .quad 0x4008000000000000              # double 3
+    .globl __real@c018000000000000
+
+    .section .rdata,"dr",discard,__real@c018000000000000
+    .p2align 3, 0x0
+__real@c018000000000000:
+    .quad 0xc018000000000000              # double -6
+    .globl __real@4010000000000000
+
+    .section .rdata,"dr",discard,__real@4010000000000000
+    .p2align 3, 0x0
+__real@4010000000000000:
+    .quad 0x4010000000000000              # double 4
+    .globl __real@c012000000000000
+
+    .section .rdata,"dr",discard,__real@c012000000000000
+    .p2align 3, 0x0
+__real@c012000000000000:
+    .quad 0xc012000000000000              # double -4.5
+    .globl __real@4036800000000000
+
+    .section .rdata,"dr",discard,__real@4036800000000000
+    .p2align 3, 0x0
+__real@4036800000000000:
+    .quad 0x4036800000000000              # double 22.5
+    .globl __real@c042000000000000
+
+    .section .rdata,"dr",discard,__real@c042000000000000
+    .p2align 3, 0x0
+__real@c042000000000000:
+    .quad 0xc042000000000000              # double -36
+    .globl __real@4032000000000000
+
+    .section .rdata,"dr",discard,__real@4032000000000000
+    .p2align 3, 0x0
+__real@4032000000000000:
+    .quad 0x4032000000000000              # double 18
+    .globl __real@401e000000000000
+
+    .section .rdata,"dr",discard,__real@401e000000000000
+    .p2align 3, 0x0
+__real@401e000000000000:
+    .quad 0x401e000000000000              # double 7.5
+    .globl __real@c02b000000000000
+
+    .section .rdata,"dr",discard,__real@c02b000000000000
+    .p2align 3, 0x0
+__real@c02b000000000000:
+    .quad 0xc02b000000000000              # double -13.5
+    .globl __real@402e000000000000
+
+    .section .rdata,"dr",discard,__real@402e000000000000
+    .p2align 3, 0x0
+__real@402e000000000000:
+    .quad 0x402e000000000000              # double 15
+    .globl __real@c038000000000000
+
+    .section .rdata,"dr",discard,__real@c038000000000000
+    .p2align 3, 0x0
+__real@c038000000000000:
+    .quad 0xc038000000000000              # double -24
+    .globl __real@4028000000000000
+
+    .section .rdata,"dr",discard,__real@4028000000000000
+    .p2align 3, 0x0
+__real@4028000000000000:
+    .quad 0x4028000000000000              # double 12
+    .globl __real@4022000000000000
+
+    .section .rdata,"dr",discard,__real@4022000000000000
+    .p2align 3, 0x0
+__real@4022000000000000:
+    .quad 0x4022000000000000              # double 9
+    .globl __real@c02e000000000000
+
+    .section .rdata,"dr",discard,__real@c02e000000000000
+    .p2align 3, 0x0
+__real@c02e000000000000:
+    .quad 0xc02e000000000000              # double -15
+    .globl __real@c002aaaaaaaaaaaa
+
+    .section .rdata,"dr",discard,__real@c002aaaaaaaaaaaa
+    .p2align 3, 0x0
+__real@c002aaaaaaaaaaaa:
+    .quad 0xc002aaaaaaaaaaaa              # double -2.333333333333333
+    .globl __real@c034000000000000
+
+    .section .rdata,"dr",discard,__real@c034000000000000
+    .p2align 3, 0x0
+__real@c034000000000000:
+    .quad 0xc034000000000000              # double -20
+    .globl __real@4025555555555555
+
+    .section .rdata,"dr",discard,__real@4025555555555555
+    .p2align 3, 0x0
+__real@4025555555555555:
+    .quad 0x4025555555555555              # double 10.666666666666666
+    .globl __real@401c000000000000
+
+    .section .rdata,"dr",discard,__real@401c000000000000
+    .p2align 3, 0x0
+__real@401c000000000000:
+    .quad 0x401c000000000000              # double 7
+    .globl __real@4015555555555555
+
+    .section .rdata,"dr",discard,__real@4015555555555555
+    .p2align 3, 0x0
+__real@4015555555555555:
+    .quad 0x4015555555555555              # double 5.333333333333333
+    .globl __real@400921fb54442d18
+
+    .section .rdata,"dr",discard,__real@400921fb54442d18
+    .p2align 3, 0x0
+__real@400921fb54442d18:
+    .quad 0x400921fb54442d18              # double 3.1415926535897931
+    .text
+    .p2align 2
+filter_eval:
+    .seh_proc filter_eval
+    .byte 0x48,0x83,0xec,0x58                  # sub rsp, 88
+    .seh_stackalloc 88
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x40   # movapd xmmword ptr [rsp + 64], xmm8
+    .seh_savexmm xmm8, 64
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x30        # movapd xmmword ptr [rsp + 48], xmm7
+    .seh_savexmm xmm7, 48
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x20        # movapd xmmword ptr [rsp + 32], xmm6
+    .seh_savexmm xmm6, 32
+    .seh_endprologue
+    .byte 0x66,0x0f,0x54,0x0d ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm1, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x83,0xf9,0x09                       # cmp ecx, 9
+    ja .LBB2_5
+    .byte 0x89,0xc8                            # mov eax, ecx
+    .byte 0x48,0x8d,0x0d ; .long .LJTI2_0-.-4  # lea rcx, [rip + .LJTI2_0]
+    .byte 0x48,0x63,0x04,0x81                  # movsxd rax, dword ptr [rcx + 4*rax]
+    .byte 0x48,0x01,0xc8                       # add rax, rcx
+    .byte 0xff,0xe0                            # jmp rax
+.LBB2_2:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4008000000000000-.-4 # movsd xmm2, qword ptr [rip + 3]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x10,0x3d ; .long __real@3e112e0be826d695-.-4 # movsd xmm7, qword ptr [rip + 1e-09]
+    .byte 0x66,0x0f,0x2e,0xf9                  # ucomisd xmm7, xmm1
+    jbe .LBB2_39
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    jmp .LBB2_40
+.LBB2_5:
+    .byte 0xf2,0x0f,0xc2,0x0d ; .long __real@3fe0000000000000-.-5 ; .byte 0x02 # cmplesd xmm1, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x54,0xc1                  # andpd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_6:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_23
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@4022000000000000-.-4 # movsd xmm0, qword ptr [rip + 9]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@c02e000000000000-.-4 # movsd xmm2, qword ptr [rip + -15]
+    jmp .LBB2_18
+.LBB2_8:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fe0000000000000-.-4 # movsd xmm0, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_25
+    .byte 0xf2,0x0f,0x59,0xc9                  # mulsd xmm1, xmm1
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fe8000000000000-.-4 # movsd xmm0, qword ptr [rip + 0.75]
+    .byte 0xf2,0x0f,0x5c,0xc1                  # subsd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_10:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4000000000000000-.-4 # movsd xmm2, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3e112e0be826d695-.-4 # movsd xmm0, qword ptr [rip + 1e-09]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_34
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    jmp .LBB2_35
+.LBB2_13:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_27
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@401c000000000000-.-4 # movsd xmm0, qword ptr [rip + 7]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@c028000000000000-.-4 # movsd xmm2, qword ptr [rip + -12]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@4015555555555555-.-4 # addsd xmm0, qword ptr [rip + 5.33333333333333]
+    .byte 0xf2,0x0f,0x5e,0x05 ; .long __real@4018000000000000-.-4 # divsd xmm0, qword ptr [rip + 6]
+    jmp .LBB2_38
+.LBB2_15:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x28,0xd0                  # movapd xmm2, xmm0
+    .byte 0xf2,0x0f,0x5c,0xd1                  # subsd xmm2, xmm1
+    .byte 0xf2,0x0f,0xc2,0xc8,0x01             # cmpltsd xmm1, xmm0
+    .byte 0x66,0x0f,0x54,0xca                  # andpd xmm1, xmm2
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_16:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_29
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@401e000000000000-.-4 # movsd xmm0, qword ptr [rip + 7.5]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@c02b000000000000-.-4 # movsd xmm2, qword ptr [rip + -13.5]
+.LBB2_18:
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4018000000000000-.-4 # movsd xmm1, qword ptr [rip + 6]
+    .byte 0xf2,0x0f,0x58,0xc1                  # addsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x5e,0xc1                  # divsd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_19:
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    jbe .LBB2_32
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@4008000000000000-.-4 # movsd xmm0, qword ptr [rip + 3]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@c018000000000000-.-4 # movsd xmm2, qword ptr [rip + -6]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@4010000000000000-.-4 # addsd xmm0, qword ptr [rip + 4]
+    .byte 0xf2,0x0f,0x5e,0x05 ; .long __real@4018000000000000-.-4 # divsd xmm0, qword ptr [rip + 6]
+    jmp .LBB2_38
+.LBB2_21:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3ff0000000000000-.-4 # movsd xmm2, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .byte 0xf2,0x0f,0x58,0xc1                  # addsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@c008000000000000-.-4 # movsd xmm2, qword ptr [rip + -3]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@3ff0000000000000-.-4 # addsd xmm0, qword ptr [rip + 1]
+    jmp .LBB2_38
+.LBB2_23:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4000000000000000-.-4 # movsd xmm2, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@c008000000000000-.-4 # movsd xmm0, qword ptr [rip + -3]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@402e000000000000-.-4 # movsd xmm2, qword ptr [rip + 15]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@c038000000000000-.-4 # mulsd xmm1, qword ptr [rip + -24]
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0xc8                  # addsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@4028000000000000-.-4 # addsd xmm1, qword ptr [rip + 12]
+    jmp .LBB2_31
+.LBB2_25:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3ff8000000000000-.-4 # movsd xmm2, qword ptr [rip + 1.5]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@bff8000000000000-.-4 # addsd xmm1, qword ptr [rip + -1.5]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fe0000000000000-.-4 # movsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    jmp .LBB2_37
+.LBB2_27:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4000000000000000-.-4 # movsd xmm2, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@c002aaaaaaaaaaaa-.-4 # movsd xmm0, qword ptr [rip + -2.33333333333333]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4028000000000000-.-4 # movsd xmm2, qword ptr [rip + 12]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@c034000000000000-.-4 # mulsd xmm1, qword ptr [rip + -20]
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0xc8                  # addsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@4025555555555555-.-4 # addsd xmm1, qword ptr [rip + 10.6666666666667]
+    jmp .LBB2_31
+.LBB2_29:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4000000000000000-.-4 # movsd xmm2, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@c012000000000000-.-4 # movsd xmm0, qword ptr [rip + -4.5]
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4036800000000000-.-4 # movsd xmm2, qword ptr [rip + 22.5]
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@c042000000000000-.-4 # mulsd xmm1, qword ptr [rip + -36]
+    .byte 0xf2,0x0f,0x58,0xc2                  # addsd xmm0, xmm2
+    .byte 0xf2,0x0f,0x58,0xc8                  # addsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@4032000000000000-.-4 # addsd xmm1, qword ptr [rip + 18]
+.LBB2_31:
+    .byte 0xf2,0x0f,0x5e,0x0d ; .long __real@4018000000000000-.-4 # divsd xmm1, qword ptr [rip + 6]
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_32:
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4000000000000000-.-4 # movsd xmm2, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    jbe .LBB2_38
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@4018000000000000-.-4 # movsd xmm2, qword ptr [rip + 6]
+    .byte 0x66,0x0f,0x28,0xd9                  # movapd xmm3, xmm1
+    .byte 0xf2,0x0f,0x59,0xda                  # mulsd xmm3, xmm2
+    .byte 0xf2,0x0f,0x59,0xd9                  # mulsd xmm3, xmm1
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x5c,0xd8                  # subsd xmm3, xmm0
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@c028000000000000-.-4 # mulsd xmm1, qword ptr [rip + -12]
+    .byte 0xf2,0x0f,0x58,0xcb                  # addsd xmm1, xmm3
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@4020000000000000-.-4 # addsd xmm1, qword ptr [rip + 8]
+    .byte 0xf2,0x0f,0x5e,0xca                  # divsd xmm1, xmm2
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    jmp .LBB2_38
+.LBB2_34:
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@400921fb54442d18-.-4 # movsd xmm6, qword ptr [rip + 3.14159265358979]
+    .byte 0xf2,0x0f,0x59,0xf1                  # mulsd xmm6, xmm1
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0x66,0x0f,0x28,0xf9                  # movapd xmm7, xmm1
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x0f,0x28,0xcf                  # movapd xmm1, xmm7
+    .byte 0xf2,0x0f,0x5e,0xc6                  # divsd xmm0, xmm6
+.LBB2_35:
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@3fe0000000000000-.-4 # mulsd xmm1, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x2e,0x0d ; .long __real@3e112e0be826d695-.-4 # ucomisd xmm1, qword ptr [rip + 1e-09]
+    jb .LBB2_38
+    jmp .LBB2_36
+.LBB2_39:
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@400921fb54442d18-.-4 # movsd xmm6, qword ptr [rip + 3.14159265358979]
+    .byte 0xf2,0x0f,0x59,0xf1                  # mulsd xmm6, xmm1
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0x66,0x44,0x0f,0x28,0xc1             # movapd xmm8, xmm1
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x41,0x0f,0x28,0xc8             # movapd xmm1, xmm8
+    .byte 0xf2,0x0f,0x5e,0xc6                  # divsd xmm0, xmm6
+.LBB2_40:
+    .byte 0xf2,0x0f,0x5e,0x0d ; .long __real@4008000000000000-.-4 # divsd xmm1, qword ptr [rip + 3]
+    .byte 0x66,0x0f,0x2e,0xf9                  # ucomisd xmm7, xmm1
+    ja .LBB2_38
+.LBB2_36:
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@400921fb54442d18-.-4 # mulsd xmm1, qword ptr [rip + 3.14159265358979]
+    .byte 0x66,0x0f,0x28,0xf0                  # movapd xmm6, xmm0
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .byte 0x66,0x0f,0x28,0xf9                  # movapd xmm7, xmm1
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x0f,0x28,0xc8                  # movapd xmm1, xmm0
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xf2,0x0f,0x5e,0xcf                  # divsd xmm1, xmm7
+.LBB2_37:
+    .byte 0xf2,0x0f,0x59,0xc1                  # mulsd xmm0, xmm1
+.LBB2_38:
+    .byte 0x0f,0x28,0x74,0x24,0x20             # movaps xmm6, xmmword ptr [rsp + 32]
+    .byte 0x0f,0x28,0x7c,0x24,0x30             # movaps xmm7, xmmword ptr [rsp + 48]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x40        # movaps xmm8, xmmword ptr [rsp + 64]
+    .seh_startepilogue
+    .byte 0x48,0x83,0xc4,0x58                  # add rsp, 88
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .section .rdata,"dr"
+    .p2align 2, 0x0
+.LJTI2_0:
+    .long .LBB2_2-.LJTI2_0
+    .long .LBB2_10-.LJTI2_0
+    .long .LBB2_13-.LJTI2_0
+    .long .LBB2_6-.LJTI2_0
+    .long .LBB2_16-.LJTI2_0
+    .long .LBB2_19-.LJTI2_0
+    .long .LBB2_15-.LJTI2_0
+    .long .LBB2_21-.LJTI2_0
+    .long .LBB2_8-.LJTI2_0
+    .long .LBB2_5-.LJTI2_0
+    .text
+    .seh_endproc
+
+# xedit_rotate_arbitrary(src, degrees, bg)
+    .def xedit_rotate_arbitrary; .scl 2; .type 32; .endef
+    .globl __real@4066800000000000
+
+    .section .rdata,"dr",discard,__real@4066800000000000
+    .p2align 3, 0x0
+__real@4066800000000000:
+    .quad 0x4066800000000000              # double 180
+    .globl __xmm@80000000000000008000000000000000
+
+    .section .rdata,"dr",discard,__xmm@80000000000000008000000000000000
+    .p2align 4, 0x0
+__xmm@80000000000000008000000000000000:
+    .quad 0x8000000000000000              # double -0
+    .quad 0x8000000000000000              # double -0
+    .text
+    .globl xedit_rotate_arbitrary
+    .p2align 2
+xedit_rotate_arbitrary:
+    .seh_proc xedit_rotate_arbitrary
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xf8,0x00,0x00,0x00   # sub rsp, 248
+    .seh_stackalloc 248
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xe0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 224], xmm15
+    .seh_savexmm xmm15, 224
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xd0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 208], xmm14
+    .seh_savexmm xmm14, 208
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm13
+    .seh_savexmm xmm13, 192
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0xb0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 176], xmm12
+    .seh_savexmm xmm12, 176
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm11
+    .seh_savexmm xmm11, 160
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0x90,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 144], xmm10
+    .seh_savexmm xmm10, 144
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm9
+    .seh_savexmm xmm9, 128
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x70   # movapd xmmword ptr [rsp + 112], xmm8
+    .seh_savexmm xmm8, 112
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x60        # movapd xmmword ptr [rsp + 96], xmm7
+    .seh_savexmm xmm7, 96
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm6
+    .seh_savexmm xmm6, 80
+    .seh_endprologue
+    .byte 0x44,0x89,0x44,0x24,0x28             # mov dword ptr [rsp + 40], r8d
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB3_1
+    .byte 0x66,0x0f,0x28,0xf1                  # movapd xmm6, xmm1
+    .byte 0x48,0x89,0xcf                       # mov rdi, rcx
+    .byte 0xf2,0x0f,0x59,0x35 ; .long __real@400921fb54442d18-.-4 # mulsd xmm6, qword ptr [rip + 3.14159265358979]
+    .byte 0xf2,0x0f,0x5e,0x35 ; .long __real@4066800000000000-.-4 # divsd xmm6, qword ptr [rip + 180]
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xe8 ; .long cos-.-4                 # call cos
+    .byte 0x66,0x0f,0x28,0xf8                  # movapd xmm7, xmm0
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x0f,0x28,0xf0                  # movapd xmm6, xmm0
+    .byte 0x45,0x0f,0x57,0xc9                  # xorps xmm9, xmm9
+    .byte 0xf2,0x44,0x0f,0x2a,0x0f             # cvtsi2sd xmm9, dword ptr [rdi]
+    .byte 0x66,0x0f,0x28,0xcf                  # movapd xmm1, xmm7
+    .byte 0xf2,0x41,0x0f,0x59,0xc9             # mulsd xmm1, xmm9
+    .byte 0x66,0x44,0x0f,0x28,0x15 ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # movapd xmm10, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x66,0x41,0x0f,0x54,0xca             # andpd xmm1, xmm10
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x44,0x0f,0x2a,0x47,0x04        # cvtsi2sd xmm8, dword ptr [rdi + 4]
+    .byte 0xf2,0x41,0x0f,0x59,0xc0             # mulsd xmm0, xmm8
+    .byte 0x66,0x41,0x0f,0x54,0xc2             # andpd xmm0, xmm10
+    .byte 0xf2,0x0f,0x58,0xc1                  # addsd xmm0, xmm1
+    .byte 0xe8 ; .long ceil-.-4                # call ceil
+    .byte 0xf2,0x0f,0x2c,0xe8                  # cvttsd2si ebp, xmm0
+    .byte 0xf2,0x44,0x0f,0x59,0xce             # mulsd xmm9, xmm6
+    .byte 0x66,0x45,0x0f,0x54,0xca             # andpd xmm9, xmm10
+    .byte 0xf2,0x44,0x0f,0x59,0xc7             # mulsd xmm8, xmm7
+    .byte 0x66,0x45,0x0f,0x54,0xc2             # andpd xmm8, xmm10
+    .byte 0xf2,0x45,0x0f,0x58,0xc1             # addsd xmm8, xmm9
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xe8 ; .long ceil-.-4                # call ceil
+    .byte 0xf2,0x0f,0x2c,0xc0                  # cvttsd2si eax, xmm0
+    .byte 0x83,0xfd,0x02                       # cmp ebp, 2
+    .byte 0xbe,0x01,0x00,0x00,0x00             # mov esi, 1
+    .byte 0x0f,0x4c,0xee                       # cmovl ebp, esi
+    .byte 0x83,0xf8,0x02                       # cmp eax, 2
+    .byte 0x0f,0x4d,0xf0                       # cmovge esi, eax
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x89,0xf2                            # mov edx, esi
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB3_1
+    .byte 0x49,0x89,0xc6                       # mov r14, rax
+    .byte 0x45,0x0f,0x57,0xc9                  # xorps xmm9, xmm9
+    .byte 0xf2,0x44,0x0f,0x2a,0x0f             # cvtsi2sd xmm9, dword ptr [rdi]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fe0000000000000-.-4 # movsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x44,0x0f,0x59,0xc8             # mulsd xmm9, xmm0
+    .byte 0xf2,0x44,0x0f,0x2a,0x5f,0x04        # cvtsi2sd xmm11, dword ptr [rdi + 4]
+    .byte 0xf2,0x44,0x0f,0x59,0xd8             # mulsd xmm11, xmm0
+    .byte 0xf2,0x44,0x0f,0x2a,0xe5             # cvtsi2sd xmm12, ebp
+    .byte 0xf2,0x44,0x0f,0x59,0xe0             # mulsd xmm12, xmm0
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x0f,0x2a,0xce                  # cvtsi2sd xmm1, esi
+    .byte 0xf2,0x0f,0x59,0xc8                  # mulsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x11,0x4c,0x24,0x38        # movsd qword ptr [rsp + 56], xmm1
+    .byte 0x8b,0x44,0x24,0x28                  # mov eax, dword ptr [rsp + 40]
+    .byte 0x89,0xc1                            # mov ecx, eax
+    .byte 0xc1,0xe9,0x08                       # shr ecx, 8
+    .byte 0x89,0x4c,0x24,0x34                  # mov dword ptr [rsp + 52], ecx
+    .byte 0xc1,0xe8,0x10                       # shr eax, 16
+    .byte 0x89,0x44,0x24,0x30                  # mov dword ptr [rsp + 48], eax
+    .byte 0x89,0xed                            # mov ebp, ebp
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0x66,0x0f,0x14,0xc6                  # unpcklpd xmm0, xmm6
+    .byte 0x66,0x0f,0x29,0x44,0x24,0x40        # movapd xmmword ptr [rsp + 64], xmm0
+    .byte 0x66,0x0f,0x14,0xf7                  # unpcklpd xmm6, xmm7
+    .byte 0x66,0x45,0x0f,0x57,0xff             # xorpd xmm15, xmm15
+    .byte 0x66,0x44,0x0f,0x28,0x2d ; .long __xmm@80000000000000008000000000000000-.-4 # movapd xmm13, xmmword ptr [rip + __xmm@80000000000000008000000000000000]
+    .byte 0x66,0x45,0x0f,0x57,0xf6             # xorpd xmm14, xmm14
+    .byte 0x89,0x74,0x24,0x2c                  # mov dword ptr [rsp + 44], esi
+    jmp .LBB3_5
+    .p2align 4
+.LBB3_28:
+    .byte 0xf2,0x44,0x0f,0x58,0x35 ; .long __real@3ff0000000000000-.-4 # addsd xmm14, qword ptr [rip + 1]
+    .byte 0x41,0xff,0xc7                       # inc r15d
+    .byte 0x8b,0x74,0x24,0x2c                  # mov esi, dword ptr [rsp + 44]
+    .byte 0x41,0x39,0xf7                       # cmp r15d, esi
+    je .LBB3_2
+.LBB3_5:  # loop
+    .byte 0x66,0x45,0x0f,0x28,0xd6             # movapd xmm10, xmm14
+    .byte 0xf2,0x44,0x0f,0x5c,0x54,0x24,0x38   # subsd xmm10, qword ptr [rsp + 56]
+    .byte 0x66,0x45,0x0f,0x14,0xd2             # unpcklpd xmm10, xmm10
+    .byte 0x66,0x44,0x0f,0x59,0x54,0x24,0x40   # mulpd xmm10, xmmword ptr [rsp + 64]
+    .byte 0x31,0xdb                            # xor ebx, ebx
+    .byte 0x31,0xf6                            # xor esi, esi
+    jmp .LBB3_6
+    .p2align 4
+.LBB3_26:
+    .byte 0x8b,0x44,0x24,0x30                  # mov eax, dword ptr [rsp + 48]
+    .byte 0x41,0x88,0x04,0x34                  # mov byte ptr [r12 + rsi], al
+    .byte 0x8b,0x44,0x24,0x34                  # mov eax, dword ptr [rsp + 52]
+    .byte 0x41,0x88,0x44,0x34,0x01             # mov byte ptr [r12 + rsi + 1], al
+    .byte 0x8b,0x44,0x24,0x28                  # mov eax, dword ptr [rsp + 40]
+    .byte 0x41,0x88,0x44,0x34,0x02             # mov byte ptr [r12 + rsi + 2], al
+    .byte 0xb0,0xff                            # mov al, -1
+.LBB3_27:
+    .byte 0x41,0x88,0x44,0x34,0x03             # mov byte ptr [r12 + rsi + 3], al
+    .byte 0x48,0xff,0xc3                       # inc rbx
+    .byte 0x83,0xc6,0x04                       # add esi, 4
+    .byte 0x48,0x39,0xdd                       # cmp rbp, rbx
+    je .LBB3_28
+.LBB3_6:                                .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc3                  # cvtsi2sd xmm0, ebx
+    .byte 0xf2,0x41,0x0f,0x5c,0xc4             # subsd xmm0, xmm12
+    .byte 0x66,0x44,0x0f,0x28,0xc0             # movapd xmm8, xmm0
+    .byte 0x66,0x45,0x0f,0x57,0xc5             # xorpd xmm8, xmm13
+    .byte 0x66,0x44,0x0f,0x14,0xc0             # unpcklpd xmm8, xmm0
+    .byte 0x66,0x44,0x0f,0x59,0xc6             # mulpd xmm8, xmm6
+    .byte 0x66,0x45,0x0f,0x58,0xc2             # addpd xmm8, xmm10
+    .byte 0x66,0x41,0x0f,0x28,0xfb             # movapd xmm7, xmm11
+    .byte 0xf2,0x41,0x0f,0x58,0xf8             # addsd xmm7, xmm8
+    .byte 0x66,0x45,0x0f,0x15,0xc0             # unpckhpd xmm8, xmm8
+    .byte 0xf2,0x45,0x0f,0x58,0xc1             # addsd xmm8, xmm9
+    .byte 0x41,0x8b,0x46,0x08                  # mov eax, dword ptr [r14 + 8]
+    .byte 0x41,0x0f,0xaf,0xc7                  # imul eax, r15d
+    .byte 0x4c,0x63,0xe0                       # movsxd r12, eax
+    .byte 0x4d,0x03,0x66,0x10                  # add r12, qword ptr [r14 + 16]
+    .byte 0x48,0x63,0xf6                       # movsxd rsi, esi
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xe8 ; .long floor-.-4               # call floor
+    .byte 0xf2,0x44,0x0f,0x2c,0xe8             # cvttsd2si r13d, xmm0
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0xe8 ; .long floor-.-4               # call floor
+    .byte 0x45,0x85,0xed                       # test r13d, r13d
+    js .LBB3_26
+    .byte 0x8b,0x07                            # mov eax, dword ptr [rdi]
+    .byte 0xff,0xc8                            # dec eax
+    .byte 0x44,0x39,0xe8                       # cmp eax, r13d
+    jle .LBB3_26
+    .byte 0xf2,0x0f,0x2c,0xc8                  # cvttsd2si ecx, xmm0
+    .byte 0x85,0xc9                            # test ecx, ecx
+    js .LBB3_26
+    .byte 0x8b,0x47,0x04                       # mov eax, dword ptr [rdi + 4]
+    .byte 0xff,0xc8                            # dec eax
+    .byte 0x39,0xc8                            # cmp eax, ecx
+    jle .LBB3_26
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x41,0x0f,0x2a,0xc5             # cvtsi2sd xmm0, r13d
+    .byte 0xf2,0x44,0x0f,0x5c,0xc0             # subsd xmm8, xmm0
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc1                  # cvtsi2sd xmm0, ecx
+    .byte 0xf2,0x0f,0x5c,0xf8                  # subsd xmm7, xmm0
+    .byte 0x48,0x63,0x47,0x08                  # movsxd rax, dword ptr [rdi + 8]
+    .byte 0x0f,0xaf,0xc8                       # imul ecx, eax
+    .byte 0x48,0x63,0xd1                       # movsxd rdx, ecx
+    .byte 0x48,0x03,0x57,0x10                  # add rdx, qword ptr [rdi + 16]
+    .byte 0x41,0xc1,0xe5,0x02                  # shl r13d, 2
+    .byte 0x4d,0x63,0xc5                       # movsxd r8, r13d
+    .byte 0x4a,0x8d,0x0c,0x02                  # lea rcx, [rdx + r8]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3ff0000000000000-.-4 # movsd xmm0, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x28,0xc8                  # movapd xmm1, xmm0
+    .byte 0xf2,0x41,0x0f,0x5c,0xc8             # subsd xmm1, xmm8
+    .byte 0xf2,0x0f,0x5c,0xc7                  # subsd xmm0, xmm7
+    .byte 0x45,0x0f,0xb6,0x0c,0x10             # movzx r9d, byte ptr [r8 + rdx]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x41,0x0f,0x2a,0xd1             # cvtsi2sd xmm2, r9d
+    .byte 0x41,0x0f,0xb6,0x54,0x10,0x04        # movzx edx, byte ptr [r8 + rdx + 4]
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0x0f,0xb6,0x14,0x08                  # movzx edx, byte ptr [rax + rcx]
+    .byte 0xf2,0x0f,0x2a,0xe2                  # cvtsi2sd xmm4, edx
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x0f,0xb6,0x54,0x08,0x04             # movzx edx, byte ptr [rax + rcx + 4]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xe1                  # mulsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x58,0xe3                  # addsd xmm4, xmm3
+    .byte 0xf2,0x0f,0x59,0xe7                  # mulsd xmm4, xmm7
+    .byte 0xf2,0x0f,0x59,0xd0                  # mulsd xmm2, xmm0
+    .byte 0xf2,0x0f,0x58,0xd4                  # addsd xmm2, xmm4
+    .byte 0x66,0x44,0x0f,0x2e,0xfa             # ucomisd xmm15, xmm2
+    jae .LBB3_11
+    .byte 0xb2,0xff                            # mov dl, -1
+    .byte 0x66,0x0f,0x2e,0x15 ; .long __real@406fe00000000000-.-4 # ucomisd xmm2, qword ptr [rip + 255]
+    jae .LBB3_14
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xd2                  # cvttsd2si edx, xmm2
+    jmp .LBB3_14
+.LBB3_11:
+    .byte 0x31,0xd2                            # xor edx, edx
+.LBB3_14:
+    .byte 0x41,0x88,0x14,0x34                  # mov byte ptr [r12 + rsi], dl
+    .byte 0x0f,0xb6,0x51,0x01                  # movzx edx, byte ptr [rcx + 1]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x0f,0x2a,0xd2                  # cvtsi2sd xmm2, edx
+    .byte 0x0f,0xb6,0x51,0x05                  # movzx edx, byte ptr [rcx + 5]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0x0f,0xb6,0x54,0x01,0x01             # movzx edx, byte ptr [rcx + rax + 1]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x0f,0x2a,0xe2                  # cvtsi2sd xmm4, edx
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x0f,0xb6,0x54,0x01,0x05             # movzx edx, byte ptr [rcx + rax + 5]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xe1                  # mulsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x58,0xe3                  # addsd xmm4, xmm3
+    .byte 0xf2,0x0f,0x59,0xe7                  # mulsd xmm4, xmm7
+    .byte 0xf2,0x0f,0x59,0xd0                  # mulsd xmm2, xmm0
+    .byte 0xf2,0x0f,0x58,0xd4                  # addsd xmm2, xmm4
+    .byte 0x66,0x44,0x0f,0x2e,0xfa             # ucomisd xmm15, xmm2
+    jae .LBB3_15
+    .byte 0xb2,0xff                            # mov dl, -1
+    .byte 0x66,0x0f,0x2e,0x15 ; .long __real@406fe00000000000-.-4 # ucomisd xmm2, qword ptr [rip + 255]
+    jae .LBB3_18
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xd2                  # cvttsd2si edx, xmm2
+    jmp .LBB3_18
+.LBB3_15:
+    .byte 0x31,0xd2                            # xor edx, edx
+.LBB3_18:
+    .byte 0x41,0x88,0x54,0x34,0x01             # mov byte ptr [r12 + rsi + 1], dl
+    .byte 0x0f,0xb6,0x51,0x02                  # movzx edx, byte ptr [rcx + 2]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x0f,0x2a,0xd2                  # cvtsi2sd xmm2, edx
+    .byte 0x0f,0xb6,0x51,0x06                  # movzx edx, byte ptr [rcx + 6]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0x0f,0xb6,0x54,0x01,0x02             # movzx edx, byte ptr [rcx + rax + 2]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x0f,0x2a,0xe2                  # cvtsi2sd xmm4, edx
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x0f,0xb6,0x54,0x01,0x06             # movzx edx, byte ptr [rcx + rax + 6]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xe1                  # mulsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x58,0xe3                  # addsd xmm4, xmm3
+    .byte 0xf2,0x0f,0x59,0xe7                  # mulsd xmm4, xmm7
+    .byte 0xf2,0x0f,0x59,0xd0                  # mulsd xmm2, xmm0
+    .byte 0xf2,0x0f,0x58,0xd4                  # addsd xmm2, xmm4
+    .byte 0x66,0x44,0x0f,0x2e,0xfa             # ucomisd xmm15, xmm2
+    jae .LBB3_19
+    .byte 0xb2,0xff                            # mov dl, -1
+    .byte 0x66,0x0f,0x2e,0x15 ; .long __real@406fe00000000000-.-4 # ucomisd xmm2, qword ptr [rip + 255]
+    jae .LBB3_22
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xd2                  # cvttsd2si edx, xmm2
+    jmp .LBB3_22
+.LBB3_19:
+    .byte 0x31,0xd2                            # xor edx, edx
+.LBB3_22:
+    .byte 0x41,0x88,0x54,0x34,0x02             # mov byte ptr [r12 + rsi + 2], dl
+    .byte 0x0f,0xb6,0x51,0x03                  # movzx edx, byte ptr [rcx + 3]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x0f,0x2a,0xd2                  # cvtsi2sd xmm2, edx
+    .byte 0x0f,0xb6,0x51,0x07                  # movzx edx, byte ptr [rcx + 7]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0x0f,0xb6,0x54,0x01,0x03             # movzx edx, byte ptr [rcx + rax + 3]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x0f,0x2a,0xe2                  # cvtsi2sd xmm4, edx
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x0f,0xb6,0x44,0x01,0x07             # movzx eax, byte ptr [rcx + rax + 7]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xd8                  # cvtsi2sd xmm3, eax
+    .byte 0xf2,0x41,0x0f,0x59,0xd8             # mulsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xe1                  # mulsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x58,0xe3                  # addsd xmm4, xmm3
+    .byte 0xf2,0x0f,0x59,0xfc                  # mulsd xmm7, xmm4
+    .byte 0xf2,0x0f,0x59,0xd0                  # mulsd xmm2, xmm0
+    .byte 0xf2,0x0f,0x58,0xd7                  # addsd xmm2, xmm7
+    .byte 0x66,0x44,0x0f,0x2e,0xfa             # ucomisd xmm15, xmm2
+    jae .LBB3_23
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x0f,0x2e,0x15 ; .long __real@406fe00000000000-.-4 # ucomisd xmm2, qword ptr [rip + 255]
+    jae .LBB3_27
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xc2                  # cvttsd2si eax, xmm2
+    jmp .LBB3_27
+.LBB3_23:
+    .byte 0x31,0xc0                            # xor eax, eax
+    jmp .LBB3_27
+.LBB3_1:
+    .byte 0x45,0x31,0xf6                       # xor r14d, r14d
+.LBB3_2:
+    .byte 0x4c,0x89,0xf0                       # mov rax, r14
+    .byte 0x0f,0x28,0x74,0x24,0x50             # movaps xmm6, xmmword ptr [rsp + 80]
+    .byte 0x0f,0x28,0x7c,0x24,0x60             # movaps xmm7, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x70        # movaps xmm8, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x80,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x90,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xc0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xe0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 224]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xf8,0x00,0x00,0x00   # add rsp, 248
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_blur(src, radius)
+    .def xedit_blur; .scl 2; .type 32; .endef
+    .globl xedit_blur
+    .p2align 2
+xedit_blur:
+    .seh_proc xedit_blur
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x83,0xec,0x78                  # sub rsp, 120
+    .seh_stackalloc 120
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x60   # movapd xmmword ptr [rsp + 96], xmm8
+    .seh_savexmm xmm8, 96
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm7
+    .seh_savexmm xmm7, 80
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x40        # movapd xmmword ptr [rsp + 64], xmm6
+    .seh_savexmm xmm6, 64
+    .seh_endprologue
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB4_59
+    .byte 0x48,0x89,0xce                       # mov rsi, rcx
+    .byte 0x85,0xd2                            # test edx, edx
+    jle .LBB4_61
+    .byte 0x83,0xfa,0x14                       # cmp edx, 20
+    .byte 0xbf,0x14,0x00,0x00,0x00             # mov edi, 20
+    .byte 0x0f,0x42,0xfa                       # cmovb edi, edx
+    .byte 0x8d,0x1c,0x3f                       # lea ebx, [rdi + rdi]
+    .byte 0x89,0xf9                            # mov ecx, edi
+    .byte 0xc1,0xe1,0x04                       # shl ecx, 4
+    .byte 0x83,0xc9,0x08                       # or ecx, 8
+    .byte 0x89,0xd5                            # mov ebp, edx
+    .byte 0xe8 ; .long malloc-.-4              # call malloc
+    .byte 0xf2,0x0f,0x2a,0xc7                  # cvtsi2sd xmm0, edi
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@3fe0000000000000-.-4 # movsd xmm6, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x59,0xc6                  # mulsd xmm0, xmm6
+    .byte 0x66,0x0f,0x28,0xce                  # movapd xmm1, xmm6
+    .byte 0xf2,0x0f,0x5f,0xc8                  # maxsd xmm1, xmm0
+    .byte 0x66,0x44,0x0f,0x28,0xc1             # movapd xmm8, xmm1
+    .byte 0xf2,0x44,0x0f,0x58,0xc1             # addsd xmm8, xmm1
+    .byte 0xf2,0x44,0x0f,0x59,0xc1             # mulsd xmm8, xmm1
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x48,0x83,0xf9,0x14                  # cmp rcx, 20
+    .byte 0x41,0xbc,0x14,0x00,0x00,0x00        # mov r12d, 20
+    .byte 0x48,0x89,0x4c,0x24,0x28             # mov qword ptr [rsp + 40], rcx
+    .byte 0x4c,0x0f,0x42,0xe1                  # cmovb r12, rcx
+    .byte 0x48,0x89,0xfd                       # mov rbp, rdi
+    .byte 0x89,0xf9                            # mov ecx, edi
+    .byte 0x44,0x29,0xe1                       # sub ecx, r12d
+    .byte 0x48,0x63,0xc9                       # movsxd rcx, ecx
+    .byte 0x48,0x89,0x44,0x24,0x20             # mov qword ptr [rsp + 32], rax
+    .byte 0x4c,0x8d,0x34,0xc8                  # lea r14, [rax + 8*rcx]
+    .byte 0x4e,0x8d,0x3c,0x65,0x01,0x00,0x00,0x00 # lea r15, [2*r12 + 1]
+    # kill: def $r12d killed $r12d killed $r12 def $r12
+    .byte 0x41,0xf7,0xdc                       # neg r12d
+    .byte 0x66,0x0f,0x57,0xff                  # xorpd xmm7, xmm7
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    .p2align 4
+.LBB4_3:  # inner loop
+    .byte 0x43,0x8d,0x04,0x2c                  # lea eax, [r12 + r13]
+    .byte 0x0f,0xaf,0xc0                       # imul eax, eax
+    .byte 0xf7,0xd8                            # neg eax
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0xf2,0x41,0x0f,0x5e,0xc0             # divsd xmm0, xmm8
+    .byte 0xe8 ; .long exp-.-4                 # call exp
+    .byte 0xf2,0x43,0x0f,0x11,0x04,0xee        # movsd qword ptr [r14 + 8*r13], xmm0
+    .byte 0xf2,0x0f,0x58,0xf8                  # addsd xmm7, xmm0
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x4d,0x39,0xef                       # cmp r15, r13
+    jne .LBB4_3
+    .byte 0x41,0x89,0xde                       # mov r14d, ebx
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0x66,0x0f,0x14,0xc7                  # unpcklpd xmm0, xmm7
+    .byte 0x48,0x8b,0x4c,0x24,0x28             # mov rcx, qword ptr [rsp + 40]
+    .byte 0x48,0x83,0xf9,0x14                  # cmp rcx, 20
+    .byte 0xb8,0x14,0x00,0x00,0x00             # mov eax, 20
+    .byte 0x48,0x0f,0x42,0xc1                  # cmovb rax, rcx
+    .byte 0xc1,0xe0,0x04                       # shl eax, 4
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0x48,0x8b,0x7c,0x24,0x20             # mov rdi, qword ptr [rsp + 32]
+    .p2align 4
+.LBB4_5:  # inner loop
+    .byte 0x66,0x0f,0x10,0x0c,0x0f             # movupd xmm1, xmmword ptr [rdi + rcx]
+    .byte 0x66,0x0f,0x5e,0xc8                  # divpd xmm1, xmm0
+    .byte 0x66,0x0f,0x11,0x0c,0x0f             # movupd xmmword ptr [rdi + rcx], xmm1
+    .byte 0x48,0x83,0xc1,0x10                  # add rcx, 16
+    .byte 0x48,0x39,0xc8                       # cmp rax, rcx
+    jne .LBB4_5
+    .byte 0xf2,0x42,0x0f,0x10,0x04,0xf7        # movsd xmm0, qword ptr [rdi + 8*r14]
+    .byte 0xf2,0x0f,0x5e,0xc7                  # divsd xmm0, xmm7
+    .byte 0xf2,0x42,0x0f,0x11,0x04,0xf7        # movsd qword ptr [rdi + 8*r14], xmm0
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x89,0xc3                       # mov rbx, rax
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xdb                       # test rbx, rbx
+    .byte 0x0f,0x95,0xc1                       # setne cl
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    .byte 0x0f,0x95,0xc2                       # setne dl
+    .byte 0x84,0xd1                            # test cl, dl
+    je .LBB4_58
+    .byte 0x48,0x89,0x44,0x24,0x30             # mov qword ptr [rsp + 48], rax
+    .byte 0x44,0x8b,0x56,0x04                  # mov r10d, dword ptr [rsi + 4]
+    .byte 0x45,0x85,0xd2                       # test r10d, r10d
+    jle .LBB4_42
+    .byte 0x48,0x89,0xef                       # mov rdi, rbp
+    .byte 0x44,0x8b,0x26                       # mov r12d, dword ptr [rsi]
+    .byte 0x48,0x8b,0x44,0x24,0x28             # mov rax, qword ptr [rsp + 40]
+    .byte 0x48,0x83,0xf8,0x14                  # cmp rax, 20
+    .byte 0xba,0x14,0x00,0x00,0x00             # mov edx, 20
+    .byte 0x48,0x0f,0x42,0xd0                  # cmovb rdx, rax
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x29,0xd1                            # sub ecx, edx
+    .byte 0x48,0x63,0xc9                       # movsxd rcx, ecx
+    .byte 0x48,0x8b,0x44,0x24,0x20             # mov rax, qword ptr [rsp + 32]
+    .byte 0x48,0x8d,0x0c,0xc8                  # lea rcx, [rax + 8*rcx]
+    .byte 0xf7,0xda                            # neg edx
+    .byte 0x48,0x63,0xc2                       # movsxd rax, edx
+    .byte 0x48,0x89,0x44,0x24,0x38             # mov qword ptr [rsp + 56], rax
+    .byte 0x49,0xff,0xc6                       # inc r14
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@406fe00000000000-.-4 # movsd xmm0, qword ptr [rip + 255]
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    jmp .LBB4_9
+    .p2align 4
+.LBB4_23:
+    .byte 0x44,0x8b,0x56,0x04                  # mov r10d, dword ptr [rsi + 4]
+.LBB4_24:
+    .byte 0x41,0xff,0xc1                       # inc r9d
+    .byte 0x45,0x39,0xd1                       # cmp r9d, r10d
+    jge .LBB4_15
+.LBB4_9:  # loop
+    .byte 0x45,0x85,0xe4                       # test r12d, r12d
+    jle .LBB4_24
+    .byte 0x44,0x8b,0x56,0x08                  # mov r10d, dword ptr [rsi + 8]
+    .byte 0x45,0x0f,0xaf,0xd1                  # imul r10d, r9d
+    .byte 0x4d,0x63,0xd2                       # movsxd r10, r10d
+    .byte 0x4c,0x03,0x56,0x10                  # add r10, qword ptr [rsi + 16]
+    .byte 0x44,0x8b,0x5b,0x08                  # mov r11d, dword ptr [rbx + 8]
+    .byte 0x45,0x0f,0xaf,0xd9                  # imul r11d, r9d
+    .byte 0x4d,0x63,0xdb                       # movsxd r11, r11d
+    .byte 0x4c,0x03,0x5b,0x10                  # add r11, qword ptr [rbx + 16]
+    .byte 0x4c,0x8b,0x6c,0x24,0x38             # mov r13, qword ptr [rsp + 56]
+    .byte 0x31,0xed                            # xor ebp, ebp
+    jmp .LBB4_11
+    .p2align 4
+.LBB4_36:
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+.LBB4_39:
+    .byte 0x47,0x88,0x7c,0x23,0x03             # mov byte ptr [r11 + r12 + 3], r15b
+    .byte 0x48,0xff,0xc5                       # inc rbp
+    .byte 0x4c,0x63,0x26                       # movsxd r12, dword ptr [rsi]
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x4c,0x39,0xe5                       # cmp rbp, r12
+    jge .LBB4_23
+.LBB4_11:                               .byte 0x41,0xff,0xcc                       # dec r12d
+    .byte 0x66,0x0f,0x57,0xe4                  # xorpd xmm4, xmm4
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+    .byte 0x66,0x0f,0x57,0xdb                  # xorpd xmm3, xmm3
+    .p2align 4
+.LBB4_12:                               .byte 0x43,0x8d,0x14,0x2f                  # lea edx, [r15 + r13]
+    .byte 0x44,0x39,0xe2                       # cmp edx, r12d
+    .byte 0x44,0x89,0xe0                       # mov eax, r12d
+    .byte 0x0f,0x4c,0xc2                       # cmovl eax, edx
+    .byte 0xc1,0xe0,0x02                       # shl eax, 2
+    .byte 0x85,0xd2                            # test edx, edx
+    .byte 0x41,0x0f,0x48,0xc0                  # cmovs eax, r8d
+    .byte 0x48,0x98                            # cdqe
+    .byte 0x66,0x41,0x0f,0x6e,0x2c,0x02        # movd xmm5, dword ptr [r10 + rax]
+    .byte 0x66,0x0f,0x60,0xe9                  # punpcklbw xmm5, xmm1
+    .byte 0x66,0x0f,0x61,0xe9                  # punpcklwd xmm5, xmm1
+    .byte 0x66,0x0f,0x70,0xfd,0xee             # pshufd xmm7, xmm5, 238
+    .byte 0xf3,0x0f,0xe6,0xff                  # cvtdq2pd xmm7, xmm7
+    .byte 0xf3,0x0f,0xe6,0xed                  # cvtdq2pd xmm5, xmm5
+    .byte 0xf2,0x46,0x0f,0x10,0x04,0xf9        # movsd xmm8, qword ptr [rcx + 8*r15]
+    .byte 0x66,0x45,0x0f,0x14,0xc0             # unpcklpd xmm8, xmm8
+    .byte 0x66,0x41,0x0f,0x59,0xe8             # mulpd xmm5, xmm8
+    .byte 0x66,0x0f,0x58,0xe5                  # addpd xmm4, xmm5
+    .byte 0x66,0x44,0x0f,0x59,0xc7             # mulpd xmm8, xmm7
+    .byte 0x66,0x41,0x0f,0x58,0xd8             # addpd xmm3, xmm8
+    .byte 0x49,0xff,0xc7                       # inc r15
+    .byte 0x4d,0x39,0xfe                       # cmp r14, r15
+    jne .LBB4_12
+    .byte 0x66,0x0f,0x2e,0xd4                  # ucomisd xmm2, xmm4
+    jae .LBB4_14
+    .byte 0x41,0xb7,0xff                       # mov r15b, -1
+    .byte 0x66,0x0f,0x2e,0xe0                  # ucomisd xmm4, xmm0
+    jae .LBB4_27
+    .byte 0x66,0x0f,0x28,0xec                  # movapd xmm5, xmm4
+    .byte 0xf2,0x0f,0x58,0xee                  # addsd xmm5, xmm6
+    .byte 0xf2,0x44,0x0f,0x2c,0xfd             # cvttsd2si r15d, xmm5
+    jmp .LBB4_27
+    .p2align 4
+.LBB4_14:
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+.LBB4_27:
+    .byte 0x44,0x8d,0x24,0xad,0x00,0x00,0x00,0x00 # lea r12d, [4*rbp]
+    .byte 0x4d,0x63,0xe4                       # movsxd r12, r12d
+    .byte 0x47,0x88,0x3c,0x23                  # mov byte ptr [r11 + r12], r15b
+    .byte 0x66,0x0f,0x15,0xe4                  # unpckhpd xmm4, xmm4
+    .byte 0x66,0x0f,0x2e,0xd4                  # ucomisd xmm2, xmm4
+    jae .LBB4_28
+    .byte 0x41,0xb7,0xff                       # mov r15b, -1
+    .byte 0x66,0x0f,0x2e,0xe0                  # ucomisd xmm4, xmm0
+    jae .LBB4_31
+    .byte 0xf2,0x0f,0x58,0xe6                  # addsd xmm4, xmm6
+    .byte 0xf2,0x44,0x0f,0x2c,0xfc             # cvttsd2si r15d, xmm4
+    jmp .LBB4_31
+    .p2align 4
+.LBB4_28:
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+.LBB4_31:
+    .byte 0x47,0x88,0x7c,0x23,0x01             # mov byte ptr [r11 + r12 + 1], r15b
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    jae .LBB4_32
+    .byte 0x41,0xb7,0xff                       # mov r15b, -1
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jae .LBB4_35
+    .byte 0x66,0x0f,0x28,0xe3                  # movapd xmm4, xmm3
+    .byte 0xf2,0x0f,0x58,0xe6                  # addsd xmm4, xmm6
+    .byte 0xf2,0x44,0x0f,0x2c,0xfc             # cvttsd2si r15d, xmm4
+    jmp .LBB4_35
+    .p2align 4
+.LBB4_32:
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+.LBB4_35:
+    .byte 0x47,0x88,0x7c,0x23,0x02             # mov byte ptr [r11 + r12 + 2], r15b
+    .byte 0x66,0x0f,0x15,0xdb                  # unpckhpd xmm3, xmm3
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    jae .LBB4_36
+    .byte 0x41,0xb7,0xff                       # mov r15b, -1
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jae .LBB4_39
+    .byte 0xf2,0x0f,0x58,0xde                  # addsd xmm3, xmm6
+    .byte 0xf2,0x44,0x0f,0x2c,0xfb             # cvttsd2si r15d, xmm3
+    jmp .LBB4_39
+.LBB4_61:
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0x0f,0x28,0x74,0x24,0x40             # movaps xmm6, xmmword ptr [rsp + 64]
+    .byte 0x0f,0x28,0x7c,0x24,0x50             # movaps xmm7, xmmword ptr [rsp + 80]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x60        # movaps xmm8, xmmword ptr [rsp + 96]
+    .seh_startepilogue
+    .byte 0x48,0x83,0xc4,0x78                  # add rsp, 120
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xe9 ; .long ximg_clone-.-4          # jmp ximg_clone
+.LBB4_58:
+    .byte 0x48,0x89,0xf9                       # mov rcx, rdi
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0xe8 ; .long free-.-4                # call free
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+.LBB4_59:
+    .byte 0x31,0xc0                            # xor eax, eax
+    jmp .LBB4_60
+.LBB4_15:
+    .byte 0x45,0x85,0xd2                       # test r10d, r10d
+    jle .LBB4_42
+    .byte 0x44,0x8b,0x26                       # mov r12d, dword ptr [rsi]
+    .byte 0x48,0x8b,0x44,0x24,0x28             # mov rax, qword ptr [rsp + 40]
+    .byte 0x48,0x83,0xf8,0x14                  # cmp rax, 20
+    .byte 0xba,0x14,0x00,0x00,0x00             # mov edx, 20
+    .byte 0x48,0x0f,0x42,0xd0                  # cmovb rdx, rax
+    .byte 0x29,0xd7                            # sub edi, edx
+    .byte 0x48,0x63,0xcf                       # movsxd rcx, edi
+    .byte 0x48,0x8b,0x44,0x24,0x20             # mov rax, qword ptr [rsp + 32]
+    .byte 0x48,0x8d,0x0c,0xc8                  # lea rcx, [rax + 8*rcx]
+    .byte 0xf7,0xda                            # neg edx
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0x66,0x0f,0xef,0xc9                  # pxor xmm1, xmm1
+    .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    jmp .LBB4_17
+    .p2align 4
+.LBB4_40:
+    .byte 0x44,0x8b,0x56,0x04                  # mov r10d, dword ptr [rsi + 4]
+.LBB4_41:
+    .byte 0x41,0xff,0xc1                       # inc r9d
+    .byte 0x48,0xff,0xc2                       # inc rdx
+    .byte 0x45,0x39,0xd1                       # cmp r9d, r10d
+    jge .LBB4_42
+.LBB4_17:  # loop
+    .byte 0x45,0x85,0xe4                       # test r12d, r12d
+    jle .LBB4_41
+    .byte 0x4c,0x8b,0x5c,0x24,0x30             # mov r11, qword ptr [rsp + 48]
+    .byte 0x41,0x8b,0x43,0x08                  # mov eax, dword ptr [r11 + 8]
+    .byte 0x41,0x0f,0xaf,0xc1                  # imul eax, r9d
+    .byte 0x4c,0x63,0xd0                       # movsxd r10, eax
+    .byte 0x4d,0x03,0x53,0x10                  # add r10, qword ptr [r11 + 16]
+    .byte 0x45,0x31,0xdb                       # xor r11d, r11d
+    jmp .LBB4_19
+    .p2align 4
+.LBB4_54:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB4_57:
+    .byte 0x43,0x88,0x6c,0x3a,0x03             # mov byte ptr [r10 + r15 + 3], bpl
+    .byte 0x49,0xff,0xc3                       # inc r11
+    .byte 0x4c,0x63,0x26                       # movsxd r12, dword ptr [rsi]
+    .byte 0x4d,0x39,0xe3                       # cmp r11, r12
+    jge .LBB4_40
+.LBB4_19:                               .byte 0x8b,0x7e,0x04                       # mov edi, dword ptr [rsi + 4]
+    .byte 0xff,0xcf                            # dec edi
+    .byte 0x42,0x8d,0x04,0x9d,0x00,0x00,0x00,0x00 # lea eax, [4*r11]
+    .byte 0x4c,0x63,0xf8                       # movsxd r15, eax
+    .byte 0x4c,0x03,0x7b,0x10                  # add r15, qword ptr [rbx + 16]
+    .byte 0x44,0x8b,0x63,0x08                  # mov r12d, dword ptr [rbx + 8]
+    .byte 0x66,0x0f,0x57,0xe4                  # xorpd xmm4, xmm4
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    .byte 0x66,0x0f,0x57,0xdb                  # xorpd xmm3, xmm3
+    .p2align 4
+.LBB4_20:                               .byte 0x42,0x8d,0x04,0x2a                  # lea eax, [rdx + r13]
+    .byte 0x39,0xf8                            # cmp eax, edi
+    .byte 0x89,0xfd                            # mov ebp, edi
+    .byte 0x0f,0x4c,0xe8                       # cmovl ebp, eax
+    .byte 0x85,0xc0                            # test eax, eax
+    .byte 0x41,0x0f,0x48,0xe8                  # cmovs ebp, r8d
+    .byte 0x41,0x0f,0xaf,0xec                  # imul ebp, r12d
+    .byte 0x48,0x63,0xc5                       # movsxd rax, ebp
+    .byte 0x66,0x41,0x0f,0x6e,0x2c,0x07        # movd xmm5, dword ptr [r15 + rax]
+    .byte 0x66,0x0f,0x60,0xe9                  # punpcklbw xmm5, xmm1
+    .byte 0x66,0x0f,0x61,0xe9                  # punpcklwd xmm5, xmm1
+    .byte 0x66,0x0f,0x70,0xfd,0xee             # pshufd xmm7, xmm5, 238
+    .byte 0xf3,0x0f,0xe6,0xff                  # cvtdq2pd xmm7, xmm7
+    .byte 0xf3,0x0f,0xe6,0xed                  # cvtdq2pd xmm5, xmm5
+    .byte 0xf2,0x46,0x0f,0x10,0x04,0xe9        # movsd xmm8, qword ptr [rcx + 8*r13]
+    .byte 0x66,0x45,0x0f,0x14,0xc0             # unpcklpd xmm8, xmm8
+    .byte 0x66,0x41,0x0f,0x59,0xe8             # mulpd xmm5, xmm8
+    .byte 0x66,0x0f,0x58,0xe5                  # addpd xmm4, xmm5
+    .byte 0x66,0x44,0x0f,0x59,0xc7             # mulpd xmm8, xmm7
+    .byte 0x66,0x41,0x0f,0x58,0xd8             # addpd xmm3, xmm8
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x4d,0x39,0xee                       # cmp r14, r13
+    jne .LBB4_20
+    .byte 0x66,0x0f,0x2e,0xd4                  # ucomisd xmm2, xmm4
+    jae .LBB4_22
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x0f,0x2e,0xe0                  # ucomisd xmm4, xmm0
+    jae .LBB4_45
+    .byte 0x66,0x0f,0x28,0xec                  # movapd xmm5, xmm4
+    .byte 0xf2,0x0f,0x58,0xee                  # addsd xmm5, xmm6
+    .byte 0xf2,0x0f,0x2c,0xed                  # cvttsd2si ebp, xmm5
+    jmp .LBB4_45
+    .p2align 4
+.LBB4_22:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB4_45:
+    .byte 0x42,0x8d,0x04,0x9d,0x00,0x00,0x00,0x00 # lea eax, [4*r11]
+    .byte 0x4c,0x63,0xf8                       # movsxd r15, eax
+    .byte 0x43,0x88,0x2c,0x3a                  # mov byte ptr [r10 + r15], bpl
+    .byte 0x66,0x0f,0x15,0xe4                  # unpckhpd xmm4, xmm4
+    .byte 0x66,0x0f,0x2e,0xd4                  # ucomisd xmm2, xmm4
+    jae .LBB4_46
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x0f,0x2e,0xe0                  # ucomisd xmm4, xmm0
+    jae .LBB4_49
+    .byte 0xf2,0x0f,0x58,0xe6                  # addsd xmm4, xmm6
+    .byte 0xf2,0x0f,0x2c,0xec                  # cvttsd2si ebp, xmm4
+    jmp .LBB4_49
+    .p2align 4
+.LBB4_46:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB4_49:
+    .byte 0x43,0x88,0x6c,0x3a,0x01             # mov byte ptr [r10 + r15 + 1], bpl
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    jae .LBB4_50
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jae .LBB4_53
+    .byte 0x66,0x0f,0x28,0xe3                  # movapd xmm4, xmm3
+    .byte 0xf2,0x0f,0x58,0xe6                  # addsd xmm4, xmm6
+    .byte 0xf2,0x0f,0x2c,0xec                  # cvttsd2si ebp, xmm4
+    jmp .LBB4_53
+    .p2align 4
+.LBB4_50:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB4_53:
+    .byte 0x43,0x88,0x6c,0x3a,0x02             # mov byte ptr [r10 + r15 + 2], bpl
+    .byte 0x66,0x0f,0x15,0xdb                  # unpckhpd xmm3, xmm3
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    jae .LBB4_54
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jae .LBB4_57
+    .byte 0xf2,0x0f,0x58,0xde                  # addsd xmm3, xmm6
+    .byte 0xf2,0x0f,0x2c,0xeb                  # cvttsd2si ebp, xmm3
+    jmp .LBB4_57
+.LBB4_42:
+    .byte 0x48,0x8b,0x4c,0x24,0x20             # mov rcx, qword ptr [rsp + 32]
+    .byte 0xe8 ; .long free-.-4                # call free
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x8b,0x44,0x24,0x30             # mov rax, qword ptr [rsp + 48]
+.LBB4_60:
+    .byte 0x0f,0x28,0x74,0x24,0x40             # movaps xmm6, xmmword ptr [rsp + 64]
+    .byte 0x0f,0x28,0x7c,0x24,0x50             # movaps xmm7, xmmword ptr [rsp + 80]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x60        # movaps xmm8, xmmword ptr [rsp + 96]
+    .seh_startepilogue
+    .byte 0x48,0x83,0xc4,0x78                  # add rsp, 120
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_sharpen(src, amount)
+    .def xedit_sharpen; .scl 2; .type 32; .endef
+    .globl xedit_sharpen
+    .p2align 2
+xedit_sharpen:
+    .seh_proc xedit_sharpen
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x48,0x83,0xec,0x38                  # sub rsp, 56
+    .seh_stackalloc 56
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x20        # movapd xmmword ptr [rsp + 32], xmm6
+    .seh_savexmm xmm6, 32
+    .seh_endprologue
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB5_1
+    .byte 0x66,0x0f,0x28,0xf1                  # movapd xmm6, xmm1
+    .byte 0x48,0x89,0xcf                       # mov rdi, rcx
+    .byte 0xba,0x02,0x00,0x00,0x00             # mov edx, 2
+    .byte 0xe8 ; .long xedit_blur-.-4          # call xedit_blur
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0x48,0x89,0xf9                       # mov rcx, rdi
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x95,0xc0                       # setne al
+    .byte 0x48,0x85,0xf6                       # test rsi, rsi
+    .byte 0x0f,0x95,0xc2                       # setne dl
+    .byte 0x84,0xd0                            # test al, dl
+    je .LBB5_3
+    .byte 0x48,0x63,0x17                       # movsxd rdx, dword ptr [rdi]
+    .byte 0x48,0x63,0x47,0x04                  # movsxd rax, dword ptr [rdi + 4]
+    .byte 0x48,0x0f,0xaf,0xc2                  # imul rax, rdx
+    .byte 0x48,0xc1,0xe0,0x02                  # shl rax, 2
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB5_19
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@406fe00000000000-.-4 # movsd xmm1, qword ptr [rip + 255]
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fe0000000000000-.-4 # movsd xmm2, qword ptr [rip + 0.5]
+    jmp .LBB5_6
+    .p2align 4
+.LBB5_15:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB5_18:
+    .byte 0x4c,0x8b,0x4e,0x10                  # mov r9, qword ptr [rsi + 16]
+    .byte 0x45,0x88,0x44,0x11,0x02             # mov byte ptr [r9 + rdx + 2], r8b
+    .byte 0x48,0x83,0xc2,0x04                  # add rdx, 4
+    .byte 0x48,0x39,0xc2                       # cmp rdx, rax
+    jae .LBB5_19
+.LBB5_6:  # inner loop
+    .byte 0x4c,0x8b,0x47,0x10                  # mov r8, qword ptr [rdi + 16]
+    .byte 0x45,0x0f,0xb6,0x04,0x10             # movzx r8d, byte ptr [r8 + rdx]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x41,0x0f,0x2a,0xe0             # cvtsi2sd xmm4, r8d
+    .byte 0x4c,0x8b,0x41,0x10                  # mov r8, qword ptr [rcx + 16]
+    .byte 0x45,0x0f,0xb6,0x04,0x10             # movzx r8d, byte ptr [r8 + rdx]
+    .byte 0x0f,0x57,0xed                       # xorps xmm5, xmm5
+    .byte 0xf2,0x41,0x0f,0x2a,0xe8             # cvtsi2sd xmm5, r8d
+    .byte 0x66,0x0f,0x28,0xdc                  # movapd xmm3, xmm4
+    .byte 0xf2,0x0f,0x5c,0xdd                  # subsd xmm3, xmm5
+    .byte 0xf2,0x0f,0x59,0xde                  # mulsd xmm3, xmm6
+    .byte 0xf2,0x0f,0x58,0xdc                  # addsd xmm3, xmm4
+    .byte 0x66,0x0f,0x2e,0xc3                  # ucomisd xmm0, xmm3
+    jae .LBB5_7
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x0f,0x2e,0xd9                  # ucomisd xmm3, xmm1
+    jae .LBB5_10
+    .byte 0xf2,0x0f,0x58,0xda                  # addsd xmm3, xmm2
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB5_10
+    .p2align 4
+.LBB5_7:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB5_10:
+    .byte 0x4c,0x8b,0x4e,0x10                  # mov r9, qword ptr [rsi + 16]
+    .byte 0x45,0x88,0x04,0x11                  # mov byte ptr [r9 + rdx], r8b
+    .byte 0x4c,0x8b,0x47,0x10                  # mov r8, qword ptr [rdi + 16]
+    .byte 0x45,0x0f,0xb6,0x44,0x10,0x01        # movzx r8d, byte ptr [r8 + rdx + 1]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x41,0x0f,0x2a,0xe0             # cvtsi2sd xmm4, r8d
+    .byte 0x4c,0x8b,0x41,0x10                  # mov r8, qword ptr [rcx + 16]
+    .byte 0x45,0x0f,0xb6,0x44,0x10,0x01        # movzx r8d, byte ptr [r8 + rdx + 1]
+    .byte 0x0f,0x57,0xed                       # xorps xmm5, xmm5
+    .byte 0xf2,0x41,0x0f,0x2a,0xe8             # cvtsi2sd xmm5, r8d
+    .byte 0x66,0x0f,0x28,0xdc                  # movapd xmm3, xmm4
+    .byte 0xf2,0x0f,0x5c,0xdd                  # subsd xmm3, xmm5
+    .byte 0xf2,0x0f,0x59,0xde                  # mulsd xmm3, xmm6
+    .byte 0xf2,0x0f,0x58,0xdc                  # addsd xmm3, xmm4
+    .byte 0x66,0x0f,0x2e,0xc3                  # ucomisd xmm0, xmm3
+    jae .LBB5_11
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x0f,0x2e,0xd9                  # ucomisd xmm3, xmm1
+    jae .LBB5_14
+    .byte 0xf2,0x0f,0x58,0xda                  # addsd xmm3, xmm2
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB5_14
+    .p2align 4
+.LBB5_11:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB5_14:
+    .byte 0x4c,0x8b,0x4e,0x10                  # mov r9, qword ptr [rsi + 16]
+    .byte 0x45,0x88,0x44,0x11,0x01             # mov byte ptr [r9 + rdx + 1], r8b
+    .byte 0x4c,0x8b,0x47,0x10                  # mov r8, qword ptr [rdi + 16]
+    .byte 0x45,0x0f,0xb6,0x44,0x10,0x02        # movzx r8d, byte ptr [r8 + rdx + 2]
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x41,0x0f,0x2a,0xe0             # cvtsi2sd xmm4, r8d
+    .byte 0x4c,0x8b,0x41,0x10                  # mov r8, qword ptr [rcx + 16]
+    .byte 0x45,0x0f,0xb6,0x44,0x10,0x02        # movzx r8d, byte ptr [r8 + rdx + 2]
+    .byte 0x0f,0x57,0xed                       # xorps xmm5, xmm5
+    .byte 0xf2,0x41,0x0f,0x2a,0xe8             # cvtsi2sd xmm5, r8d
+    .byte 0x66,0x0f,0x28,0xdc                  # movapd xmm3, xmm4
+    .byte 0xf2,0x0f,0x5c,0xdd                  # subsd xmm3, xmm5
+    .byte 0xf2,0x0f,0x59,0xde                  # mulsd xmm3, xmm6
+    .byte 0xf2,0x0f,0x58,0xdc                  # addsd xmm3, xmm4
+    .byte 0x66,0x0f,0x2e,0xc3                  # ucomisd xmm0, xmm3
+    jae .LBB5_15
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x0f,0x2e,0xd9                  # ucomisd xmm3, xmm1
+    jae .LBB5_18
+    .byte 0xf2,0x0f,0x58,0xda                  # addsd xmm3, xmm2
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB5_18
+.LBB5_1:
+    .byte 0x31,0xf6                            # xor esi, esi
+    jmp .LBB5_20
+.LBB5_3:
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0x31,0xf6                            # xor esi, esi
+.LBB5_19:
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+.LBB5_20:
+    .byte 0x48,0x89,0xf0                       # mov rax, rsi
+    .byte 0x0f,0x28,0x74,0x24,0x20             # movaps xmm6, xmmword ptr [rsp + 32]
+    .seh_startepilogue
+    .byte 0x48,0x83,0xc4,0x38                  # add rsp, 56
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_lighting(src, opts)
+    .def xedit_lighting; .scl 2; .type 32; .endef
+    .globl __xmm@40590000000000004059000000000000
+
+    .section .rdata,"dr",discard,__xmm@40590000000000004059000000000000
+    .p2align 4, 0x0
+__xmm@40590000000000004059000000000000:
+    .quad 0x4059000000000000              # double 100
+    .quad 0x4059000000000000              # double 100
+    .globl __real@4059000000000000
+
+    .section .rdata,"dr",discard,__real@4059000000000000
+    .p2align 3, 0x0
+__real@4059000000000000:
+    .quad 0x4059000000000000              # double 100
+    .globl __real@3fe999999999999a
+
+    .section .rdata,"dr",discard,__real@3fe999999999999a
+    .p2align 3, 0x0
+__real@3fe999999999999a:
+    .quad 0x3fe999999999999a              # double 0.80000000000000004
+    .globl __real@3fdccccccccccccd
+
+    .section .rdata,"dr",discard,__real@3fdccccccccccccd
+    .p2align 3, 0x0
+__real@3fdccccccccccccd:
+    .quad 0x3fdccccccccccccd              # double 0.45000000000000001
+    .globl __real@400199999999999a
+
+    .section .rdata,"dr",discard,__real@400199999999999a
+    .p2align 3, 0x0
+__real@400199999999999a:
+    .quad 0x400199999999999a              # double 2.2000000000000002
+    .globl __real@bff0000000000000
+
+    .section .rdata,"dr",discard,__real@bff0000000000000
+    .p2align 3, 0x0
+__real@bff0000000000000:
+    .quad 0xbff0000000000000              # double -1
+    .globl __real@3f50624dd2f1a9fc
+
+    .section .rdata,"dr",discard,__real@3f50624dd2f1a9fc
+    .p2align 3, 0x0
+__real@3f50624dd2f1a9fc:
+    .quad 0x3f50624dd2f1a9fc              # double 0.001
+    .globl __real@3fe2c8b439581062
+
+    .section .rdata,"dr",discard,__real@3fe2c8b439581062
+    .p2align 3, 0x0
+__real@3fe2c8b439581062:
+    .quad 0x3fe2c8b439581062              # double 0.58699999999999997
+    .globl __real@3fd322d0e5604189
+
+    .section .rdata,"dr",discard,__real@3fd322d0e5604189
+    .p2align 3, 0x0
+__real@3fd322d0e5604189:
+    .quad 0x3fd322d0e5604189              # double 0.29899999999999999
+    .globl __real@3fbd2f1a9fbe76c9
+
+    .section .rdata,"dr",discard,__real@3fbd2f1a9fbe76c9
+    .p2align 3, 0x0
+__real@3fbd2f1a9fbe76c9:
+    .quad 0x3fbd2f1a9fbe76c9              # double 0.114
+    .text
+    .globl xedit_lighting
+    .p2align 2
+xedit_lighting:
+    .seh_proc xedit_lighting
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x48,0x81,0xec,0xe8,0x01,0x00,0x00   # sub rsp, 488
+    .seh_stackalloc 488
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xd0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 464], xmm15
+    .seh_savexmm xmm15, 464
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xc0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 448], xmm14
+    .seh_savexmm xmm14, 448
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xb0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 432], xmm13
+    .seh_savexmm xmm13, 432
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0xa0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 416], xmm12
+    .seh_savexmm xmm12, 416
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0x90,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 400], xmm11
+    .seh_savexmm xmm11, 400
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0x80,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 384], xmm10
+    .seh_savexmm xmm10, 384
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x70,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 368], xmm9
+    .seh_savexmm xmm9, 368
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0x60,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 352], xmm8
+    .seh_savexmm xmm8, 352
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0x50,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 336], xmm7
+    .seh_savexmm xmm7, 336
+    .byte 0x66,0x0f,0x29,0xb4,0x24,0x40,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 320], xmm6
+    .seh_savexmm xmm6, 320
+    .seh_endprologue
+    .byte 0x48,0x89,0xd6                       # mov rsi, rdx
+    .byte 0x48,0x8b,0x05 ; .long __security_cookie-.-4 # mov rax, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x89,0x84,0x24,0x38,0x01,0x00,0x00 # mov qword ptr [rsp + 312], rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc2                       # sete dl
+    .byte 0x08,0xc2                            # or dl, al
+    jne .LBB6_26
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB6_26
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0x66,0x44,0x0f,0x10,0x26             # movupd xmm12, xmmword ptr [rsi]
+    .byte 0x66,0x44,0x0f,0x5e,0x25 ; .long __xmm@40590000000000004059000000000000-.-4 # divpd xmm12, xmmword ptr [rip + __xmm@40590000000000004059000000000000]
+    .byte 0xf2,0x0f,0x10,0x46,0x10             # movsd xmm0, qword ptr [rsi + 16]
+    .byte 0xf2,0x0f,0x5e,0x05 ; .long __real@4059000000000000-.-4 # divsd xmm0, qword ptr [rip + 100]
+    .byte 0xf2,0x0f,0x59,0x05 ; .long __real@3fe999999999999a-.-4 # mulsd xmm0, qword ptr [rip + 0.8]
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@3ff0000000000000-.-4 # addsd xmm0, qword ptr [rip + 1]
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4000000000000000-.-4 # movsd xmm1, qword ptr [rip + 2]
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0x66,0x0f,0x28,0xf0                  # movapd xmm6, xmm0
+    .byte 0xf2,0x0f,0x10,0x46,0x18             # movsd xmm0, qword ptr [rsi + 24]
+    .byte 0x0f,0x29,0x44,0x24,0x20             # movaps xmmword ptr [rsp + 32], xmm0
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fdccccccccccccd-.-4 # movsd xmm0, qword ptr [rip + 0.45]
+    .byte 0x66,0x45,0x0f,0x28,0xec             # movapd xmm13, xmm12
+    .byte 0xf2,0x44,0x0f,0x59,0xe8             # mulsd xmm13, xmm0
+    .byte 0x66,0x45,0x0f,0x15,0xe4             # unpckhpd xmm12, xmm12
+    .byte 0xf2,0x44,0x0f,0x59,0xe0             # mulsd xmm12, xmm0
+    .byte 0x31,0xf6                            # xor esi, esi
+    .byte 0xf2,0x44,0x0f,0x10,0x15 ; .long __real@406fe00000000000-.-4 # movsd xmm10, qword ptr [rip + 255]
+    .byte 0xf2,0x44,0x0f,0x10,0x35 ; .long __real@3ff0000000000000-.-4 # movsd xmm14, qword ptr [rip + 1]
+    .byte 0xf2,0x0f,0x10,0x3d ; .long __real@400199999999999a-.-4 # movsd xmm7, qword ptr [rip + 2.2]
+    .byte 0xf2,0x44,0x0f,0x10,0x3d ; .long __real@bfe0000000000000-.-4 # movsd xmm15, qword ptr [rip + -0.5]
+    .byte 0x66,0x45,0x0f,0x57,0xc9             # xorpd xmm9, xmm9
+    jmp .LBB6_5
+    .p2align 4
+.LBB6_3:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB6_4:
+    .byte 0x88,0x44,0x34,0x38                  # mov byte ptr [rsp + rsi + 56], al
+    .byte 0x48,0xff,0xc6                       # inc rsi
+    .byte 0x48,0x81,0xfe,0x00,0x01,0x00,0x00   # cmp rsi, 256
+    je .LBB6_9
+.LBB6_5:  # inner loop
+    .byte 0x45,0x0f,0x57,0xdb                  # xorps xmm11, xmm11
+    .byte 0xf2,0x44,0x0f,0x2a,0xde             # cvtsi2sd xmm11, esi
+    .byte 0xf2,0x45,0x0f,0x5e,0xda             # divsd xmm11, xmm10
+    .byte 0x66,0x41,0x0f,0x28,0xc6             # movapd xmm0, xmm14
+    .byte 0xf2,0x41,0x0f,0x5c,0xc3             # subsd xmm0, xmm11
+    .byte 0x66,0x0f,0x28,0xcf                  # movapd xmm1, xmm7
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0x66,0x44,0x0f,0x28,0xc0             # movapd xmm8, xmm0
+    .byte 0xf2,0x45,0x0f,0x59,0xc5             # mulsd xmm8, xmm13
+    .byte 0xf2,0x45,0x0f,0x58,0xc3             # addsd xmm8, xmm11
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0x66,0x0f,0x28,0xcf                  # movapd xmm1, xmm7
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x41,0x0f,0x59,0xc4             # mulsd xmm0, xmm12
+    .byte 0xf2,0x41,0x0f,0x58,0xc0             # addsd xmm0, xmm8
+    .byte 0xf2,0x41,0x0f,0x58,0xc7             # addsd xmm0, xmm15
+    .byte 0xf2,0x0f,0x59,0xc6                  # mulsd xmm0, xmm6
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@3fe0000000000000-.-4 # addsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0x59,0xc2             # mulsd xmm0, xmm10
+    .byte 0x66,0x44,0x0f,0x2e,0xc8             # ucomisd xmm9, xmm0
+    jae .LBB6_3
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xc2             # ucomisd xmm0, xmm10
+    jae .LBB6_4
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@3fe0000000000000-.-4 # addsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xc0                  # cvttsd2si eax, xmm0
+    jmp .LBB6_4
+.LBB6_26:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB6_27:
+    .byte 0x48,0x8b,0x8c,0x24,0x38,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 312]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0x48,0x8b,0x15 ; .long __security_cookie-.-4 # mov rdx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xca                       # cmp rdx, rcx
+    jne .LBB6_29
+    .byte 0x0f,0x28,0xb4,0x24,0x40,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 320]
+    .byte 0x0f,0x28,0xbc,0x24,0x50,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 336]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0x60,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 352]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x70,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 368]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x80,0x01,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 384]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x90,0x01,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 400]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xa0,0x01,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 416]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xb0,0x01,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 432]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xc0,0x01,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 448]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xd0,0x01,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 464]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xe8,0x01,0x00,0x00   # add rsp, 488
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB6_9:
+    .byte 0x48,0x89,0xf8                       # mov rax, rdi
+    .byte 0x48,0x63,0x17                       # movsxd rdx, dword ptr [rdi]
+    .byte 0x48,0x63,0x4f,0x04                  # movsxd rcx, dword ptr [rdi + 4]
+    .byte 0x48,0x0f,0xaf,0xca                  # imul rcx, rdx
+    .byte 0x48,0xc1,0xe1,0x02                  # shl rcx, 2
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x66,0x44,0x0f,0x28,0x5c,0x24,0x20   # movapd xmm11, xmmword ptr [rsp + 32]
+    je .LBB6_27
+    .byte 0xf2,0x44,0x0f,0x5e,0x1d ; .long __real@4059000000000000-.-4 # divsd xmm11, qword ptr [rip + 100]
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@3ff0000000000000-.-4 # addsd xmm11, qword ptr [rip + 1]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@bff0000000000000-.-4 # movsd xmm0, qword ptr [rip + -1]
+    .byte 0xf2,0x41,0x0f,0x58,0xc3             # addsd xmm0, xmm11
+    .byte 0x66,0x0f,0x54,0x05 ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm0, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x66,0x41,0x0f,0x28,0xcb             # movapd xmm1, xmm11
+    .byte 0x66,0x41,0x0f,0x14,0xcb             # unpcklpd xmm1, xmm11
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3f50624dd2f1a9fc-.-4 # movsd xmm2, qword ptr [rip + 0.001]
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@3fe2c8b439581062-.-4 # movsd xmm3, qword ptr [rip + 0.587]
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@3fd322d0e5604189-.-4 # movsd xmm4, qword ptr [rip + 0.299]
+    .byte 0xf2,0x0f,0x10,0x2d ; .long __real@3fbd2f1a9fbe76c9-.-4 # movsd xmm5, qword ptr [rip + 0.114]
+    .byte 0x66,0x0f,0x57,0xf6                  # xorpd xmm6, xmm6
+    jmp .LBB6_13
+    .p2align 4
+.LBB6_11:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB6_12:
+    .byte 0x4c,0x8b,0x48,0x10                  # mov r9, qword ptr [rax + 16]
+    .byte 0x45,0x88,0x44,0x11,0x02             # mov byte ptr [r9 + rdx + 2], r8b
+    .byte 0x48,0x83,0xc2,0x04                  # add rdx, 4
+    .byte 0x48,0x39,0xca                       # cmp rdx, rcx
+    jae .LBB6_27
+.LBB6_13:  # inner loop
+    .byte 0x66,0x0f,0x2e,0xc2                  # ucomisd xmm0, xmm2
+    .byte 0x4c,0x8b,0x40,0x10                  # mov r8, qword ptr [rax + 16]
+    .byte 0x45,0x0f,0xb6,0x0c,0x10             # movzx r9d, byte ptr [r8 + rdx]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x38        # movzx r9d, byte ptr [rsp + r9 + 56]
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x45,0x0f,0x2a,0xc1             # cvtsi2sd xmm8, r9d
+    .byte 0x45,0x0f,0xb6,0x4c,0x10,0x01        # movzx r9d, byte ptr [r8 + rdx + 1]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x38        # movzx r9d, byte ptr [rsp + r9 + 56]
+    .byte 0x45,0x0f,0x57,0xc9                  # xorps xmm9, xmm9
+    .byte 0xf2,0x45,0x0f,0x2a,0xc9             # cvtsi2sd xmm9, r9d
+    .byte 0x45,0x0f,0xb6,0x4c,0x10,0x02        # movzx r9d, byte ptr [r8 + rdx + 2]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x38        # movzx r9d, byte ptr [rsp + r9 + 56]
+    .byte 0x45,0x0f,0x57,0xe4                  # xorps xmm12, xmm12
+    .byte 0xf2,0x45,0x0f,0x2a,0xe1             # cvtsi2sd xmm12, r9d
+    .byte 0x66,0x41,0x0f,0x28,0xf9             # movapd xmm7, xmm9
+    .byte 0x66,0x41,0x0f,0x14,0xfc             # unpcklpd xmm7, xmm12
+    jbe .LBB6_15
+    .byte 0xf2,0x44,0x0f,0x59,0xcb             # mulsd xmm9, xmm3
+    .byte 0xf2,0x44,0x0f,0x59,0xe4             # mulsd xmm12, xmm4
+    .byte 0xf2,0x45,0x0f,0x58,0xe1             # addsd xmm12, xmm9
+    .byte 0x66,0x45,0x0f,0x28,0xc8             # movapd xmm9, xmm8
+    .byte 0xf2,0x44,0x0f,0x59,0xcd             # mulsd xmm9, xmm5
+    .byte 0xf2,0x45,0x0f,0x58,0xcc             # addsd xmm9, xmm12
+    .byte 0xf2,0x45,0x0f,0x5c,0xc1             # subsd xmm8, xmm9
+    .byte 0xf2,0x45,0x0f,0x59,0xc3             # mulsd xmm8, xmm11
+    .byte 0xf2,0x45,0x0f,0x58,0xc1             # addsd xmm8, xmm9
+    .byte 0x66,0x45,0x0f,0x14,0xc9             # unpcklpd xmm9, xmm9
+    .byte 0x66,0x41,0x0f,0x5c,0xf9             # subpd xmm7, xmm9
+    .byte 0x66,0x0f,0x59,0xf9                  # mulpd xmm7, xmm1
+    .byte 0x66,0x41,0x0f,0x58,0xf9             # addpd xmm7, xmm9
+.LBB6_15:
+    .byte 0x66,0x41,0x0f,0x2e,0xf0             # ucomisd xmm6, xmm8
+    jae .LBB6_18
+    .byte 0x41,0xb1,0xff                       # mov r9b, -1
+    .byte 0x66,0x45,0x0f,0x2e,0xc2             # ucomisd xmm8, xmm10
+    jae .LBB6_19
+    .byte 0xf2,0x44,0x0f,0x58,0x05 ; .long __real@3fe0000000000000-.-4 # addsd xmm8, qword ptr [rip + 0.5]
+    .byte 0xf2,0x45,0x0f,0x2c,0xc8             # cvttsd2si r9d, xmm8
+    jmp .LBB6_19
+    .p2align 4
+.LBB6_18:
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+.LBB6_19:
+    .byte 0x45,0x88,0x0c,0x10                  # mov byte ptr [r8 + rdx], r9b
+    .byte 0x66,0x0f,0x2e,0xf7                  # ucomisd xmm6, xmm7
+    jae .LBB6_22
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xfa             # ucomisd xmm7, xmm10
+    jae .LBB6_23
+    .byte 0x66,0x44,0x0f,0x28,0xc7             # movapd xmm8, xmm7
+    .byte 0xf2,0x44,0x0f,0x58,0x05 ; .long __real@3fe0000000000000-.-4 # addsd xmm8, qword ptr [rip + 0.5]
+    .byte 0xf2,0x45,0x0f,0x2c,0xc0             # cvttsd2si r8d, xmm8
+    jmp .LBB6_23
+    .p2align 4
+.LBB6_22:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB6_23:
+    .byte 0x4c,0x8b,0x48,0x10                  # mov r9, qword ptr [rax + 16]
+    .byte 0x45,0x88,0x44,0x11,0x01             # mov byte ptr [r9 + rdx + 1], r8b
+    .byte 0x66,0x0f,0x15,0xff                  # unpckhpd xmm7, xmm7
+    .byte 0x66,0x0f,0x2e,0xf7                  # ucomisd xmm6, xmm7
+    jae .LBB6_11
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xfa             # ucomisd xmm7, xmm10
+    jae .LBB6_12
+    .byte 0xf2,0x0f,0x58,0x3d ; .long __real@3fe0000000000000-.-4 # addsd xmm7, qword ptr [rip + 0.5]
+    .byte 0xf2,0x44,0x0f,0x2c,0xc7             # cvttsd2si r8d, xmm7
+    jmp .LBB6_12
+.LBB6_29:
+    .byte 0x48,0x8b,0x8c,0x24,0x38,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 312]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0xe8 ; .long __security_check_cookie-.-4 # call __security_check_cookie
+    .byte 0xcc                                 # int3
+    .seh_endproc
+
+# xedit_colors(src, opts)
+    .def xedit_colors; .scl 2; .type 32; .endef
+    .globl __real@4004666666666666
+
+    .section .rdata,"dr",discard,__real@4004666666666666
+    .p2align 3, 0x0
+__real@4004666666666666:
+    .quad 0x4004666666666666              # double 2.5499999999999998
+    .globl __real@3fb999999999999a
+
+    .section .rdata,"dr",discard,__real@3fb999999999999a
+    .p2align 3, 0x0
+__real@3fb999999999999a:
+    .quad 0x3fb999999999999a              # double 0.10000000000000001
+    .globl __real@4014000000000000
+
+    .section .rdata,"dr",discard,__real@4014000000000000
+    .p2align 3, 0x0
+__real@4014000000000000:
+    .quad 0x4014000000000000              # double 5
+    .globl __xmm@40046666666666664004666666666666
+
+    .section .rdata,"dr",discard,__xmm@40046666666666664004666666666666
+    .p2align 4, 0x0
+__xmm@40046666666666664004666666666666:
+    .quad 0x4004666666666666              # double 2.5499999999999998
+    .quad 0x4004666666666666              # double 2.5499999999999998
+    .globl __real@3f847ae147ae147b
+
+    .section .rdata,"dr",discard,__real@3f847ae147ae147b
+    .p2align 3, 0x0
+__real@3f847ae147ae147b:
+    .quad 0x3f847ae147ae147b              # double 0.01
+    .globl __xmm@406fe00000000000406fe00000000000
+
+    .section .rdata,"dr",discard,__xmm@406fe00000000000406fe00000000000
+    .p2align 4, 0x0
+__xmm@406fe00000000000406fe00000000000:
+    .quad 0x406fe00000000000              # double 255
+    .quad 0x406fe00000000000              # double 255
+    .globl __real@3eb0c6f7a0b5ed8d
+
+    .section .rdata,"dr",discard,__real@3eb0c6f7a0b5ed8d
+    .p2align 3, 0x0
+__real@3eb0c6f7a0b5ed8d:
+    .quad 0x3eb0c6f7a0b5ed8d              # double 9.9999999999999995E-7
+    .globl __real@4076800000000000
+
+    .section .rdata,"dr",discard,__real@4076800000000000
+    .p2align 3, 0x0
+__real@4076800000000000:
+    .quad 0x4076800000000000              # double 360
+    .globl __xmm@40690000000000004059000000000000
+
+    .section .rdata,"dr",discard,__xmm@40690000000000004059000000000000
+    .p2align 4, 0x0
+__xmm@40690000000000004059000000000000:
+    .quad 0x4059000000000000              # double 100
+    .quad 0x4069000000000000              # double 200
+    .globl __xmm@80000000000000003ff0000000000000
+
+    .section .rdata,"dr",discard,__xmm@80000000000000003ff0000000000000
+    .p2align 4, 0x0
+__xmm@80000000000000003ff0000000000000:
+    .quad 0x3ff0000000000000              # double 1
+    .quad 0x8000000000000000              # double -0
+    .globl __xmm@3ff00000000000003ff0000000000000
+
+    .section .rdata,"dr",discard,__xmm@3ff00000000000003ff0000000000000
+    .p2align 4, 0x0
+__xmm@3ff00000000000003ff0000000000000:
+    .quad 0x3ff0000000000000              # double 1
+    .quad 0x3ff0000000000000              # double 1
+    .globl __real@3fd5555555555555
+
+    .section .rdata,"dr",discard,__real@3fd5555555555555
+    .p2align 3, 0x0
+__real@3fd5555555555555:
+    .quad 0x3fd5555555555555              # double 0.33333333333333331
+    .globl __real@3fc5555555555555
+
+    .section .rdata,"dr",discard,__real@3fc5555555555555
+    .p2align 3, 0x0
+__real@3fc5555555555555:
+    .quad 0x3fc5555555555555              # double 0.16666666666666666
+    .globl __real@3fe5555555555555
+
+    .section .rdata,"dr",discard,__real@3fe5555555555555
+    .p2align 3, 0x0
+__real@3fe5555555555555:
+    .quad 0x3fe5555555555555              # double 0.66666666666666663
+    .globl __real@bfd5555555555555
+
+    .section .rdata,"dr",discard,__real@bfd5555555555555
+    .p2align 3, 0x0
+__real@bfd5555555555555:
+    .quad 0xbfd5555555555555              # double -0.33333333333333331
+    .globl __xmm@c060000000000000c060000000000000
+
+    .section .rdata,"dr",discard,__xmm@c060000000000000c060000000000000
+    .p2align 4, 0x0
+__xmm@c060000000000000c060000000000000:
+    .quad 0xc060000000000000              # double -128
+    .quad 0xc060000000000000              # double -128
+    .globl __xmm@40600000000000004060000000000000
+
+    .section .rdata,"dr",discard,__xmm@40600000000000004060000000000000
+    .p2align 4, 0x0
+__xmm@40600000000000004060000000000000:
+    .quad 0x4060000000000000              # double 128
+    .quad 0x4060000000000000              # double 128
+    .globl __real@c060000000000000
+
+    .section .rdata,"dr",discard,__real@c060000000000000
+    .p2align 3, 0x0
+__real@c060000000000000:
+    .quad 0xc060000000000000              # double -128
+    .globl __real@4060000000000000
+
+    .section .rdata,"dr",discard,__real@4060000000000000
+    .p2align 3, 0x0
+__real@4060000000000000:
+    .quad 0x4060000000000000              # double 128
+    .text
+    .globl xedit_colors
+    .p2align 2
+xedit_colors:
+    .seh_proc xedit_colors
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0x18,0x01,0x00,0x00   # sub rsp, 280
+    .seh_stackalloc 280
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0x00,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 256], xmm15
+    .seh_savexmm xmm15, 256
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xf0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 240], xmm14
+    .seh_savexmm xmm14, 240
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xe0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 224], xmm13
+    .seh_savexmm xmm13, 224
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0xd0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 208], xmm12
+    .seh_savexmm xmm12, 208
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm11
+    .seh_savexmm xmm11, 192
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0xb0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 176], xmm10
+    .seh_savexmm xmm10, 176
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm9
+    .seh_savexmm xmm9, 160
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0x90,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 144], xmm8
+    .seh_savexmm xmm8, 144
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm7
+    .seh_savexmm xmm7, 128
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x70        # movapd xmmword ptr [rsp + 112], xmm6
+    .seh_savexmm xmm6, 112
+    .seh_endprologue
+    .byte 0x48,0x89,0xd7                       # mov rdi, rdx
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc2                       # sete dl
+    .byte 0x08,0xc2                            # or dl, al
+    jne .LBB7_71
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB7_71
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0xf2,0x0f,0x10,0x37                  # movsd xmm6, qword ptr [rdi]
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4059000000000000-.-4 # movsd xmm1, qword ptr [rip + 100]
+    .byte 0xf2,0x0f,0x10,0x47,0x08             # movsd xmm0, qword ptr [rdi + 8]
+    .byte 0xf2,0x0f,0x58,0xc1                  # addsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x5e,0xc1                  # divsd xmm0, xmm1
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4000000000000000-.-4 # movsd xmm1, qword ptr [rip + 2]
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0x66,0x0f,0x28,0xf8                  # movapd xmm7, xmm0
+    .byte 0xf2,0x0f,0x10,0x4f,0x10             # movsd xmm1, qword ptr [rdi + 16]
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fb999999999999a-.-4 # movsd xmm0, qword ptr [rip + 0.1]
+    .byte 0x66,0x0f,0x2e,0xc1                  # ucomisd xmm0, xmm1
+    ja .LBB7_5
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@4014000000000000-.-4 # movsd xmm0, qword ptr [rip + 5]
+    .byte 0x66,0x0f,0x2e,0xc8                  # ucomisd xmm1, xmm0
+    ja .LBB7_5
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+.LBB7_5:
+    .byte 0xf2,0x0f,0x10,0x4f,0x18             # movsd xmm1, qword ptr [rdi + 24]
+    .byte 0x66,0x0f,0x54,0x0d ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm1, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0xb3,0x01                            # mov bl, 1
+    .byte 0x66,0x0f,0x2e,0x0d ; .long __real@3f847ae147ae147b-.-4 # ucomisd xmm1, qword ptr [rip + 0.01]
+    ja .LBB7_8
+    .byte 0xf2,0x0f,0x10,0x4f,0x20             # movsd xmm1, qword ptr [rdi + 32]
+    .byte 0x66,0x0f,0x54,0x0d ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm1, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x66,0x0f,0x2e,0x0d ; .long __real@3f847ae147ae147b-.-4 # ucomisd xmm1, qword ptr [rip + 0.01]
+    ja .LBB7_8
+    .byte 0xf2,0x0f,0x10,0x4f,0x28             # movsd xmm1, qword ptr [rdi + 40]
+    .byte 0x66,0x0f,0x54,0x0d ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm1, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x66,0x0f,0x2e,0x0d ; .long __real@3f847ae147ae147b-.-4 # ucomisd xmm1, qword ptr [rip + 0.01]
+    .byte 0x0f,0x97,0xc3                       # seta bl
+.LBB7_8:
+    .byte 0x48,0x63,0x06                       # movsxd rax, dword ptr [rsi]
+    .byte 0x4c,0x63,0x76,0x04                  # movsxd r14, dword ptr [rsi + 4]
+    .byte 0x4c,0x0f,0xaf,0xf0                  # imul r14, rax
+    .byte 0x49,0xc1,0xe6,0x02                  # shl r14, 2
+    .byte 0x4d,0x85,0xf6                       # test r14, r14
+    je .LBB7_72
+    .byte 0x66,0x44,0x0f,0x10,0x47,0x30        # movupd xmm8, xmmword ptr [rdi + 48]
+    .byte 0xf2,0x44,0x0f,0x10,0x0d ; .long __real@3ff0000000000000-.-4 # movsd xmm9, qword ptr [rip + 1]
+    .byte 0x66,0x45,0x0f,0xc6,0xc0,0x01        # shufpd xmm8, xmm8, 1
+    .byte 0xf2,0x44,0x0f,0x10,0x57,0x40        # movsd xmm10, qword ptr [rdi + 64]
+    .byte 0xf2,0x0f,0x59,0x35 ; .long __real@4004666666666666-.-4 # mulsd xmm6, qword ptr [rip + 2.55]
+    .byte 0x66,0x45,0x0f,0x28,0xf9             # movapd xmm15, xmm9
+    .byte 0xf2,0x44,0x0f,0x5e,0xf8             # divsd xmm15, xmm0
+    .byte 0x66,0x44,0x0f,0x59,0x05 ; .long __xmm@40046666666666664004666666666666-.-4 # mulpd xmm8, xmmword ptr [rip + __xmm@40046666666666664004666666666666]
+    .byte 0xf2,0x44,0x0f,0x59,0x15 ; .long __real@4004666666666666-.-4 # mulsd xmm10, qword ptr [rip + 2.55]
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0x66,0x0f,0x14,0xc6                  # unpcklpd xmm0, xmm6
+    .byte 0x66,0x0f,0x29,0x44,0x24,0x60        # movapd xmmword ptr [rsp + 96], xmm0
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0x66,0x0f,0x14,0xc7                  # unpcklpd xmm0, xmm7
+    .byte 0x66,0x0f,0x29,0x44,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm0
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@406fe00000000000-.-4 # movsd xmm2, qword ptr [rip + 255]
+    .byte 0x66,0x45,0x0f,0x57,0xed             # xorpd xmm13, xmm13
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x40        # movapd xmmword ptr [rsp + 64], xmm7
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x30   # movapd xmmword ptr [rsp + 48], xmm8
+    .byte 0xf2,0x44,0x0f,0x11,0x54,0x24,0x28   # movsd qword ptr [rsp + 40], xmm10
+    .byte 0xf2,0x44,0x0f,0x11,0x7c,0x24,0x20   # movsd qword ptr [rsp + 32], xmm15
+    jmp .LBB7_12
+    .p2align 4
+.LBB7_10:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB7_11:
+    .byte 0x48,0x8b,0x4e,0x10                  # mov rcx, qword ptr [rsi + 16]
+    .byte 0x42,0x88,0x44,0x39,0x02             # mov byte ptr [rcx + r15 + 2], al
+    .byte 0x49,0x83,0xc7,0x04                  # add r15, 4
+    .byte 0x4d,0x39,0xf7                       # cmp r15, r14
+    jae .LBB7_72
+.LBB7_12:  # inner loop
+    .byte 0x4c,0x8b,0x66,0x10                  # mov r12, qword ptr [rsi + 16]
+    .byte 0x43,0x0f,0xb6,0x04,0x3c             # movzx eax, byte ptr [r12 + r15]
+    .byte 0x45,0x0f,0x57,0xdb                  # xorps xmm11, xmm11
+    .byte 0xf2,0x44,0x0f,0x2a,0xd8             # cvtsi2sd xmm11, eax
+    .byte 0x43,0x0f,0xb7,0x44,0x3c,0x01        # movzx eax, word ptr [r12 + r15 + 1]
+    .byte 0x66,0x0f,0x6e,0xc0                  # movd xmm0, eax
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .byte 0x66,0x0f,0x60,0xc1                  # punpcklbw xmm0, xmm1
+    .byte 0x66,0x0f,0x61,0xc1                  # punpcklwd xmm0, xmm1
+    .byte 0xf3,0x44,0x0f,0xe6,0xe0             # cvtdq2pd xmm12, xmm0
+    .byte 0x84,0xdb                            # test bl, bl
+    je .LBB7_48
+    .byte 0x66,0x45,0x0f,0x28,0xd1             # movapd xmm10, xmm9
+    .byte 0x66,0x0f,0x28,0xfe                  # movapd xmm7, xmm6
+    .byte 0xf2,0x44,0x0f,0x5e,0xda             # divsd xmm11, xmm2
+    .byte 0x66,0x44,0x0f,0x5e,0x25 ; .long __xmm@406fe00000000000406fe00000000000-.-4 # divpd xmm12, xmmword ptr [rip + __xmm@406fe00000000000406fe00000000000]
+    .byte 0x66,0x41,0x0f,0x28,0xc4             # movapd xmm0, xmm12
+    .byte 0x66,0x41,0x0f,0xc6,0xc4,0x01        # shufpd xmm0, xmm12, 1
+    .byte 0x66,0x41,0x0f,0xc2,0xc4,0x01        # cmpltpd xmm0, xmm12
+    .byte 0x66,0x41,0x0f,0x28,0xcc             # movapd xmm1, xmm12
+    .byte 0x66,0x41,0x0f,0x15,0xcc             # unpckhpd xmm1, xmm12
+    .byte 0x66,0x41,0x0f,0x28,0xd4             # movapd xmm2, xmm12
+    .byte 0x66,0x41,0x0f,0x14,0xd4             # unpcklpd xmm2, xmm12
+    .byte 0x66,0x0f,0x28,0xd9                  # movapd xmm3, xmm1
+    .byte 0x66,0x0f,0x54,0xd8                  # andpd xmm3, xmm0
+    .byte 0x66,0x0f,0x55,0xc2                  # andnpd xmm0, xmm2
+    .byte 0x66,0x0f,0x56,0xc3                  # orpd xmm0, xmm3
+    .byte 0x66,0x0f,0x28,0xd0                  # movapd xmm2, xmm0
+    .byte 0xf2,0x41,0x0f,0x10,0xd3             # movsd xmm2, xmm11
+    .byte 0x66,0x44,0x0f,0x28,0xf0             # movapd xmm14, xmm0
+    .byte 0x66,0x45,0x0f,0x14,0xf3             # unpcklpd xmm14, xmm11
+    .byte 0x66,0x44,0x0f,0xc2,0xf2,0x01        # cmpltpd xmm14, xmm2
+    .byte 0x66,0x41,0x0f,0x28,0xd3             # movapd xmm2, xmm11
+    .byte 0x66,0x41,0x0f,0x14,0xd3             # unpcklpd xmm2, xmm11
+    .byte 0x66,0x41,0x0f,0x54,0xc6             # andpd xmm0, xmm14
+    .byte 0x66,0x44,0x0f,0x55,0xf2             # andnpd xmm14, xmm2
+    .byte 0x66,0x44,0x0f,0x56,0xf0             # orpd xmm14, xmm0
+    .byte 0x66,0x45,0x0f,0x70,0xfe,0xee        # pshufd xmm15, xmm14, 238
+    .byte 0x66,0x45,0x0f,0x6f,0xcf             # movdqa xmm9, xmm15
+    .byte 0xf2,0x45,0x0f,0x58,0xce             # addsd xmm9, xmm14
+    .byte 0x66,0x45,0x0f,0x28,0xc1             # movapd xmm8, xmm9
+    .byte 0xf2,0x44,0x0f,0x59,0x05 ; .long __real@3fe0000000000000-.-4 # mulsd xmm8, qword ptr [rip + 0.5]
+    .byte 0x66,0x45,0x0f,0x6f,0xef             # movdqa xmm13, xmm15
+    .byte 0xf2,0x45,0x0f,0x5c,0xee             # subsd xmm13, xmm14
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3eb0c6f7a0b5ed8d-.-4 # movsd xmm2, qword ptr [rip + 1e-06]
+    .byte 0x66,0x41,0x0f,0x2e,0xd5             # ucomisd xmm2, xmm13
+    .byte 0x66,0x0f,0x57,0xf6                  # xorpd xmm6, xmm6
+    ja .LBB7_20
+    .byte 0x66,0x44,0x0f,0x2e,0xf9             # ucomisd xmm15, xmm1
+    jne .LBB7_16
+    jp .LBB7_16
+    .byte 0x66,0x41,0x0f,0x28,0xc4             # movapd xmm0, xmm12
+    .byte 0xf2,0x41,0x0f,0x5c,0xc3             # subsd xmm0, xmm11
+    .byte 0xf2,0x41,0x0f,0x5e,0xc5             # divsd xmm0, xmm13
+    .byte 0xf2,0x45,0x0f,0xc2,0xe3,0x01        # cmpltsd xmm12, xmm11
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@4018000000000000-.-4 # movsd xmm6, qword ptr [rip + 6]
+    .byte 0x66,0x44,0x0f,0x54,0xe6             # andpd xmm12, xmm6
+    .byte 0xf2,0x44,0x0f,0x58,0xe0             # addsd xmm12, xmm0
+    .byte 0x66,0x41,0x0f,0x28,0xc4             # movapd xmm0, xmm12
+    .byte 0x66,0x0f,0x28,0xce                  # movapd xmm1, xmm6
+    .byte 0xe8 ; .long fmod-.-4                # call fmod
+    jmp .LBB7_19
+.LBB7_16:
+    .byte 0x66,0x45,0x0f,0x2e,0xfc             # ucomisd xmm15, xmm12
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@4018000000000000-.-4 # movsd xmm6, qword ptr [rip + 6]
+    jne .LBB7_18
+    jp .LBB7_18
+    .byte 0xf2,0x44,0x0f,0x5c,0xd9             # subsd xmm11, xmm1
+    .byte 0xf2,0x45,0x0f,0x5e,0xdd             # divsd xmm11, xmm13
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@4000000000000000-.-4 # addsd xmm11, qword ptr [rip + 2]
+    .byte 0x66,0x41,0x0f,0x28,0xc3             # movapd xmm0, xmm11
+    jmp .LBB7_19
+.LBB7_18:
+    .byte 0xf2,0x41,0x0f,0x5c,0xcc             # subsd xmm1, xmm12
+    .byte 0xf2,0x41,0x0f,0x5e,0xcd             # divsd xmm1, xmm13
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@4010000000000000-.-4 # addsd xmm1, qword ptr [rip + 4]
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .p2align 4
+.LBB7_19:
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4000000000000000-.-4 # movsd xmm1, qword ptr [rip + 2]
+    .byte 0xf2,0x41,0x0f,0x5c,0xcf             # subsd xmm1, xmm15
+    .byte 0xf2,0x41,0x0f,0x5c,0xce             # subsd xmm1, xmm14
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fe0000000000000-.-4 # movsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0xc2,0xd0,0x01        # cmpltsd xmm2, xmm8
+    .byte 0x66,0x0f,0x54,0xca                  # andpd xmm1, xmm2
+    .byte 0x66,0x41,0x0f,0x55,0xd1             # andnpd xmm2, xmm9
+    .byte 0x66,0x0f,0x56,0xd1                  # orpd xmm2, xmm1
+    .byte 0xf2,0x44,0x0f,0x5e,0xea             # divsd xmm13, xmm2
+    .byte 0xf2,0x0f,0x5e,0xc6                  # divsd xmm0, xmm6
+    .byte 0x66,0x41,0x0f,0x28,0xf5             # movapd xmm6, xmm13
+.LBB7_20:
+    .byte 0xf2,0x0f,0x10,0x4f,0x18             # movsd xmm1, qword ptr [rdi + 24]
+    .byte 0xf2,0x0f,0x5e,0x0d ; .long __real@4076800000000000-.-4 # divsd xmm1, qword ptr [rip + 360]
+    .byte 0xf2,0x0f,0x58,0xc8                  # addsd xmm1, xmm0
+    .byte 0x66,0x45,0x0f,0x28,0xca             # movapd xmm9, xmm10
+    .byte 0xf2,0x41,0x0f,0x58,0xca             # addsd xmm1, xmm10
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .byte 0x66,0x41,0x0f,0x28,0xca             # movapd xmm1, xmm10
+    .byte 0xe8 ; .long fmod-.-4                # call fmod
+    .byte 0x66,0x0f,0x10,0x4f,0x20             # movupd xmm1, xmmword ptr [rdi + 32]
+    .byte 0x66,0x0f,0x5e,0x0d ; .long __xmm@40690000000000004059000000000000-.-4 # divpd xmm1, xmmword ptr [rip + __xmm@40690000000000004059000000000000]
+    .byte 0x66,0x0f,0x58,0x0d ; .long __xmm@80000000000000003ff0000000000000-.-4 # addpd xmm1, xmmword ptr [rip + __xmm@80000000000000003ff0000000000000]
+    .byte 0x66,0x0f,0x28,0xd6                  # movapd xmm2, xmm6
+    .byte 0x66,0x41,0x0f,0x14,0xd0             # unpcklpd xmm2, xmm8
+    .byte 0x66,0x0f,0x58,0xd1                  # addpd xmm2, xmm1
+    .byte 0x66,0x0f,0x59,0xce                  # mulpd xmm1, xmm6
+    .byte 0x66,0x0f,0xc6,0xca,0x02             # shufpd xmm1, xmm2, 2
+    .byte 0x66,0x0f,0x57,0xd2                  # xorpd xmm2, xmm2
+    .byte 0x66,0x0f,0x5f,0xd1                  # maxpd xmm2, xmm1
+    .byte 0x66,0x0f,0x28,0x0d ; .long __xmm@3ff00000000000003ff0000000000000-.-4 # movapd xmm1, xmmword ptr [rip + __xmm@3ff00000000000003ff0000000000000]
+    .byte 0x66,0x0f,0xc2,0xca,0x01             # cmpltpd xmm1, xmm2
+    .byte 0x66,0x0f,0x50,0xc1                  # movmskpd eax, xmm1
+    .byte 0x66,0x41,0x0f,0x28,0xca             # movapd xmm1, xmm10
+    .byte 0xa8,0x01                            # test al, 1
+    jne .LBB7_22
+    .byte 0x66,0x0f,0x28,0xca                  # movapd xmm1, xmm2
+.LBB7_22:
+    .byte 0x66,0x45,0x0f,0x28,0xd9             # movapd xmm11, xmm9
+    .byte 0xa8,0x02                            # test al, 2
+    .byte 0x66,0x0f,0x28,0xf7                  # movapd xmm6, xmm7
+    .byte 0x66,0x44,0x0f,0x28,0x44,0x24,0x30   # movapd xmm8, xmmword ptr [rsp + 48]
+    .byte 0xf2,0x44,0x0f,0x10,0x54,0x24,0x28   # movsd xmm10, qword ptr [rsp + 40]
+    # xmm10 = mem[0],zero
+    .byte 0xf2,0x44,0x0f,0x10,0x7c,0x24,0x20   # movsd xmm15, qword ptr [rsp + 32]
+    # xmm15 = mem[0],zero
+    .byte 0x66,0x45,0x0f,0x57,0xed             # xorpd xmm13, xmm13
+    .byte 0xf2,0x0f,0x10,0x2d ; .long __real@3fe5555555555555-.-4 # movsd xmm5, qword ptr [rip + 0.666666666666667]
+    jne .LBB7_24
+    .byte 0x66,0x0f,0x15,0xd2                  # unpckhpd xmm2, xmm2
+    .byte 0x66,0x44,0x0f,0x28,0xda             # movapd xmm11, xmm2
+.LBB7_24:
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3eb0c6f7a0b5ed8d-.-4 # movsd xmm2, qword ptr [rip + 1e-06]
+    .byte 0x66,0x0f,0x2e,0xd1                  # ucomisd xmm2, xmm1
+    .byte 0x66,0x0f,0x28,0x7c,0x24,0x40        # movapd xmm7, xmmword ptr [rsp + 64]
+    jbe .LBB7_26
+    .byte 0x66,0x45,0x0f,0x28,0xe3             # movapd xmm12, xmm11
+    .byte 0x66,0x41,0x0f,0x28,0xd3             # movapd xmm2, xmm11
+    jmp .LBB7_47
+    .p2align 4
+.LBB7_26:
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fe0000000000000-.-4 # movsd xmm2, qword ptr [rip + 0.5]
+    .byte 0x66,0x41,0x0f,0x2e,0xd3             # ucomisd xmm2, xmm11
+    jbe .LBB7_28
+    .byte 0xf2,0x41,0x0f,0x58,0xc9             # addsd xmm1, xmm9
+    .byte 0xf2,0x41,0x0f,0x59,0xcb             # mulsd xmm1, xmm11
+    jmp .LBB7_29
+.LBB7_28:
+    .byte 0x66,0x41,0x0f,0x28,0xd3             # movapd xmm2, xmm11
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x41,0x0f,0x58,0xcb             # addsd xmm1, xmm11
+    .byte 0xf2,0x0f,0x5c,0xca                  # subsd xmm1, xmm2
+.LBB7_29:
+    .byte 0xf2,0x45,0x0f,0x58,0xdb             # addsd xmm11, xmm11
+    .byte 0xf2,0x44,0x0f,0x5c,0xd9             # subsd xmm11, xmm1
+    .byte 0x66,0x0f,0x28,0xd0                  # movapd xmm2, xmm0
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fd5555555555555-.-4 # addsd xmm2, qword ptr [rip + 0.333333333333333]
+    .byte 0x66,0x0f,0x28,0xda                  # movapd xmm3, xmm2
+    .byte 0xf2,0x41,0x0f,0x58,0xd9             # addsd xmm3, xmm9
+    .byte 0x66,0x0f,0x28,0xe2                  # movapd xmm4, xmm2
+    .byte 0xf2,0x41,0x0f,0xc2,0xe5,0x01        # cmpltsd xmm4, xmm13
+    .byte 0x66,0x0f,0x54,0xdc                  # andpd xmm3, xmm4
+    .byte 0x66,0x0f,0x55,0xe2                  # andnpd xmm4, xmm2
+    .byte 0x66,0x0f,0x56,0xe3                  # orpd xmm4, xmm3
+    .byte 0x66,0x0f,0x28,0xd4                  # movapd xmm2, xmm4
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@bff0000000000000-.-4 # addsd xmm2, qword ptr [rip + -1]
+    .byte 0x66,0x41,0x0f,0x28,0xd9             # movapd xmm3, xmm9
+    .byte 0xf2,0x0f,0xc2,0xdc,0x01             # cmpltsd xmm3, xmm4
+    .byte 0x66,0x0f,0x54,0xd3                  # andpd xmm2, xmm3
+    .byte 0x66,0x0f,0x55,0xdc                  # andnpd xmm3, xmm4
+    .byte 0x66,0x0f,0x56,0xda                  # orpd xmm3, xmm2
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fc5555555555555-.-4 # movsd xmm2, qword ptr [rip + 0.166666666666667]
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    jbe .LBB7_32
+    .byte 0x66,0x0f,0x28,0xd1                  # movapd xmm2, xmm1
+    .byte 0xf2,0x41,0x0f,0x5c,0xd3             # subsd xmm2, xmm11
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@4018000000000000-.-4 # movsd xmm4, qword ptr [rip + 6]
+    .byte 0xf2,0x0f,0x59,0xd4                  # mulsd xmm2, xmm4
+.LBB7_31:
+    .byte 0xf2,0x0f,0x59,0xd3                  # mulsd xmm2, xmm3
+    .byte 0xf2,0x41,0x0f,0x58,0xd3             # addsd xmm2, xmm11
+    jmp .LBB7_35
+.LBB7_32:
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fe0000000000000-.-4 # movsd xmm2, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x2e,0xd3                  # ucomisd xmm2, xmm3
+    .byte 0x66,0x0f,0x28,0xd1                  # movapd xmm2, xmm1
+    ja .LBB7_35
+    .byte 0x66,0x0f,0x2e,0xeb                  # ucomisd xmm5, xmm3
+    .byte 0x66,0x41,0x0f,0x28,0xd3             # movapd xmm2, xmm11
+    jbe .LBB7_35
+    .byte 0x66,0x0f,0x28,0xe1                  # movapd xmm4, xmm1
+    .byte 0xf2,0x41,0x0f,0x5c,0xe3             # subsd xmm4, xmm11
+    .byte 0x66,0x0f,0x28,0xd5                  # movapd xmm2, xmm5
+    .byte 0xf2,0x0f,0x5c,0xd3                  # subsd xmm2, xmm3
+    .byte 0xf2,0x0f,0x59,0xd4                  # mulsd xmm2, xmm4
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@4018000000000000-.-4 # movsd xmm3, qword ptr [rip + 6]
+    jmp .LBB7_31
+    .p2align 4
+.LBB7_35:
+    .byte 0x66,0x0f,0x28,0xd8                  # movapd xmm3, xmm0
+    .byte 0xf2,0x41,0x0f,0x58,0xd9             # addsd xmm3, xmm9
+    .byte 0x66,0x0f,0x28,0xe0                  # movapd xmm4, xmm0
+    .byte 0xf2,0x41,0x0f,0xc2,0xe5,0x01        # cmpltsd xmm4, xmm13
+    .byte 0x66,0x0f,0x54,0xdc                  # andpd xmm3, xmm4
+    .byte 0x66,0x0f,0x55,0xe0                  # andnpd xmm4, xmm0
+    .byte 0x66,0x0f,0x56,0xe3                  # orpd xmm4, xmm3
+    .byte 0x66,0x0f,0x28,0xec                  # movapd xmm5, xmm4
+    .byte 0xf2,0x0f,0x58,0x2d ; .long __real@bff0000000000000-.-4 # addsd xmm5, qword ptr [rip + -1]
+    .byte 0x66,0x41,0x0f,0x28,0xd9             # movapd xmm3, xmm9
+    .byte 0xf2,0x0f,0xc2,0xdc,0x01             # cmpltsd xmm3, xmm4
+    .byte 0x66,0x0f,0x54,0xeb                  # andpd xmm5, xmm3
+    .byte 0x66,0x0f,0x55,0xdc                  # andnpd xmm3, xmm4
+    .byte 0x66,0x0f,0x56,0xdd                  # orpd xmm3, xmm5
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@3fc5555555555555-.-4 # movsd xmm4, qword ptr [rip + 0.166666666666667]
+    .byte 0x66,0x0f,0x2e,0xe3                  # ucomisd xmm4, xmm3
+    jbe .LBB7_38
+    .byte 0x66,0x44,0x0f,0x28,0xe1             # movapd xmm12, xmm1
+    .byte 0xf2,0x45,0x0f,0x5c,0xe3             # subsd xmm12, xmm11
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@4018000000000000-.-4 # movsd xmm4, qword ptr [rip + 6]
+    .byte 0xf2,0x44,0x0f,0x59,0xe4             # mulsd xmm12, xmm4
+.LBB7_37:
+    .byte 0xf2,0x44,0x0f,0x59,0xe3             # mulsd xmm12, xmm3
+    .byte 0xf2,0x45,0x0f,0x58,0xe3             # addsd xmm12, xmm11
+    jmp .LBB7_41
+.LBB7_38:
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@3fe0000000000000-.-4 # movsd xmm4, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x2e,0xe3                  # ucomisd xmm4, xmm3
+    .byte 0x66,0x44,0x0f,0x28,0xe1             # movapd xmm12, xmm1
+    ja .LBB7_41
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@3fe5555555555555-.-4 # movsd xmm4, qword ptr [rip + 0.666666666666667]
+    .byte 0x66,0x0f,0x2e,0xe3                  # ucomisd xmm4, xmm3
+    .byte 0x66,0x45,0x0f,0x28,0xe3             # movapd xmm12, xmm11
+    jbe .LBB7_41
+    .byte 0x66,0x0f,0x28,0xe1                  # movapd xmm4, xmm1
+    .byte 0xf2,0x41,0x0f,0x5c,0xe3             # subsd xmm4, xmm11
+    .byte 0xf2,0x44,0x0f,0x10,0x25 ; .long __real@3fe5555555555555-.-4 # movsd xmm12, qword ptr [rip + 0.666666666666667]
+    .byte 0xf2,0x44,0x0f,0x5c,0xe3             # subsd xmm12, xmm3
+    .byte 0xf2,0x44,0x0f,0x59,0xe4             # mulsd xmm12, xmm4
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@4018000000000000-.-4 # movsd xmm3, qword ptr [rip + 6]
+    jmp .LBB7_37
+    .p2align 4
+.LBB7_41:
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@bfd5555555555555-.-4 # addsd xmm0, qword ptr [rip + -0.333333333333333]
+    .byte 0x66,0x0f,0x28,0xd8                  # movapd xmm3, xmm0
+    .byte 0xf2,0x41,0x0f,0x58,0xd9             # addsd xmm3, xmm9
+    .byte 0x66,0x0f,0x28,0xe0                  # movapd xmm4, xmm0
+    .byte 0xf2,0x41,0x0f,0xc2,0xe5,0x01        # cmpltsd xmm4, xmm13
+    .byte 0x66,0x0f,0x54,0xdc                  # andpd xmm3, xmm4
+    .byte 0x66,0x0f,0x55,0xe0                  # andnpd xmm4, xmm0
+    .byte 0x66,0x0f,0x56,0xe3                  # orpd xmm4, xmm3
+    .byte 0x66,0x0f,0x28,0xdc                  # movapd xmm3, xmm4
+    .byte 0xf2,0x0f,0x58,0x1d ; .long __real@bff0000000000000-.-4 # addsd xmm3, qword ptr [rip + -1]
+    .byte 0x66,0x41,0x0f,0x28,0xc1             # movapd xmm0, xmm9
+    .byte 0xf2,0x0f,0xc2,0xc4,0x01             # cmpltsd xmm0, xmm4
+    .byte 0x66,0x0f,0x54,0xd8                  # andpd xmm3, xmm0
+    .byte 0x66,0x0f,0x55,0xc4                  # andnpd xmm0, xmm4
+    .byte 0x66,0x0f,0x56,0xc3                  # orpd xmm0, xmm3
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@3fc5555555555555-.-4 # movsd xmm3, qword ptr [rip + 0.166666666666667]
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jbe .LBB7_43
+    .byte 0xf2,0x41,0x0f,0x5c,0xcb             # subsd xmm1, xmm11
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@4018000000000000-.-4 # movsd xmm3, qword ptr [rip + 6]
+    .byte 0xf2,0x0f,0x59,0xcb                  # mulsd xmm1, xmm3
+    .byte 0xf2,0x0f,0x59,0xc8                  # mulsd xmm1, xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xd9             # addsd xmm11, xmm1
+    jmp .LBB7_47
+.LBB7_43:
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@3fe0000000000000-.-4 # movsd xmm3, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jbe .LBB7_45
+    .byte 0x66,0x44,0x0f,0x28,0xd9             # movapd xmm11, xmm1
+    jmp .LBB7_47
+.LBB7_45:
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@3fe5555555555555-.-4 # movsd xmm3, qword ptr [rip + 0.666666666666667]
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jbe .LBB7_47
+    .byte 0xf2,0x41,0x0f,0x5c,0xcb             # subsd xmm1, xmm11
+    .byte 0xf2,0x0f,0x5c,0xd8                  # subsd xmm3, xmm0
+    .byte 0xf2,0x0f,0x59,0xd9                  # mulsd xmm3, xmm1
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@4018000000000000-.-4 # movsd xmm0, qword ptr [rip + 6]
+    .byte 0xf2,0x0f,0x59,0xd8                  # mulsd xmm3, xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xdb             # addsd xmm11, xmm3
+    .p2align 4
+.LBB7_47:
+    .byte 0x66,0x44,0x0f,0x14,0xe2             # unpcklpd xmm12, xmm2
+    .byte 0x66,0x44,0x0f,0x59,0x25 ; .long __xmm@406fe00000000000406fe00000000000-.-4 # mulpd xmm12, xmmword ptr [rip + __xmm@406fe00000000000406fe00000000000]
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@406fe00000000000-.-4 # movsd xmm2, qword ptr [rip + 255]
+    .byte 0xf2,0x44,0x0f,0x59,0xda             # mulsd xmm11, xmm2
+.LBB7_48:
+    .byte 0x66,0x44,0x0f,0x58,0x64,0x24,0x60   # addpd xmm12, xmmword ptr [rsp + 96]
+    .byte 0x66,0x44,0x0f,0x58,0x25 ; .long __xmm@c060000000000000c060000000000000-.-4 # addpd xmm12, xmmword ptr [rip + __xmm@c060000000000000c060000000000000]
+    .byte 0x66,0x44,0x0f,0x59,0x64,0x24,0x50   # mulpd xmm12, xmmword ptr [rsp + 80]
+    .byte 0x66,0x44,0x0f,0x58,0x25 ; .long __xmm@40600000000000004060000000000000-.-4 # addpd xmm12, xmmword ptr [rip + __xmm@40600000000000004060000000000000]
+    .byte 0x66,0x45,0x0f,0x58,0xe0             # addpd xmm12, xmm8
+    .byte 0xf2,0x44,0x0f,0x58,0xde             # addsd xmm11, xmm6
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@c060000000000000-.-4 # addsd xmm11, qword ptr [rip + -128]
+    .byte 0xf2,0x44,0x0f,0x59,0xdf             # mulsd xmm11, xmm7
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@4060000000000000-.-4 # addsd xmm11, qword ptr [rip + 128]
+    .byte 0xf2,0x45,0x0f,0x58,0xda             # addsd xmm11, xmm10
+    .byte 0xf2,0x0f,0x10,0x47,0x10             # movsd xmm0, qword ptr [rdi + 16]
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@bff0000000000000-.-4 # addsd xmm0, qword ptr [rip + -1]
+    .byte 0x66,0x0f,0x54,0x05 ; .long __xmm@7fffffffffffffff7fffffffffffffff-.-4 # andpd xmm0, xmmword ptr [rip + __xmm@7fffffffffffffff7fffffffffffffff]
+    .byte 0x66,0x0f,0x2e,0x05 ; .long __real@3f847ae147ae147b-.-4 # ucomisd xmm0, qword ptr [rip + 0.01]
+    jbe .LBB7_59
+    .byte 0x66,0x41,0x0f,0x28,0xcc             # movapd xmm1, xmm12
+    .byte 0x66,0x41,0x0f,0x15,0xcc             # unpckhpd xmm1, xmm12
+    .byte 0x66,0x45,0x0f,0x57,0xf6             # xorpd xmm14, xmm14
+    .byte 0x66,0x44,0x0f,0x2e,0xf1             # ucomisd xmm14, xmm1
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    jae .LBB7_52
+    .byte 0x66,0x0f,0x2e,0xca                  # ucomisd xmm1, xmm2
+    .byte 0x66,0x0f,0x28,0xc2                  # movapd xmm0, xmm2
+    jae .LBB7_52
+    .byte 0xf2,0x0f,0x58,0x0d ; .long __real@3fe0000000000000-.-4 # addsd xmm1, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xc1                  # cvttsd2si eax, xmm1
+    .byte 0x0f,0xb6,0xc0                       # movzx eax, al
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+.LBB7_52:
+    .byte 0xf2,0x0f,0x5e,0xc2                  # divsd xmm0, xmm2
+    .byte 0x66,0x41,0x0f,0x28,0xcf             # movapd xmm1, xmm15
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@406fe00000000000-.-4 # movsd xmm1, qword ptr [rip + 255]
+    .byte 0x66,0x44,0x0f,0x28,0xe8             # movapd xmm13, xmm0
+    .byte 0x66,0x45,0x0f,0x2e,0xf4             # ucomisd xmm14, xmm12
+    jae .LBB7_55
+    .byte 0x66,0x44,0x0f,0x2e,0xe1             # ucomisd xmm12, xmm1
+    .byte 0x66,0x44,0x0f,0x28,0xf1             # movapd xmm14, xmm1
+    jae .LBB7_55
+    .byte 0xf2,0x44,0x0f,0x58,0x25 ; .long __real@3fe0000000000000-.-4 # addsd xmm12, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0x2c,0xc4             # cvttsd2si eax, xmm12
+    .byte 0x0f,0xb6,0xc0                       # movzx eax, al
+    .byte 0x45,0x0f,0x57,0xf6                  # xorps xmm14, xmm14
+    .byte 0xf2,0x44,0x0f,0x2a,0xf0             # cvtsi2sd xmm14, eax
+.LBB7_55:
+    .byte 0xf2,0x44,0x0f,0x5e,0xf1             # divsd xmm14, xmm1
+    .byte 0x66,0x41,0x0f,0x28,0xc6             # movapd xmm0, xmm14
+    .byte 0x66,0x41,0x0f,0x28,0xcf             # movapd xmm1, xmm15
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@406fe00000000000-.-4 # movsd xmm1, qword ptr [rip + 255]
+    .byte 0x66,0x44,0x0f,0x28,0xe0             # movapd xmm12, xmm0
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0x66,0x41,0x0f,0x2e,0xc3             # ucomisd xmm0, xmm11
+    jae .LBB7_58
+    .byte 0x66,0x44,0x0f,0x2e,0xd9             # ucomisd xmm11, xmm1
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    jae .LBB7_58
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@3fe0000000000000-.-4 # addsd xmm11, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0x2c,0xc3             # cvttsd2si eax, xmm11
+    .byte 0x0f,0xb6,0xc0                       # movzx eax, al
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+.LBB7_58:
+    .byte 0xf2,0x44,0x0f,0x59,0xe9             # mulsd xmm13, xmm1
+    .byte 0xf2,0x44,0x0f,0x59,0xe1             # mulsd xmm12, xmm1
+    .byte 0x66,0x45,0x0f,0x14,0xe5             # unpcklpd xmm12, xmm13
+    .byte 0xf2,0x0f,0x5e,0xc1                  # divsd xmm0, xmm1
+    .byte 0x66,0x41,0x0f,0x28,0xcf             # movapd xmm1, xmm15
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@406fe00000000000-.-4 # movsd xmm2, qword ptr [rip + 255]
+    .byte 0x66,0x44,0x0f,0x28,0xd8             # movapd xmm11, xmm0
+    .byte 0xf2,0x44,0x0f,0x59,0xda             # mulsd xmm11, xmm2
+    .byte 0x66,0x45,0x0f,0x57,0xed             # xorpd xmm13, xmm13
+.LBB7_59:
+    .byte 0x66,0x45,0x0f,0x2e,0xeb             # ucomisd xmm13, xmm11
+    jae .LBB7_62
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x44,0x0f,0x2e,0xda             # ucomisd xmm11, xmm2
+    jae .LBB7_63
+    .byte 0xf2,0x44,0x0f,0x58,0x1d ; .long __real@3fe0000000000000-.-4 # addsd xmm11, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0x2c,0xc3             # cvttsd2si eax, xmm11
+    jmp .LBB7_63
+    .p2align 4
+.LBB7_62:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB7_63:
+    .byte 0x43,0x88,0x04,0x3c                  # mov byte ptr [r12 + r15], al
+    .byte 0x66,0x45,0x0f,0x2e,0xec             # ucomisd xmm13, xmm12
+    jae .LBB7_66
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x44,0x0f,0x2e,0xe2             # ucomisd xmm12, xmm2
+    jae .LBB7_67
+    .byte 0x66,0x41,0x0f,0x28,0xc4             # movapd xmm0, xmm12
+    .byte 0xf2,0x0f,0x58,0x05 ; .long __real@3fe0000000000000-.-4 # addsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xc0                  # cvttsd2si eax, xmm0
+    jmp .LBB7_67
+    .p2align 4
+.LBB7_66:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB7_67:
+    .byte 0x48,0x8b,0x4e,0x10                  # mov rcx, qword ptr [rsi + 16]
+    .byte 0x42,0x88,0x44,0x39,0x01             # mov byte ptr [rcx + r15 + 1], al
+    .byte 0x66,0x45,0x0f,0x15,0xe4             # unpckhpd xmm12, xmm12
+    .byte 0x66,0x45,0x0f,0x2e,0xec             # ucomisd xmm13, xmm12
+    jae .LBB7_10
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x44,0x0f,0x2e,0xe2             # ucomisd xmm12, xmm2
+    jae .LBB7_11
+    .byte 0xf2,0x44,0x0f,0x58,0x25 ; .long __real@3fe0000000000000-.-4 # addsd xmm12, qword ptr [rip + 0.5]
+    .byte 0xf2,0x41,0x0f,0x2c,0xc4             # cvttsd2si eax, xmm12
+    jmp .LBB7_11
+.LBB7_71:
+    .byte 0x31,0xf6                            # xor esi, esi
+.LBB7_72:
+    .byte 0x48,0x89,0xf0                       # mov rax, rsi
+    .byte 0x0f,0x28,0x74,0x24,0x70             # movaps xmm6, xmmword ptr [rsp + 112]
+    .byte 0x0f,0x28,0xbc,0x24,0x80,0x00,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0x90,0x00,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0xb0,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xc0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xe0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 224]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xf0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 240]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0x00,0x01,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 256]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0x18,0x01,0x00,0x00   # add rsp, 280
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_levels(src, opts)
+    .def xedit_levels; .scl 2; .type 32; .endef
+    .globl xedit_levels
+    .p2align 2
+xedit_levels:
+    .seh_proc xedit_levels
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xb8,0x01,0x00,0x00   # sub rsp, 440
+    .seh_stackalloc 440
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xa0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 416], xmm13
+    .seh_savexmm xmm13, 416
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0x90,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 400], xmm12
+    .seh_savexmm xmm12, 400
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0x80,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 384], xmm11
+    .seh_savexmm xmm11, 384
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0x70,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 368], xmm10
+    .seh_savexmm xmm10, 368
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x60,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 352], xmm9
+    .seh_savexmm xmm9, 352
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0x50,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 336], xmm8
+    .seh_savexmm xmm8, 336
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0x40,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 320], xmm7
+    .seh_savexmm xmm7, 320
+    .byte 0x66,0x0f,0x29,0xb4,0x24,0x30,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 304], xmm6
+    .seh_savexmm xmm6, 304
+    .seh_endprologue
+    .byte 0x48,0x89,0xd6                       # mov rsi, rdx
+    .byte 0x48,0x8b,0x05 ; .long __security_cookie-.-4 # mov rax, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x89,0x84,0x24,0x28,0x01,0x00,0x00 # mov qword ptr [rsp + 296], rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc2                       # sete dl
+    .byte 0x08,0xc2                            # or dl, al
+    jne .LBB8_1
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x31,0xff                            # xor edi, edi
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB8_1
+    .byte 0x48,0x89,0xc3                       # mov rbx, rax
+    .byte 0x8b,0x06                            # mov eax, dword ptr [rsi]
+    .byte 0x8b,0x4e,0x10                       # mov ecx, dword ptr [rsi + 16]
+    .byte 0x85,0xc0                            # test eax, eax
+    .byte 0x0f,0x4e,0xc7                       # cmovle eax, edi
+    .byte 0x3d,0xfe,0x00,0x00,0x00             # cmp eax, 254
+    .byte 0x41,0xbe,0xfe,0x00,0x00,0x00        # mov r14d, 254
+    .byte 0x44,0x0f,0x4c,0xf0                  # cmovl r14d, eax
+    .byte 0x81,0xf9,0xff,0x00,0x00,0x00        # cmp ecx, 255
+    .byte 0xb8,0xff,0x00,0x00,0x00             # mov eax, 255
+    .byte 0x0f,0x4c,0xc1                       # cmovl eax, ecx
+    .byte 0x41,0x8d,0x56,0x01                  # lea edx, [r14 + 1]
+    .byte 0x44,0x39,0xf1                       # cmp ecx, r14d
+    .byte 0x0f,0x4e,0xc2                       # cmovle eax, edx
+    .byte 0x8b,0x4e,0x14                       # mov ecx, dword ptr [rsi + 20]
+    .byte 0x85,0xc9                            # test ecx, ecx
+    .byte 0x0f,0x4e,0xcf                       # cmovle ecx, edi
+    .byte 0xba,0xff,0x00,0x00,0x00             # mov edx, 255
+    .byte 0x81,0xf9,0xff,0x00,0x00,0x00        # cmp ecx, 255
+    .byte 0x0f,0x4d,0xca                       # cmovge ecx, edx
+    .byte 0x44,0x8b,0x46,0x18                  # mov r8d, dword ptr [rsi + 24]
+    .byte 0x45,0x85,0xc0                       # test r8d, r8d
+    .byte 0x44,0x0f,0x4e,0xc7                  # cmovle r8d, edi
+    .byte 0x41,0x81,0xf8,0xff,0x00,0x00,0x00   # cmp r8d, 255
+    .byte 0x44,0x0f,0x4d,0xc2                  # cmovge r8d, edx
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fb999999999999a-.-4 # movsd xmm0, qword ptr [rip + 0.1]
+    .byte 0xf2,0x0f,0x5f,0x46,0x08             # maxsd xmm0, qword ptr [rsi + 8]
+    .byte 0xf2,0x0f,0x10,0x3d ; .long __real@3ff0000000000000-.-4 # movsd xmm7, qword ptr [rip + 1]
+    .byte 0x66,0x0f,0x28,0xf7                  # movapd xmm6, xmm7
+    .byte 0x44,0x29,0xf0                       # sub eax, r14d
+    .byte 0xf2,0x44,0x0f,0x2a,0xc0             # cvtsi2sd xmm8, eax
+    .byte 0xf2,0x44,0x0f,0x2a,0xc9             # cvtsi2sd xmm9, ecx
+    .byte 0xf2,0x0f,0x5e,0xf0                  # divsd xmm6, xmm0
+    .byte 0x41,0x29,0xc8                       # sub r8d, ecx
+    .byte 0xf2,0x45,0x0f,0x2a,0xd0             # cvtsi2sd xmm10, r8d
+    .byte 0x41,0xf7,0xde                       # neg r14d
+    .byte 0x66,0x45,0x0f,0x57,0xdb             # xorpd xmm11, xmm11
+    .byte 0xf2,0x44,0x0f,0x10,0x25 ; .long __real@406fe00000000000-.-4 # movsd xmm12, qword ptr [rip + 255]
+    .byte 0xf2,0x44,0x0f,0x10,0x2d ; .long __real@3fe0000000000000-.-4 # movsd xmm13, qword ptr [rip + 0.5]
+    jmp .LBB8_6
+    .p2align 4
+.LBB8_7:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB8_20:
+    .byte 0x88,0x44,0x3c,0x28                  # mov byte ptr [rsp + rdi + 40], al
+    .byte 0x48,0xff,0xc7                       # inc rdi
+    .byte 0x48,0x81,0xff,0x00,0x01,0x00,0x00   # cmp rdi, 256
+    je .LBB8_8
+.LBB8_6:  # inner loop
+    .byte 0x41,0x8d,0x04,0x3e                  # lea eax, [r14 + rdi]
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0xf2,0x41,0x0f,0x5e,0xc0             # divsd xmm0, xmm8
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .byte 0xf2,0x0f,0x5f,0xc8                  # maxsd xmm1, xmm0
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0xf2,0x0f,0x5d,0xc1                  # minsd xmm0, xmm1
+    .byte 0x66,0x0f,0x28,0xce                  # movapd xmm1, xmm6
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x41,0x0f,0x59,0xc2             # mulsd xmm0, xmm10
+    .byte 0xf2,0x41,0x0f,0x58,0xc1             # addsd xmm0, xmm9
+    .byte 0x66,0x44,0x0f,0x2e,0xd8             # ucomisd xmm11, xmm0
+    jae .LBB8_7
+    .byte 0xb0,0xff                            # mov al, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xc4             # ucomisd xmm0, xmm12
+    jae .LBB8_20
+    .byte 0xf2,0x41,0x0f,0x58,0xc5             # addsd xmm0, xmm13
+    .byte 0xf2,0x0f,0x2c,0xc0                  # cvttsd2si eax, xmm0
+    jmp .LBB8_20
+.LBB8_1:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB8_2:
+    .byte 0x48,0x8b,0x8c,0x24,0x28,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 296]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0x48,0x8b,0x15 ; .long __security_cookie-.-4 # mov rdx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xca                       # cmp rdx, rcx
+    jne .LBB8_21
+    .byte 0x0f,0x28,0xb4,0x24,0x30,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 304]
+    .byte 0x0f,0x28,0xbc,0x24,0x40,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 320]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0x50,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 336]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x60,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 352]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x70,0x01,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 368]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x80,0x01,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 384]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0x90,0x01,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 400]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xa0,0x01,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 416]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xb8,0x01,0x00,0x00   # add rsp, 440
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5e                            # pop r14
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB8_8:
+    .byte 0x48,0x89,0xd8                       # mov rax, rbx
+    .byte 0x48,0x63,0x13                       # movsxd rdx, dword ptr [rbx]
+    .byte 0x48,0x63,0x4b,0x04                  # movsxd rcx, dword ptr [rbx + 4]
+    .byte 0x48,0x0f,0xaf,0xca                  # imul rcx, rdx
+    .byte 0x48,0xc1,0xe1,0x02                  # shl rcx, 2
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB8_2
+    .byte 0x8b,0x56,0x1c                       # mov edx, dword ptr [rsi + 28]
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    jmp .LBB8_10
+    .p2align 4
+.LBB8_17:
+    .byte 0x49,0x83,0xc0,0x04                  # add r8, 4
+    .byte 0x49,0x39,0xc8                       # cmp r8, rcx
+    jae .LBB8_2
+.LBB8_10:  # inner loop
+    .byte 0x83,0xfa,0x03                       # cmp edx, 3
+    je .LBB8_13
+    .byte 0x83,0xfa,0x02                       # cmp edx, 2
+    je .LBB8_14
+    .byte 0x85,0xd2                            # test edx, edx
+    jne .LBB8_15
+.LBB8_13:
+    .byte 0x4c,0x8b,0x48,0x10                  # mov r9, qword ptr [rax + 16]
+    .byte 0x47,0x0f,0xb6,0x14,0x01             # movzx r10d, byte ptr [r9 + r8]
+    .byte 0x46,0x0f,0xb6,0x54,0x14,0x28        # movzx r10d, byte ptr [rsp + r10 + 40]
+    .byte 0x47,0x88,0x14,0x01                  # mov byte ptr [r9 + r8], r10b
+    .byte 0xf7,0xc2,0xfd,0xff,0xff,0xff        # test edx, -3
+    jne .LBB8_15
+.LBB8_14:
+    .byte 0x4c,0x8b,0x48,0x10                  # mov r9, qword ptr [rax + 16]
+    .byte 0x47,0x0f,0xb6,0x54,0x01,0x01        # movzx r10d, byte ptr [r9 + r8 + 1]
+    .byte 0x46,0x0f,0xb6,0x54,0x14,0x28        # movzx r10d, byte ptr [rsp + r10 + 40]
+    .byte 0x47,0x88,0x54,0x01,0x01             # mov byte ptr [r9 + r8 + 1], r10b
+.LBB8_15:
+    .byte 0x83,0xfa,0x01                       # cmp edx, 1
+    ja .LBB8_17
+    .byte 0x4c,0x8b,0x48,0x10                  # mov r9, qword ptr [rax + 16]
+    .byte 0x47,0x0f,0xb6,0x54,0x01,0x02        # movzx r10d, byte ptr [r9 + r8 + 2]
+    .byte 0x46,0x0f,0xb6,0x54,0x14,0x28        # movzx r10d, byte ptr [rsp + r10 + 40]
+    .byte 0x47,0x88,0x54,0x01,0x02             # mov byte ptr [r9 + r8 + 2], r10b
+    jmp .LBB8_17
+.LBB8_21:
+    .byte 0x48,0x8b,0x8c,0x24,0x28,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 296]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0xe8 ; .long __security_check_cookie-.-4 # call __security_check_cookie
+    .byte 0xcc                                 # int3
+    .seh_endproc
+
+# xedit_curves(src, opts)
+    .def xedit_curves; .scl 2; .type 32; .endef
+    .globl __xmm@40600000000000004050000000000000
+
+    .section .rdata,"dr",discard,__xmm@40600000000000004050000000000000
+    .p2align 4, 0x0
+__xmm@40600000000000004050000000000000:
+    .quad 0x4050000000000000              # double 64
+    .quad 0x4060000000000000              # double 128
+    .globl __xmm@406fe000000000004068000000000000
+
+    .section .rdata,"dr",discard,__xmm@406fe000000000004068000000000000
+    .p2align 4, 0x0
+__xmm@406fe000000000004068000000000000:
+    .quad 0x4068000000000000              # double 192
+    .quad 0x406fe00000000000              # double 255
+    .globl __real@3f90000000000000
+
+    .section .rdata,"dr",discard,__real@3f90000000000000
+    .p2align 3, 0x0
+__real@3f90000000000000:
+    .quad 0x3f90000000000000              # double 0.015625
+    .globl __xmm@3f900000000000003f90000000000000
+
+    .section .rdata,"dr",discard,__xmm@3f900000000000003f90000000000000
+    .p2align 4, 0x0
+__xmm@3f900000000000003f90000000000000:
+    .quad 0x3f90000000000000              # double 0.015625
+    .quad 0x3f90000000000000              # double 0.015625
+    .globl __real@404f800000000000
+
+    .section .rdata,"dr",discard,__real@404f800000000000
+    .p2align 3, 0x0
+__real@404f800000000000:
+    .quad 0x404f800000000000              # double 63
+    .globl __xmm@3fe00000000000003fe0000000000000
+
+    .section .rdata,"dr",discard,__xmm@3fe00000000000003fe0000000000000
+    .p2align 4, 0x0
+__xmm@3fe00000000000003fe0000000000000:
+    .quad 0x3fe0000000000000              # double 0.5
+    .quad 0x3fe0000000000000              # double 0.5
+    .text
+    .globl xedit_curves
+    .p2align 2
+xedit_curves:
+    .seh_proc xedit_curves
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x48,0x81,0xec,0x00,0x02,0x00,0x00   # sub rsp, 512
+    .seh_stackalloc 512
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xf0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 496], xmm13
+    .seh_savexmm xmm13, 496
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0xe0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 480], xmm12
+    .seh_savexmm xmm12, 480
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0xd0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 464], xmm11
+    .seh_savexmm xmm11, 464
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0xc0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 448], xmm10
+    .seh_savexmm xmm10, 448
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0xb0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 432], xmm9
+    .seh_savexmm xmm9, 432
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0xa0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 416], xmm8
+    .seh_savexmm xmm8, 416
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0x90,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 400], xmm7
+    .seh_savexmm xmm7, 400
+    .byte 0x66,0x0f,0x29,0xb4,0x24,0x80,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 384], xmm6
+    .seh_savexmm xmm6, 384
+    .seh_endprologue
+    .byte 0x48,0x89,0xd6                       # mov rsi, rdx
+    .byte 0x48,0x8b,0x05 ; .long __security_cookie-.-4 # mov rax, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x89,0x84,0x24,0x78,0x01,0x00,0x00 # mov qword ptr [rsp + 376], rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc2                       # sete dl
+    .byte 0x08,0xc2                            # or dl, al
+    jne .LBB9_1
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB9_1
+    .byte 0x48,0xc7,0x84,0x24,0x50,0x01,0x00,0x00,0x00,0x00,0x00,0x00 # mov qword ptr [rsp + 336], 0
+    .byte 0x0f,0x28,0x05 ; .long __xmm@40600000000000004050000000000000-.-4 # movaps xmm0, xmmword ptr [rip + __xmm@40600000000000004050000000000000]
+    .byte 0x0f,0x11,0x84,0x24,0x58,0x01,0x00,0x00 # movups xmmword ptr [rsp + 344], xmm0
+    .byte 0x66,0x0f,0x28,0x05 ; .long __xmm@406fe000000000004068000000000000-.-4 # movapd xmm0, xmmword ptr [rip + __xmm@406fe000000000004068000000000000]
+    .byte 0x66,0x0f,0x11,0x84,0x24,0x68,0x01,0x00,0x00 # movupd xmmword ptr [rsp + 360], xmm0
+    .byte 0xf2,0x0f,0x10,0x56,0x20             # movsd xmm2, qword ptr [rsi + 32]
+    .byte 0x66,0x0f,0x10,0x66,0x08             # movupd xmm4, xmmword ptr [rsi + 8]
+    .byte 0x66,0x0f,0x10,0x4e,0x10             # movupd xmm1, xmmword ptr [rsi + 16]
+    .byte 0xf2,0x0f,0x10,0x1e                  # movsd xmm3, qword ptr [rsi]
+    .byte 0x66,0x0f,0x5c,0xcc                  # subpd xmm1, xmm4
+    .byte 0xf2,0x0f,0x5c,0xe3                  # subsd xmm4, xmm3
+    .byte 0xf2,0x0f,0x59,0x25 ; .long __real@3f90000000000000-.-4 # mulsd xmm4, qword ptr [rip + 0.015625]
+    .byte 0x66,0x0f,0x59,0x0d ; .long __xmm@3f900000000000003f90000000000000-.-4 # mulpd xmm1, xmmword ptr [rip + __xmm@3f900000000000003f90000000000000]
+    .byte 0xf2,0x0f,0x5c,0x56,0x18             # subsd xmm2, qword ptr [rsi + 24]
+    .byte 0xf2,0x0f,0x5e,0x15 ; .long __real@404f800000000000-.-4 # divsd xmm2, qword ptr [rip + 63]
+    .byte 0xf2,0x0f,0x11,0xa4,0x24,0x28,0x01,0x00,0x00 # movsd qword ptr [rsp + 296], xmm4
+    .byte 0xf2,0x0f,0x11,0x94,0x24,0x48,0x01,0x00,0x00 # movsd qword ptr [rsp + 328], xmm2
+    .byte 0x66,0x0f,0x28,0xdc                  # movapd xmm3, xmm4
+    .byte 0xf2,0x0f,0x59,0xd9                  # mulsd xmm3, xmm1
+    .byte 0xf2,0x0f,0x58,0xe1                  # addsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x59,0x25 ; .long __real@3fe0000000000000-.-4 # mulsd xmm4, qword ptr [rip + 0.5]
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0xf2,0x0f,0xc2,0xd8,0x06             # cmpnlesd xmm3, xmm0
+    .byte 0x66,0x0f,0x54,0xdc                  # andpd xmm3, xmm4
+    .byte 0x66,0x0f,0x13,0x9c,0x24,0x30,0x01,0x00,0x00 # movlpd qword ptr [rsp + 304], xmm3
+    .byte 0x66,0x0f,0x28,0xd9                  # movapd xmm3, xmm1
+    .byte 0x66,0x0f,0xc6,0xda,0x01             # shufpd xmm3, xmm2, 1
+    .byte 0x66,0x0f,0x28,0xd1                  # movapd xmm2, xmm1
+    .byte 0x66,0x0f,0x59,0xd3                  # mulpd xmm2, xmm3
+    .byte 0x66,0x0f,0x57,0xe4                  # xorpd xmm4, xmm4
+    .byte 0x66,0x0f,0x58,0xd9                  # addpd xmm3, xmm1
+    .byte 0x66,0x0f,0x59,0x1d ; .long __xmm@3fe00000000000003fe0000000000000-.-4 # mulpd xmm3, xmmword ptr [rip + __xmm@3fe00000000000003fe0000000000000]
+    .byte 0x66,0x0f,0xc2,0xd4,0x06             # cmpnlepd xmm2, xmm4
+    .byte 0x66,0x0f,0x54,0xda                  # andpd xmm3, xmm2
+    .byte 0x66,0x0f,0x11,0x9c,0x24,0x38,0x01,0x00,0x00 # movupd xmmword ptr [rsp + 312], xmm3
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0xf2,0x0f,0x10,0x0d ; .long __real@4008000000000000-.-4 # movsd xmm1, qword ptr [rip + 3]
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3ff0000000000000-.-4 # movsd xmm2, qword ptr [rip + 1]
+    .byte 0xf2,0x0f,0x10,0x1d ; .long __real@406fe00000000000-.-4 # movsd xmm3, qword ptr [rip + 255]
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@3fe0000000000000-.-4 # movsd xmm4, qword ptr [rip + 0.5]
+    jmp .LBB9_6
+    .p2align 4
+.LBB9_10:
+    .byte 0x31,0xd2                            # xor edx, edx
+.LBB9_16:
+    .byte 0x88,0x54,0x0c,0x28                  # mov byte ptr [rsp + rcx + 40], dl
+    .byte 0x48,0xff,0xc1                       # inc rcx
+    .byte 0x48,0x81,0xf9,0x00,0x01,0x00,0x00   # cmp rcx, 256
+    je .LBB9_11
+.LBB9_6:  # inner loop
+    .byte 0xba,0x00,0x00,0x00,0x00             # mov edx, 0
+    .byte 0x48,0x83,0xf9,0x40                  # cmp rcx, 64
+    jb .LBB9_9
+    .byte 0xba,0x01,0x00,0x00,0x00             # mov edx, 1
+    .byte 0x48,0x81,0xf9,0x80,0x00,0x00,0x00   # cmp rcx, 128
+    jb .LBB9_9
+    .byte 0x48,0x81,0xf9,0xc0,0x00,0x00,0x00   # cmp rcx, 192
+    .byte 0xba,0x03,0x00,0x00,0x00             # mov edx, 3
+    .byte 0x83,0xda,0x00                       # sbb edx, 0
+.LBB9_9:
+    .byte 0x89,0xd2                            # mov edx, edx
+    .byte 0xf2,0x0f,0x10,0xac,0xd4,0x50,0x01,0x00,0x00 # movsd xmm5, qword ptr [rsp + 8*rdx + 336]
+    .byte 0xf2,0x0f,0x10,0xb4,0xd4,0x58,0x01,0x00,0x00 # movsd xmm6, qword ptr [rsp + 8*rdx + 344]
+    .byte 0x45,0x0f,0x57,0xc9                  # xorps xmm9, xmm9
+    .byte 0xf2,0x44,0x0f,0x2a,0xc9             # cvtsi2sd xmm9, ecx
+    .byte 0xf2,0x0f,0x5c,0xf5                  # subsd xmm6, xmm5
+    .byte 0xf2,0x44,0x0f,0x5c,0xcd             # subsd xmm9, xmm5
+    .byte 0xf2,0x44,0x0f,0x5e,0xce             # divsd xmm9, xmm6
+    .byte 0x66,0x41,0x0f,0x28,0xf9             # movapd xmm7, xmm9
+    .byte 0xf2,0x41,0x0f,0x59,0xf9             # mulsd xmm7, xmm9
+    .byte 0x66,0x41,0x0f,0x28,0xe9             # movapd xmm5, xmm9
+    .byte 0xf2,0x0f,0x59,0xef                  # mulsd xmm5, xmm7
+    .byte 0x66,0x44,0x0f,0x28,0xd7             # movapd xmm10, xmm7
+    .byte 0x66,0x44,0x0f,0x28,0xc7             # movapd xmm8, xmm7
+    .byte 0xf2,0x44,0x0f,0x59,0xc1             # mulsd xmm8, xmm1
+    .byte 0x66,0x44,0x0f,0x28,0xdd             # movapd xmm11, xmm5
+    .byte 0xf2,0x44,0x0f,0x58,0xdd             # addsd xmm11, xmm5
+    .byte 0x66,0x45,0x0f,0x28,0xe3             # movapd xmm12, xmm11
+    .byte 0xf2,0x45,0x0f,0x5c,0xe0             # subsd xmm12, xmm8
+    .byte 0xf2,0x44,0x0f,0x58,0xe2             # addsd xmm12, xmm2
+    .byte 0xf2,0x44,0x0f,0x58,0xd7             # addsd xmm10, xmm7
+    .byte 0x66,0x44,0x0f,0x28,0xed             # movapd xmm13, xmm5
+    .byte 0xf2,0x45,0x0f,0x5c,0xea             # subsd xmm13, xmm10
+    .byte 0xf2,0x45,0x0f,0x58,0xe9             # addsd xmm13, xmm9
+    .byte 0xf2,0x44,0x0f,0x59,0xee             # mulsd xmm13, xmm6
+    .byte 0xf2,0x44,0x0f,0x59,0xac,0xd4,0x28,0x01,0x00,0x00 # mulsd xmm13, qword ptr [rsp + 8*rdx + 296]
+    .byte 0xf2,0x44,0x0f,0x59,0x24,0xd6        # mulsd xmm12, qword ptr [rsi + 8*rdx]
+    .byte 0xf2,0x0f,0x5c,0xef                  # subsd xmm5, xmm7
+    .byte 0xf2,0x45,0x0f,0x5c,0xc3             # subsd xmm8, xmm11
+    .byte 0xf2,0x44,0x0f,0x59,0x44,0xd6,0x08   # mulsd xmm8, qword ptr [rsi + 8*rdx + 8]
+    .byte 0xf2,0x45,0x0f,0x58,0xe5             # addsd xmm12, xmm13
+    .byte 0xf2,0x0f,0x59,0xee                  # mulsd xmm5, xmm6
+    .byte 0xf2,0x0f,0x59,0xac,0xd4,0x30,0x01,0x00,0x00 # mulsd xmm5, qword ptr [rsp + 8*rdx + 304]
+    .byte 0xf2,0x45,0x0f,0x58,0xc4             # addsd xmm8, xmm12
+    .byte 0xf2,0x41,0x0f,0x58,0xe8             # addsd xmm5, xmm8
+    .byte 0x66,0x0f,0x2e,0xc5                  # ucomisd xmm0, xmm5
+    jae .LBB9_10
+    .byte 0xb2,0xff                            # mov dl, -1
+    .byte 0x66,0x0f,0x2e,0xeb                  # ucomisd xmm5, xmm3
+    jae .LBB9_16
+    .byte 0xf2,0x0f,0x58,0xec                  # addsd xmm5, xmm4
+    .byte 0xf2,0x0f,0x2c,0xd5                  # cvttsd2si edx, xmm5
+    jmp .LBB9_16
+.LBB9_1:
+    .byte 0x31,0xc0                            # xor eax, eax
+    jmp .LBB9_2
+.LBB9_11:
+    .byte 0x48,0x63,0x10                       # movsxd rdx, dword ptr [rax]
+    .byte 0x48,0x63,0x48,0x04                  # movsxd rcx, dword ptr [rax + 4]
+    .byte 0x48,0x0f,0xaf,0xca                  # imul rcx, rdx
+    .byte 0x48,0xc1,0xe1,0x02                  # shl rcx, 2
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB9_2
+    .byte 0x31,0xd2                            # xor edx, edx
+    .p2align 4
+.LBB9_13:  # inner loop
+    .byte 0x4c,0x8b,0x40,0x10                  # mov r8, qword ptr [rax + 16]
+    .byte 0x45,0x0f,0xb6,0x0c,0x10             # movzx r9d, byte ptr [r8 + rdx]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x28        # movzx r9d, byte ptr [rsp + r9 + 40]
+    .byte 0x45,0x88,0x0c,0x10                  # mov byte ptr [r8 + rdx], r9b
+    .byte 0x4c,0x8b,0x40,0x10                  # mov r8, qword ptr [rax + 16]
+    .byte 0x45,0x0f,0xb6,0x4c,0x10,0x01        # movzx r9d, byte ptr [r8 + rdx + 1]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x28        # movzx r9d, byte ptr [rsp + r9 + 40]
+    .byte 0x45,0x88,0x4c,0x10,0x01             # mov byte ptr [r8 + rdx + 1], r9b
+    .byte 0x4c,0x8b,0x40,0x10                  # mov r8, qword ptr [rax + 16]
+    .byte 0x45,0x0f,0xb6,0x4c,0x10,0x02        # movzx r9d, byte ptr [r8 + rdx + 2]
+    .byte 0x46,0x0f,0xb6,0x4c,0x0c,0x28        # movzx r9d, byte ptr [rsp + r9 + 40]
+    .byte 0x45,0x88,0x4c,0x10,0x02             # mov byte ptr [r8 + rdx + 2], r9b
+    .byte 0x48,0x83,0xc2,0x04                  # add rdx, 4
+    .byte 0x48,0x39,0xca                       # cmp rdx, rcx
+    jb .LBB9_13
+.LBB9_2:
+    .byte 0x48,0x8b,0x8c,0x24,0x78,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 376]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0x48,0x8b,0x15 ; .long __security_cookie-.-4 # mov rdx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xca                       # cmp rdx, rcx
+    jne .LBB9_17
+    .byte 0x0f,0x28,0xb4,0x24,0x80,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 384]
+    .byte 0x0f,0x28,0xbc,0x24,0x90,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 400]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0xa0,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 416]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0xb0,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 432]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0xc0,0x01,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 448]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xd0,0x01,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 464]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xe0,0x01,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 480]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xf0,0x01,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 496]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0x00,0x02,0x00,0x00   # add rsp, 512
+    .byte 0x5e                                 # pop rsi
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB9_17:
+    .byte 0x48,0x8b,0x8c,0x24,0x78,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 376]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0xe8 ; .long __security_check_cookie-.-4 # call __security_check_cookie
+    .byte 0xcc                                 # int3
+    .seh_endproc
+
+# xedit_special_effect(src, opts)
+    .def xedit_special_effect; .scl 2; .type 32; .endef
+    .globl __xmm@3ff80000000000003ff8000000000000
+
+    .section .rdata,"dr",discard,__xmm@3ff80000000000003ff8000000000000
+    .p2align 4, 0x0
+__xmm@3ff80000000000003ff8000000000000:
+    .quad 0x3ff8000000000000              # double 1.5
+    .quad 0x3ff8000000000000              # double 1.5
+    .globl __real@3f1a36e2eb1c432d
+
+    .section .rdata,"dr",discard,__real@3f1a36e2eb1c432d
+    .p2align 3, 0x0
+__real@3f1a36e2eb1c432d:
+    .quad 0x3f1a36e2eb1c432d              # double 1.0E-4
+    .globl __real@3fd6666666666666
+
+    .section .rdata,"dr",discard,__real@3fd6666666666666
+    .p2align 3, 0x0
+__real@3fd6666666666666:
+    .quad 0x3fd6666666666666              # double 0.34999999999999998
+    .globl __xmm@3fe2c8b4395810623fe2c8b439581062
+
+    .section .rdata,"dr",discard,__xmm@3fe2c8b4395810623fe2c8b439581062
+    .p2align 4, 0x0
+__xmm@3fe2c8b4395810623fe2c8b439581062:
+    .quad 0x3fe2c8b439581062              # double 0.58699999999999997
+    .quad 0x3fe2c8b439581062              # double 0.58699999999999997
+    .globl __xmm@3fd322d0e56041893fd322d0e5604189
+
+    .section .rdata,"dr",discard,__xmm@3fd322d0e56041893fd322d0e5604189
+    .p2align 4, 0x0
+__xmm@3fd322d0e56041893fd322d0e5604189:
+    .quad 0x3fd322d0e5604189              # double 0.29899999999999999
+    .quad 0x3fd322d0e5604189              # double 0.29899999999999999
+    .globl __xmm@3fbd2f1a9fbe76c93fbd2f1a9fbe76c9
+
+    .section .rdata,"dr",discard,__xmm@3fbd2f1a9fbe76c93fbd2f1a9fbe76c9
+    .p2align 4, 0x0
+__xmm@3fbd2f1a9fbe76c93fbd2f1a9fbe76c9:
+    .quad 0x3fbd2f1a9fbe76c9              # double 0.114
+    .quad 0x3fbd2f1a9fbe76c9              # double 0.114
+    .text
+    .globl xedit_special_effect
+    .p2align 2
+xedit_special_effect:
+    .seh_proc xedit_special_effect
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0x68,0x02,0x00,0x00   # sub rsp, 616
+    .seh_stackalloc 616
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0x50,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 592], xmm15
+    .seh_savexmm xmm15, 592
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0x40,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 576], xmm14
+    .seh_savexmm xmm14, 576
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0x30,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 560], xmm13
+    .seh_savexmm xmm13, 560
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0x20,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 544], xmm12
+    .seh_savexmm xmm12, 544
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0x10,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 528], xmm11
+    .seh_savexmm xmm11, 528
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0x00,0x02,0x00,0x00 # movapd xmmword ptr [rsp + 512], xmm10
+    .seh_savexmm xmm10, 512
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0xf0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 496], xmm9
+    .seh_savexmm xmm9, 496
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0xe0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 480], xmm8
+    .seh_savexmm xmm8, 480
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0xd0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 464], xmm7
+    .seh_savexmm xmm7, 464
+    .byte 0x66,0x0f,0x29,0xb4,0x24,0xc0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 448], xmm6
+    .seh_savexmm xmm6, 448
+    .seh_endprologue
+    .byte 0x48,0x89,0xce                       # mov rsi, rcx
+    .byte 0x48,0x8b,0x05 ; .long __security_cookie-.-4 # mov rax, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x89,0x84,0x24,0xb8,0x01,0x00,0x00 # mov qword ptr [rsp + 440], rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc1                       # sete cl
+    .byte 0x08,0xc1                            # or cl, al
+    jne .LBB10_47
+    .byte 0x8b,0x02                            # mov eax, dword ptr [rdx]
+    .byte 0x48,0x83,0xf8,0x05                  # cmp rax, 5
+    ja .LBB10_90
+    .byte 0x48,0x8d,0x0d ; .long .LJTI10_0-.-4 # lea rcx, [rip + .LJTI10_0]
+    .byte 0x48,0x63,0x04,0x81                  # movsxd rax, dword ptr [rcx + 4*rax]
+    .byte 0x48,0x01,0xc8                       # add rax, rcx
+    .byte 0xff,0xe0                            # jmp rax
+.LBB10_3:
+    .byte 0x8b,0x42,0x04                       # mov eax, dword ptr [rdx + 4]
+    .byte 0x49,0x89,0xd5                       # mov r13, rdx
+    .byte 0x8b,0x4a,0x08                       # mov ecx, dword ptr [rdx + 8]
+    .byte 0x83,0xf8,0x03                       # cmp eax, 3
+    .byte 0xba,0x02,0x00,0x00,0x00             # mov edx, 2
+    .byte 0x0f,0x4d,0xd0                       # cmovge edx, eax
+    .byte 0x83,0xfa,0x14                       # cmp edx, 20
+    .byte 0x41,0xbf,0x14,0x00,0x00,0x00        # mov r15d, 20
+    .byte 0x44,0x0f,0x4c,0xfa                  # cmovl r15d, edx
+    .byte 0x8d,0x41,0x03                       # lea eax, [rcx + 3]
+    .byte 0x85,0xc9                            # test ecx, ecx
+    .byte 0x0f,0x48,0xc8                       # cmovs ecx, eax
+    .byte 0xc1,0xf9,0x02                       # sar ecx, 2
+    .byte 0x83,0xf9,0xe8                       # cmp ecx, -24
+    .byte 0xba,0xe7,0xff,0xff,0xff             # mov edx, -25
+    .byte 0x0f,0x4d,0xd1                       # cmovge edx, ecx
+    .byte 0x83,0xfa,0x19                       # cmp edx, 25
+    .byte 0xb9,0x19,0x00,0x00,0x00             # mov ecx, 25
+    .byte 0x0f,0x4c,0xca                       # cmovl ecx, edx
+    .byte 0x83,0xf8,0x07                       # cmp eax, 7
+    .byte 0x41,0xbc,0x0a,0x00,0x00,0x00        # mov r12d, 10
+    .byte 0x44,0x0f,0x43,0xe1                  # cmovae r12d, ecx
+    .byte 0x44,0x89,0xe7                       # mov edi, r12d
+    .byte 0xf7,0xdf                            # neg edi
+    .byte 0x41,0x0f,0x48,0xfc                  # cmovs edi, r12d
+    .byte 0x42,0x8d,0x04,0x7f                  # lea eax, [rdi + 2*r15]
+    .byte 0x8d,0x1c,0x45,0x10,0x00,0x00,0x00   # lea ebx, [2*rax + 16]
+    .byte 0x8b,0x2e                            # mov ebp, dword ptr [rsi]
+    .byte 0x01,0xdd                            # add ebp, ebx
+    .byte 0x03,0x5e,0x04                       # add ebx, dword ptr [rsi + 4]
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x89,0xda                            # mov edx, ebx
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_47
+    .byte 0x49,0x89,0xc6                       # mov r14, rax
+    .byte 0x4c,0x89,0x7c,0x24,0x30             # mov qword ptr [rsp + 48], r15
+    .byte 0x42,0x8d,0x04,0x7f                  # lea eax, [rdi + 2*r15]
+    .byte 0x83,0xc0,0x08                       # add eax, 8
+    .byte 0x48,0x89,0x44,0x24,0x50             # mov qword ptr [rsp + 80], rax
+    .byte 0x85,0xdb                            # test ebx, ebx
+    jle .LBB10_13
+    .byte 0x85,0xed                            # test ebp, ebp
+    jle .LBB10_13
+    .byte 0x41,0x8b,0x45,0x0c                  # mov eax, dword ptr [r13 + 12]
+    .byte 0x89,0xc1                            # mov ecx, eax
+    .byte 0xc1,0xe9,0x08                       # shr ecx, 8
+    .byte 0x89,0xc2                            # mov edx, eax
+    .byte 0xc1,0xea,0x10                       # shr edx, 16
+    .byte 0x44,0x03,0x64,0x24,0x50             # add r12d, dword ptr [rsp + 80]
+    .byte 0x4d,0x63,0xc4                       # movsxd r8, r12d
+    .byte 0x41,0x89,0xe9                       # mov r9d, ebp
+    .byte 0x45,0x31,0xd2                       # xor r10d, r10d
+    jmp .LBB10_7
+    .p2align 4
+.LBB10_20:
+    .byte 0x41,0xff,0xc2                       # inc r10d
+    .byte 0x41,0x39,0xda                       # cmp r10d, ebx
+    jge .LBB10_13
+.LBB10_7:  # loop
+    .byte 0x45,0x31,0xdb                       # xor r11d, r11d
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    jmp .LBB10_8
+.LBB10_18:
+    .byte 0xc6,0x45,0x00,0x23                  # mov byte ptr [rbp], 35
+    .byte 0x40,0xb7,0x23                       # mov dil, 35
+    .byte 0x41,0xb7,0x23                       # mov r15b, 35
+    .p2align 4
+.LBB10_19:
+    .byte 0x40,0x88,0x7d,0x01                  # mov byte ptr [rbp + 1], dil
+    .byte 0x44,0x88,0x7d,0x02                  # mov byte ptr [rbp + 2], r15b
+    .byte 0xc6,0x45,0x03,0xff                  # mov byte ptr [rbp + 3], -1
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x41,0x83,0xc3,0x04                  # add r11d, 4
+    .byte 0x4d,0x39,0xcd                       # cmp r13, r9
+    jae .LBB10_20
+.LBB10_8:                               .byte 0x49,0x63,0xfb                       # movsxd rdi, r11d
+    .byte 0x4d,0x39,0xc5                       # cmp r13, r8
+    jge .LBB10_9
+.LBB10_11:
+    .byte 0x41,0x8b,0x6e,0x08                  # mov ebp, dword ptr [r14 + 8]
+    .byte 0x41,0x0f,0xaf,0xea                  # imul ebp, r10d
+    .byte 0x48,0x63,0xed                       # movsxd rbp, ebp
+    .byte 0x49,0x03,0x6e,0x10                  # add rbp, qword ptr [r14 + 16]
+    .byte 0x48,0x01,0xfd                       # add rbp, rdi
+.LBB10_12:
+    .byte 0x88,0x55,0x00                       # mov byte ptr [rbp], dl
+    .byte 0x89,0xcf                            # mov edi, ecx
+    .byte 0x41,0x89,0xc7                       # mov r15d, eax
+    jmp .LBB10_19
+    .p2align 4
+.LBB10_9:
+    .byte 0x45,0x39,0xe2                       # cmp r10d, r12d
+    jl .LBB10_11
+    .byte 0x8b,0x2e                            # mov ebp, dword ptr [rsi]
+    .byte 0x44,0x01,0xe5                       # add ebp, r12d
+    .byte 0x4c,0x63,0xfd                       # movsxd r15, ebp
+    .byte 0x4d,0x39,0xfd                       # cmp r13, r15
+    jge .LBB10_11
+    .byte 0x44,0x8b,0x7e,0x04                  # mov r15d, dword ptr [rsi + 4]
+    .byte 0x45,0x01,0xe7                       # add r15d, r12d
+    .byte 0x41,0x8b,0x6e,0x08                  # mov ebp, dword ptr [r14 + 8]
+    .byte 0x41,0x0f,0xaf,0xea                  # imul ebp, r10d
+    .byte 0x48,0x63,0xed                       # movsxd rbp, ebp
+    .byte 0x49,0x03,0x6e,0x10                  # add rbp, qword ptr [r14 + 16]
+    .byte 0x48,0x01,0xfd                       # add rbp, rdi
+    .byte 0x45,0x39,0xfa                       # cmp r10d, r15d
+    jl .LBB10_18
+    jmp .LBB10_12
+.LBB10_59:
+    .byte 0x8b,0x42,0x04                       # mov eax, dword ptr [rdx + 4]
+    .byte 0x8d,0x48,0x03                       # lea ecx, [rax + 3]
+    .byte 0x85,0xc0                            # test eax, eax
+    .byte 0x0f,0x49,0xc8                       # cmovns ecx, eax
+    .byte 0xc1,0xf9,0x02                       # sar ecx, 2
+    .byte 0x83,0xf9,0x02                       # cmp ecx, 2
+    .byte 0xb8,0x01,0x00,0x00,0x00             # mov eax, 1
+    .byte 0x0f,0x4d,0xc1                       # cmovge eax, ecx
+    .byte 0x83,0xf8,0x05                       # cmp eax, 5
+    .byte 0xb9,0x05,0x00,0x00,0x00             # mov ecx, 5
+    .byte 0x0f,0x4c,0xc8                       # cmovl ecx, eax
+    .byte 0x48,0x89,0x4c,0x24,0x30             # mov qword ptr [rsp + 48], rcx
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_47
+    .byte 0x49,0x89,0xc5                       # mov r13, rax
+    .byte 0x8b,0x4e,0x04                       # mov ecx, dword ptr [rsi + 4]
+    .byte 0x85,0xc9                            # test ecx, ecx
+    jle .LBB10_48
+    .byte 0x48,0x8b,0x54,0x24,0x30             # mov rdx, qword ptr [rsp + 48]
+    .byte 0x89,0xd0                            # mov eax, edx
+    .byte 0xf7,0xd8                            # neg eax
+    .byte 0x89,0x44,0x24,0x48                  # mov dword ptr [rsp + 72], eax
+    .byte 0x8b,0x06                            # mov eax, dword ptr [rsi]
+    .byte 0x8d,0x14,0x55,0x01,0x00,0x00,0x00   # lea edx, [2*rdx + 1]
+    .byte 0x89,0x54,0x24,0x50                  # mov dword ptr [rsp + 80], edx
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0x66,0x0f,0x57,0xc0                  # xorpd xmm0, xmm0
+    .byte 0x45,0x31,0xe4                       # xor r12d, r12d
+    .byte 0x48,0x89,0x74,0x24,0x68             # mov qword ptr [rsp + 104], rsi
+    .byte 0x4c,0x89,0x6c,0x24,0x28             # mov qword ptr [rsp + 40], r13
+    jmp .LBB10_62
+    .p2align 4
+.LBB10_70:
+    .byte 0x41,0xff,0xc4                       # inc r12d
+    .byte 0x41,0x39,0xcc                       # cmp r12d, ecx
+    jge .LBB10_48
+.LBB10_62:  # loop
+    .byte 0x85,0xc0                            # test eax, eax
+    jle .LBB10_70
+    .byte 0x44,0x8b,0x6c,0x24,0x48             # mov r13d, dword ptr [rsp + 72]
+    .byte 0x45,0x31,0xd2                       # xor r10d, r10d
+    .p2align 4
+.LBB10_64:                              .byte 0x4c,0x89,0x54,0x24,0x60             # mov qword ptr [rsp + 96], r10
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xa0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 416], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x90,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 400], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x80,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 384], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x70,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 368], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x60,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 352], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x50,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 336], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x40,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 320], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x30,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 304], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x20,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 288], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x10,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 272], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x00,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 256], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xf0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 240], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xe0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 224], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xd0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 208], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xb0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 176], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x90,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 144], xmm0
+    .byte 0x66,0x0f,0x29,0x84,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm0
+    .byte 0x66,0x0f,0x29,0x44,0x24,0x70        # movapd xmmword ptr [rsp + 112], xmm0
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0x44,0x8b,0x5e,0x08                  # mov r11d, dword ptr [rsi + 8]
+    .byte 0xff,0xca                            # dec edx
+    .byte 0x48,0x8b,0x6e,0x10                  # mov rbp, qword ptr [rsi + 16]
+    .byte 0xff,0xc8                            # dec eax
+    .byte 0x8b,0x4c,0x24,0x48                  # mov ecx, dword ptr [rsp + 72]
+    .byte 0x41,0x89,0xce                       # mov r14d, ecx
+    .p2align 4
+.LBB10_65:                              .byte 0x43,0x8d,0x0c,0x26                  # lea ecx, [r14 + r12]
+    .byte 0x39,0xd1                            # cmp ecx, edx
+    .byte 0x41,0x89,0xd0                       # mov r8d, edx
+    .byte 0x44,0x0f,0x4c,0xc1                  # cmovl r8d, ecx
+    .byte 0x85,0xc9                            # test ecx, ecx
+    .byte 0x45,0x0f,0x48,0xc1                  # cmovs r8d, r9d
+    .byte 0x45,0x0f,0xaf,0xc3                  # imul r8d, r11d
+    .byte 0x4d,0x63,0xf8                       # movsxd r15, r8d
+    .byte 0x49,0x01,0xef                       # add r15, rbp
+    .byte 0x44,0x89,0xe9                       # mov ecx, r13d
+    .byte 0x44,0x8b,0x44,0x24,0x50             # mov r8d, dword ptr [rsp + 80]
+    .p2align 4
+.LBB10_66:                              .byte 0x39,0xc1                            # cmp ecx, eax
+    .byte 0x89,0xc6                            # mov esi, eax
+    .byte 0x0f,0x4c,0xf1                       # cmovl esi, ecx
+    .byte 0xc1,0xe6,0x02                       # shl esi, 2
+    .byte 0x85,0xc9                            # test ecx, ecx
+    .byte 0x41,0x0f,0x48,0xf1                  # cmovs esi, r9d
+    .byte 0x48,0x63,0xf6                       # movsxd rsi, esi
+    .byte 0x45,0x0f,0xb6,0x54,0x37,0x02        # movzx r10d, byte ptr [r15 + rsi + 2]
+    .byte 0x41,0x0f,0xb6,0x5c,0x37,0x01        # movzx ebx, byte ptr [r15 + rsi + 1]
+    .byte 0x42,0x8d,0x3c,0x13                  # lea edi, [rbx + r10]
+    .byte 0x41,0x0f,0xb6,0x34,0x37             # movzx esi, byte ptr [r15 + rsi]
+    .byte 0x01,0xf7                            # add edi, esi
+    .byte 0xc1,0xe7,0x02                       # shl edi, 2
+    .byte 0x8d,0x3c,0xbf                       # lea edi, [rdi + 4*rdi]
+    .byte 0x69,0xff,0xab,0x2a,0x00,0x00        # imul edi, edi, 10923
+    .byte 0xc1,0xef,0x17                       # shr edi, 23
+    .byte 0xff,0x84,0xbc,0x60,0x01,0x00,0x00   # inc dword ptr [rsp + 4*rdi + 352]
+    .byte 0x01,0x74,0xbc,0x70                  # add dword ptr [rsp + 4*rdi + 112], esi
+    .byte 0x01,0x9c,0xbc,0xc0,0x00,0x00,0x00   # add dword ptr [rsp + 4*rdi + 192], ebx
+    .byte 0x44,0x01,0x94,0xbc,0x10,0x01,0x00,0x00 # add dword ptr [rsp + 4*rdi + 272], r10d
+    .byte 0xff,0xc1                            # inc ecx
+    .byte 0x41,0xff,0xc8                       # dec r8d
+    jne .LBB10_66
+    .byte 0x44,0x3b,0x74,0x24,0x30             # cmp r14d, dword ptr [rsp + 48]
+    .byte 0x41,0x8d,0x4e,0x01                  # lea ecx, [r14 + 1]
+    .byte 0x41,0x89,0xce                       # mov r14d, ecx
+    jne .LBB10_65
+    .byte 0x8b,0x84,0x24,0x9c,0x01,0x00,0x00   # mov eax, dword ptr [rsp + 412]
+    .byte 0x8b,0x94,0x24,0x98,0x01,0x00,0x00   # mov edx, dword ptr [rsp + 408]
+    .byte 0x8b,0xac,0x24,0x94,0x01,0x00,0x00   # mov ebp, dword ptr [rsp + 404]
+    .byte 0x8b,0x8c,0x24,0x70,0x01,0x00,0x00   # mov ecx, dword ptr [rsp + 368]
+    .byte 0x44,0x8b,0x84,0x24,0x64,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 356]
+    .byte 0x45,0x31,0xdb                       # xor r11d, r11d
+    .byte 0x44,0x3b,0x84,0x24,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 352]
+    .byte 0x44,0x8b,0x84,0x24,0x68,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 360]
+    .byte 0x41,0x0f,0x9f,0xc3                  # setg r11b
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x44,0x8b,0x84,0x24,0x6c,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 364]
+    .byte 0x41,0xba,0x02,0x00,0x00,0x00        # mov r10d, 2
+    .byte 0x45,0x0f,0x4f,0xda                  # cmovg r11d, r10d
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0xb8,0x03,0x00,0x00,0x00        # mov r8d, 3
+    .byte 0x45,0x0f,0x4f,0xd8                  # cmovg r11d, r8d
+    .byte 0x42,0x3b,0x8c,0x9c,0x60,0x01,0x00,0x00 # cmp ecx, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x8b,0x8c,0x24,0x80,0x01,0x00,0x00   # mov ecx, dword ptr [rsp + 384]
+    .byte 0x44,0x8b,0x84,0x24,0x74,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 372]
+    .byte 0x41,0xba,0x04,0x00,0x00,0x00        # mov r10d, 4
+    .byte 0x45,0x0f,0x4f,0xda                  # cmovg r11d, r10d
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0xb8,0x05,0x00,0x00,0x00        # mov r8d, 5
+    .byte 0x45,0x0f,0x4f,0xd8                  # cmovg r11d, r8d
+    .byte 0x44,0x8b,0x84,0x24,0x78,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 376]
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x44,0x8b,0x84,0x24,0x7c,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 380]
+    .byte 0x41,0xba,0x06,0x00,0x00,0x00        # mov r10d, 6
+    .byte 0x45,0x0f,0x4f,0xda                  # cmovg r11d, r10d
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0xb8,0x07,0x00,0x00,0x00        # mov r8d, 7
+    .byte 0x45,0x0f,0x4f,0xd8                  # cmovg r11d, r8d
+    .byte 0x42,0x3b,0x8c,0x9c,0x60,0x01,0x00,0x00 # cmp ecx, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x8b,0x8c,0x24,0x90,0x01,0x00,0x00   # mov ecx, dword ptr [rsp + 400]
+    .byte 0x44,0x8b,0x84,0x24,0x84,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 388]
+    .byte 0x41,0xba,0x08,0x00,0x00,0x00        # mov r10d, 8
+    .byte 0x45,0x0f,0x4f,0xda                  # cmovg r11d, r10d
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0xb8,0x09,0x00,0x00,0x00        # mov r8d, 9
+    .byte 0x45,0x0f,0x4f,0xd8                  # cmovg r11d, r8d
+    .byte 0x44,0x8b,0x84,0x24,0x88,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 392]
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x44,0x8b,0x84,0x24,0x8c,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 396]
+    .byte 0x41,0xba,0x0a,0x00,0x00,0x00        # mov r10d, 10
+    .byte 0x45,0x0f,0x4f,0xda                  # cmovg r11d, r10d
+    .byte 0x46,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0xb8,0x0b,0x00,0x00,0x00        # mov r8d, 11
+    .byte 0x45,0x0f,0x4f,0xd8                  # cmovg r11d, r8d
+    .byte 0x42,0x3b,0x8c,0x9c,0x60,0x01,0x00,0x00 # cmp ecx, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb9,0x0c,0x00,0x00,0x00             # mov ecx, 12
+    .byte 0x44,0x0f,0x4f,0xd9                  # cmovg r11d, ecx
+    .byte 0x42,0x3b,0xac,0x9c,0x60,0x01,0x00,0x00 # cmp ebp, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb9,0x0d,0x00,0x00,0x00             # mov ecx, 13
+    .byte 0x44,0x0f,0x4f,0xd9                  # cmovg r11d, ecx
+    .byte 0x42,0x3b,0x94,0x9c,0x60,0x01,0x00,0x00 # cmp edx, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb9,0x0e,0x00,0x00,0x00             # mov ecx, 14
+    .byte 0x44,0x0f,0x4f,0xd9                  # cmovg r11d, ecx
+    .byte 0x42,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp eax, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb8,0x0f,0x00,0x00,0x00             # mov eax, 15
+    .byte 0x44,0x0f,0x4f,0xd8                  # cmovg r11d, eax
+    .byte 0x8b,0x84,0x24,0xa0,0x01,0x00,0x00   # mov eax, dword ptr [rsp + 416]
+    .byte 0x42,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp eax, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb8,0x10,0x00,0x00,0x00             # mov eax, 16
+    .byte 0x44,0x0f,0x4f,0xd8                  # cmovg r11d, eax
+    .byte 0x8b,0x84,0x24,0xa4,0x01,0x00,0x00   # mov eax, dword ptr [rsp + 420]
+    .byte 0x42,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp eax, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb8,0x11,0x00,0x00,0x00             # mov eax, 17
+    .byte 0x44,0x0f,0x4f,0xd8                  # cmovg r11d, eax
+    .byte 0x8b,0x84,0x24,0xa8,0x01,0x00,0x00   # mov eax, dword ptr [rsp + 424]
+    .byte 0x42,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp eax, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb8,0x12,0x00,0x00,0x00             # mov eax, 18
+    .byte 0x44,0x0f,0x4f,0xd8                  # cmovg r11d, eax
+    .byte 0x8b,0x84,0x24,0xac,0x01,0x00,0x00   # mov eax, dword ptr [rsp + 428]
+    .byte 0x42,0x3b,0x84,0x9c,0x60,0x01,0x00,0x00 # cmp eax, dword ptr [rsp + 4*r11 + 352]
+    .byte 0xb8,0x13,0x00,0x00,0x00             # mov eax, 19
+    .byte 0x44,0x0f,0x4f,0xd8                  # cmovg r11d, eax
+    .byte 0x48,0x8b,0x54,0x24,0x28             # mov rdx, qword ptr [rsp + 40]
+    .byte 0x8b,0x42,0x08                       # mov eax, dword ptr [rdx + 8]
+    .byte 0x41,0x0f,0xaf,0xc4                  # imul eax, r12d
+    .byte 0x48,0x63,0xc8                       # movsxd rcx, eax
+    .byte 0x48,0x03,0x4a,0x10                  # add rcx, qword ptr [rdx + 16]
+    .byte 0x4c,0x8b,0x54,0x24,0x60             # mov r10, qword ptr [rsp + 96]
+    .byte 0x42,0x8d,0x04,0x95,0x00,0x00,0x00,0x00 # lea eax, [4*r10]
+    .byte 0x46,0x8b,0x84,0x9c,0x60,0x01,0x00,0x00 # mov r8d, dword ptr [rsp + 4*r11 + 352]
+    .byte 0x41,0x83,0xf8,0x02                  # cmp r8d, 2
+    .byte 0xba,0x01,0x00,0x00,0x00             # mov edx, 1
+    .byte 0x44,0x0f,0x4c,0xc2                  # cmovl r8d, edx
+    .byte 0x4c,0x63,0xf0                       # movsxd r14, eax
+    .byte 0x42,0x8b,0x44,0x9c,0x70             # mov eax, dword ptr [rsp + 4*r11 + 112]
+    .byte 0x99                                 # cdq
+    .byte 0x41,0xf7,0xf8                       # idiv r8d
+    .byte 0x41,0x88,0x04,0x0e                  # mov byte ptr [r14 + rcx], al
+    .byte 0x42,0x8b,0x84,0x9c,0xc0,0x00,0x00,0x00 # mov eax, dword ptr [rsp + 4*r11 + 192]
+    .byte 0x99                                 # cdq
+    .byte 0x41,0xf7,0xf8                       # idiv r8d
+    .byte 0x41,0x88,0x44,0x0e,0x01             # mov byte ptr [r14 + rcx + 1], al
+    .byte 0x42,0x8b,0x84,0x9c,0x10,0x01,0x00,0x00 # mov eax, dword ptr [rsp + 4*r11 + 272]
+    .byte 0x99                                 # cdq
+    .byte 0x41,0xf7,0xf8                       # idiv r8d
+    .byte 0x41,0x88,0x44,0x0e,0x02             # mov byte ptr [r14 + rcx + 2], al
+    .byte 0x41,0xc6,0x44,0x0e,0x03,0xff        # mov byte ptr [r14 + rcx + 3], -1
+    .byte 0x49,0xff,0xc2                       # inc r10
+    .byte 0x48,0x8b,0x74,0x24,0x68             # mov rsi, qword ptr [rsp + 104]
+    .byte 0x48,0x63,0x06                       # movsxd rax, dword ptr [rsi]
+    .byte 0x41,0xff,0xc5                       # inc r13d
+    .byte 0x49,0x39,0xc2                       # cmp r10, rax
+    jl .LBB10_64
+    .byte 0x8b,0x4e,0x04                       # mov ecx, dword ptr [rsi + 4]
+    .byte 0x4c,0x8b,0x6c,0x24,0x28             # mov r13, qword ptr [rsp + 40]
+    jmp .LBB10_70
+.LBB10_32:
+    .byte 0x48,0x89,0xd7                       # mov rdi, rdx
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_47
+    .byte 0x49,0x89,0xc5                       # mov r13, rax
+    .byte 0x8b,0x4f,0x04                       # mov ecx, dword ptr [rdi + 4]
+    .byte 0x83,0xf9,0x02                       # cmp ecx, 2
+    .byte 0xb8,0x01,0x00,0x00,0x00             # mov eax, 1
+    .byte 0x0f,0x4c,0xc8                       # cmovl ecx, eax
+    .byte 0x83,0xf9,0x0f                       # cmp ecx, 15
+    .byte 0xb8,0x0f,0x00,0x00,0x00             # mov eax, 15
+    .byte 0x0f,0x4c,0xc1                       # cmovl eax, ecx
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0x85,0xd2                            # test edx, edx
+    jle .LBB10_48
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0xf2,0x0f,0x59,0x05 ; .long __real@3fd6666666666666-.-4 # mulsd xmm0, qword ptr [rip + 0.35]
+    .byte 0x44,0x8b,0x1e                       # mov r11d, dword ptr [rsi]
+    .byte 0x31,0xc0                            # xor eax, eax
+    .byte 0x66,0x0f,0x28,0x0d ; .long __xmm@3fe2c8b4395810623fe2c8b439581062-.-4 # movapd xmm1, xmmword ptr [rip + __xmm@3fe2c8b4395810623fe2c8b439581062]
+    .byte 0x66,0x0f,0x28,0x15 ; .long __xmm@3fd322d0e56041893fd322d0e5604189-.-4 # movapd xmm2, xmmword ptr [rip + __xmm@3fd322d0e56041893fd322d0e5604189]
+    .byte 0x66,0x0f,0x28,0x1d ; .long __xmm@3fbd2f1a9fbe76c93fbd2f1a9fbe76c9-.-4 # movapd xmm3, xmmword ptr [rip + __xmm@3fbd2f1a9fbe76c93fbd2f1a9fbe76c9]
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@4060000000000000-.-4 # movsd xmm4, qword ptr [rip + 128]
+    .byte 0x66,0x0f,0x57,0xed                  # xorpd xmm5, xmm5
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@406fe00000000000-.-4 # movsd xmm6, qword ptr [rip + 255]
+    .byte 0xf2,0x0f,0x10,0x3d ; .long __real@3fe0000000000000-.-4 # movsd xmm7, qword ptr [rip + 0.5]
+    jmp .LBB10_35
+    .p2align 4
+.LBB10_37:
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+.LBB10_38:
+    .byte 0x89,0xc8                            # mov eax, ecx
+    .byte 0x39,0xd1                            # cmp ecx, edx
+    jge .LBB10_48
+.LBB10_35:  # loop
+    .byte 0x45,0x85,0xdb                       # test r11d, r11d
+    jle .LBB10_36
+    .byte 0x8d,0x50,0xff                       # lea edx, [rax - 1]
+    .byte 0x8d,0x48,0x01                       # lea ecx, [rax + 1]
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0x45,0x31,0xd2                       # xor r10d, r10d
+    jmp .LBB10_40
+    .p2align 4
+.LBB10_43:
+    .byte 0x41,0x8b,0x7d,0x08                  # mov edi, dword ptr [r13 + 8]
+    .byte 0x0f,0xaf,0xf8                       # imul edi, eax
+    .byte 0x48,0x63,0xff                       # movsxd rdi, edi
+    .byte 0x49,0x03,0x7d,0x10                  # add rdi, qword ptr [r13 + 16]
+    .byte 0x49,0x63,0xd9                       # movsxd rbx, r9d
+    .byte 0x44,0x88,0x5c,0x3b,0x02             # mov byte ptr [rbx + rdi + 2], r11b
+    .byte 0x44,0x88,0x5c,0x3b,0x01             # mov byte ptr [rbx + rdi + 1], r11b
+    .byte 0x44,0x88,0x1c,0x3b                  # mov byte ptr [rbx + rdi], r11b
+    .byte 0xc6,0x44,0x3b,0x03,0xff             # mov byte ptr [rbx + rdi + 3], -1
+    .byte 0x4c,0x63,0x1e                       # movsxd r11, dword ptr [rsi]
+    .byte 0x41,0x83,0xc1,0x04                  # add r9d, 4
+    .byte 0x4d,0x39,0xda                       # cmp r10, r11
+    jge .LBB10_37
+.LBB10_40:                              .byte 0x41,0x83,0xfa,0x01                  # cmp r10d, 1
+    .byte 0xbb,0x01,0x00,0x00,0x00             # mov ebx, 1
+    .byte 0x41,0x0f,0x42,0xda                  # cmovb ebx, r10d
+    .byte 0x41,0xff,0xcb                       # dec r11d
+    .byte 0x8b,0x7e,0x04                       # mov edi, dword ptr [rsi + 4]
+    .byte 0xff,0xcf                            # dec edi
+    .byte 0x39,0xfa                            # cmp edx, edi
+    .byte 0x89,0xfd                            # mov ebp, edi
+    .byte 0x0f,0x4c,0xea                       # cmovl ebp, edx
+    .byte 0x85,0xc0                            # test eax, eax
+    .byte 0x41,0x0f,0x4e,0xe8                  # cmovle ebp, r8d
+    .byte 0x49,0xff,0xc2                       # inc r10
+    .byte 0x45,0x39,0xda                       # cmp r10d, r11d
+    .byte 0x45,0x0f,0x4c,0xda                  # cmovl r11d, r10d
+    .byte 0x39,0xf9                            # cmp ecx, edi
+    .byte 0x0f,0x4c,0xf9                       # cmovl edi, ecx
+    .byte 0x44,0x8b,0x76,0x08                  # mov r14d, dword ptr [rsi + 8]
+    .byte 0x4c,0x8b,0x7e,0x10                  # mov r15, qword ptr [rsi + 16]
+    .byte 0x41,0x0f,0xaf,0xee                  # imul ebp, r14d
+    .byte 0x4c,0x63,0xe5                       # movsxd r12, ebp
+    .byte 0x4d,0x01,0xfc                       # add r12, r15
+    .byte 0xc1,0xe3,0x02                       # shl ebx, 2
+    .byte 0x44,0x89,0xcd                       # mov ebp, r9d
+    .byte 0x29,0xdd                            # sub ebp, ebx
+    .byte 0x48,0x63,0xdd                       # movsxd rbx, ebp
+    .byte 0x41,0x0f,0xaf,0xfe                  # imul edi, r14d
+    .byte 0x48,0x63,0xff                       # movsxd rdi, edi
+    .byte 0x4c,0x01,0xff                       # add rdi, r15
+    .byte 0x41,0xc1,0xe3,0x02                  # shl r11d, 2
+    .byte 0x4d,0x63,0xdb                       # movsxd r11, r11d
+    .byte 0x42,0x0f,0xb6,0x6c,0x23,0x02        # movzx ebp, byte ptr [rbx + r12 + 2]
+    .byte 0x45,0x0f,0xb6,0x74,0x3b,0x02        # movzx r14d, byte ptr [r11 + rdi + 2]
+    .byte 0x46,0x0f,0xb6,0x7c,0x23,0x01        # movzx r15d, byte ptr [rbx + r12 + 1]
+    .byte 0x42,0x0f,0xb6,0x1c,0x23             # movzx ebx, byte ptr [rbx + r12]
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x44,0x0f,0x2a,0xc5             # cvtsi2sd xmm8, ebp
+    .byte 0x45,0x0f,0x57,0xc9                  # xorps xmm9, xmm9
+    .byte 0xf2,0x45,0x0f,0x2a,0xce             # cvtsi2sd xmm9, r14d
+    .byte 0x66,0x45,0x0f,0x14,0xc8             # unpcklpd xmm9, xmm8
+    .byte 0x41,0x0f,0xb6,0x6c,0x3b,0x01        # movzx ebp, byte ptr [r11 + rdi + 1]
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x45,0x0f,0x2a,0xc7             # cvtsi2sd xmm8, r15d
+    .byte 0xf2,0x44,0x0f,0x2a,0xd5             # cvtsi2sd xmm10, ebp
+    .byte 0x45,0x0f,0xb6,0x1c,0x3b             # movzx r11d, byte ptr [r11 + rdi]
+    .byte 0x66,0x45,0x0f,0x14,0xd0             # unpcklpd xmm10, xmm8
+    .byte 0x66,0x44,0x0f,0x59,0xd1             # mulpd xmm10, xmm1
+    .byte 0x66,0x44,0x0f,0x59,0xca             # mulpd xmm9, xmm2
+    .byte 0xf2,0x44,0x0f,0x2a,0xdb             # cvtsi2sd xmm11, ebx
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x45,0x0f,0x2a,0xc3             # cvtsi2sd xmm8, r11d
+    .byte 0x66,0x45,0x0f,0x58,0xca             # addpd xmm9, xmm10
+    .byte 0x66,0x45,0x0f,0x14,0xc3             # unpcklpd xmm8, xmm11
+    .byte 0x66,0x44,0x0f,0x59,0xc3             # mulpd xmm8, xmm3
+    .byte 0x66,0x45,0x0f,0x58,0xc1             # addpd xmm8, xmm9
+    .byte 0x66,0x45,0x0f,0x28,0xc8             # movapd xmm9, xmm8
+    .byte 0x66,0x45,0x0f,0x15,0xc8             # unpckhpd xmm9, xmm8
+    .byte 0xf2,0x45,0x0f,0x5c,0xc1             # subsd xmm8, xmm9
+    .byte 0xf2,0x44,0x0f,0x59,0xc0             # mulsd xmm8, xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0xc4             # addsd xmm8, xmm4
+    .byte 0x66,0x41,0x0f,0x2e,0xe8             # ucomisd xmm5, xmm8
+    .byte 0x41,0xbb,0x00,0x00,0x00,0x00        # mov r11d, 0
+    jae .LBB10_43
+    .byte 0x41,0xb3,0xff                       # mov r11b, -1
+    .byte 0x66,0x44,0x0f,0x2e,0xc6             # ucomisd xmm8, xmm6
+    jae .LBB10_43
+    .byte 0xf2,0x44,0x0f,0x58,0xc7             # addsd xmm8, xmm7
+    .byte 0xf2,0x45,0x0f,0x2c,0xd8             # cvttsd2si r11d, xmm8
+    jmp .LBB10_43
+    .p2align 4
+.LBB10_36:
+    .byte 0xff,0xc0                            # inc eax
+    .byte 0x89,0xc1                            # mov ecx, eax
+    jmp .LBB10_38
+.LBB10_44:
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0x48,0x89,0xd6                       # mov rsi, rdx
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0xe8 ; .long xedit_color_effect-.-4  # call xedit_color_effect
+    .byte 0x49,0x89,0xc5                       # mov r13, rax
+    .byte 0xbf,0x02,0x00,0x00,0x00             # mov edi, 2
+    .byte 0x48,0x89,0xc1                       # mov rcx, rax
+    .byte 0xba,0x02,0x00,0x00,0x00             # mov edx, 2
+    .byte 0xe8 ; .long xedit_color_effect-.-4  # call xedit_color_effect
+    .byte 0x48,0x89,0xc3                       # mov rbx, rax
+    .byte 0x8b,0x46,0x04                       # mov eax, dword ptr [rsi + 4]
+    .byte 0x89,0xc1                            # mov ecx, eax
+    .byte 0xc1,0xe9,0x1f                       # shr ecx, 31
+    .byte 0x01,0xc1                            # add ecx, eax
+    .byte 0xd1,0xf9                            # sar ecx
+    .byte 0x83,0xf9,0x03                       # cmp ecx, 3
+    .byte 0x0f,0x4c,0xcf                       # cmovl ecx, edi
+    .byte 0x83,0xf9,0x0c                       # cmp ecx, 12
+    .byte 0xba,0x0c,0x00,0x00,0x00             # mov edx, 12
+    .byte 0x0f,0x4c,0xd1                       # cmovl edx, ecx
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xe8 ; .long xedit_blur-.-4          # call xedit_blur
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x4d,0x85,0xed                       # test r13, r13
+    je .LBB10_46
+    .byte 0x48,0x85,0xf6                       # test rsi, rsi
+    je .LBB10_46
+    .byte 0x49,0x63,0x4d,0x00                  # movsxd rcx, dword ptr [r13]
+    .byte 0x49,0x63,0x45,0x04                  # movsxd rax, dword ptr [r13 + 4]
+    .byte 0x48,0x0f,0xaf,0xc1                  # imul rax, rcx
+    .byte 0x48,0xc1,0xe0,0x02                  # shl rax, 2
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_58
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@406fe00000000000-.-4 # movsd xmm0, qword ptr [rip + 255]
+    .byte 0x66,0x0f,0x57,0xc9                  # xorpd xmm1, xmm1
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@3fe0000000000000-.-4 # movsd xmm2, qword ptr [rip + 0.5]
+    jmp .LBB10_52
+    .p2align 4
+.LBB10_54:
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+.LBB10_57:
+    .byte 0x44,0x88,0x44,0x0a,0x02             # mov byte ptr [rdx + rcx + 2], r8b
+    .byte 0x49,0x8b,0x55,0x10                  # mov rdx, qword ptr [r13 + 16]
+    .byte 0x44,0x88,0x44,0x0a,0x01             # mov byte ptr [rdx + rcx + 1], r8b
+    .byte 0x49,0x8b,0x55,0x10                  # mov rdx, qword ptr [r13 + 16]
+    .byte 0x44,0x88,0x04,0x0a                  # mov byte ptr [rdx + rcx], r8b
+    .byte 0x48,0x83,0xc1,0x04                  # add rcx, 4
+    .byte 0x48,0x39,0xc1                       # cmp rcx, rax
+    jae .LBB10_58
+.LBB10_52:  # inner loop
+    .byte 0x48,0x8b,0x56,0x10                  # mov rdx, qword ptr [rsi + 16]
+    .byte 0x44,0x0f,0xb6,0x0c,0x0a             # movzx r9d, byte ptr [rdx + rcx]
+    .byte 0x49,0x8b,0x55,0x10                  # mov rdx, qword ptr [r13 + 16]
+    .byte 0x41,0xb0,0xff                       # mov r8b, -1
+    .byte 0x41,0x80,0xf9,0xff                  # cmp r9b, -1
+    je .LBB10_57
+    .byte 0x44,0x0f,0xb6,0x14,0x0a             # movzx r10d, byte ptr [rdx + rcx]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x41,0x0f,0x2a,0xda             # cvtsi2sd xmm3, r10d
+    .byte 0xf2,0x0f,0x59,0xd8                  # mulsd xmm3, xmm0
+    .byte 0x45,0x0f,0xb6,0xc9                  # movzx r9d, r9b
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x41,0x0f,0x2a,0xe1             # cvtsi2sd xmm4, r9d
+    .byte 0x66,0x0f,0x28,0xe8                  # movapd xmm5, xmm0
+    .byte 0xf2,0x0f,0x5c,0xec                  # subsd xmm5, xmm4
+    .byte 0xf2,0x0f,0x5e,0xdd                  # divsd xmm3, xmm5
+    .byte 0x66,0x0f,0x2e,0xcb                  # ucomisd xmm1, xmm3
+    jae .LBB10_54
+    .byte 0x66,0x0f,0x2e,0xd8                  # ucomisd xmm3, xmm0
+    jae .LBB10_57
+    .byte 0xf2,0x0f,0x58,0xda                  # addsd xmm3, xmm2
+    .byte 0xf2,0x44,0x0f,0x2c,0xc3             # cvttsd2si r8d, xmm3
+    jmp .LBB10_57
+.LBB10_21:
+    .byte 0x8b,0x42,0x04                       # mov eax, dword ptr [rdx + 4]
+    .byte 0x8d,0x0c,0x00                       # lea ecx, [rax + rax]
+    .byte 0x83,0xf9,0x05                       # cmp ecx, 5
+    .byte 0xba,0x04,0x00,0x00,0x00             # mov edx, 4
+    .byte 0x0f,0x4d,0xd1                       # cmovge edx, ecx
+    .byte 0x83,0xfa,0x3c                       # cmp edx, 60
+    .byte 0x41,0xb8,0x3c,0x00,0x00,0x00        # mov r8d, 60
+    .byte 0x44,0x0f,0x4c,0xc2                  # cmovl r8d, edx
+    .byte 0x89,0xc1                            # mov ecx, eax
+    .byte 0xc1,0xe9,0x1f                       # shr ecx, 31
+    .byte 0x01,0xc1                            # add ecx, eax
+    .byte 0xd1,0xf9                            # sar ecx
+    .byte 0x83,0xf9,0x03                       # cmp ecx, 3
+    .byte 0xb8,0x02,0x00,0x00,0x00             # mov eax, 2
+    .byte 0x0f,0x4d,0xc1                       # cmovge eax, ecx
+    .byte 0x83,0xf8,0x10                       # cmp eax, 16
+    .byte 0xbf,0x10,0x00,0x00,0x00             # mov edi, 16
+    .byte 0x0f,0x4c,0xf8                       # cmovl edi, eax
+    .byte 0x44,0x89,0x44,0x24,0x30             # mov dword ptr [rsp + 48], r8d
+    .byte 0x44,0x01,0xc7                       # add edi, r8d
+    .byte 0x8d,0x1c,0x3f                       # lea ebx, [rdi + rdi]
+    .byte 0x8b,0x2e                            # mov ebp, dword ptr [rsi]
+    .byte 0x01,0xdd                            # add ebp, ebx
+    .byte 0x03,0x5e,0x04                       # add ebx, dword ptr [rsi + 4]
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x89,0xda                            # mov edx, ebx
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_47
+    .byte 0x48,0x89,0x7c,0x24,0x48             # mov qword ptr [rsp + 72], rdi
+    .byte 0x48,0x89,0x44,0x24,0x28             # mov qword ptr [rsp + 40], rax
+    .byte 0x85,0xdb                            # test ebx, ebx
+    jle .LBB10_28
+    .byte 0x85,0xed                            # test ebp, ebp
+    jle .LBB10_28
+    .byte 0x89,0xd9                            # mov ecx, ebx
+    .byte 0x8b,0x44,0x24,0x30                  # mov eax, dword ptr [rsp + 48]
+    .byte 0x29,0xc1                            # sub ecx, eax
+    .byte 0x89,0x4c,0x24,0x60                  # mov dword ptr [rsp + 96], ecx
+    .byte 0x89,0xe9                            # mov ecx, ebp
+    .byte 0x29,0xc5                            # sub ebp, eax
+    .byte 0x48,0x63,0xd5                       # movsxd rdx, ebp
+    .byte 0x41,0x89,0xc0                       # mov r8d, eax
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0x41,0xba,0xd2,0x00,0x00,0x00        # mov r10d, 210
+    .byte 0x41,0xbb,0xf0,0x00,0x00,0x00        # mov r11d, 240
+    .byte 0x89,0x5c,0x24,0x50                  # mov dword ptr [rsp + 80], ebx
+    .byte 0x4c,0x8b,0x74,0x24,0x28             # mov r14, qword ptr [rsp + 40]
+    .p2align 4
+.LBB10_25:  # loop
+    .byte 0x44,0x3b,0x4c,0x24,0x30             # cmp r9d, dword ptr [rsp + 48]
+    .byte 0x40,0x0f,0x93,0xc7                  # setae dil
+    .byte 0x44,0x3b,0x4c,0x24,0x60             # cmp r9d, dword ptr [rsp + 96]
+    .byte 0x40,0x0f,0x9c,0xc5                  # setl bpl
+    .byte 0x40,0x20,0xfd                       # and bpl, dil
+    .byte 0x45,0x31,0xe4                       # xor r12d, r12d
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+    .p2align 4
+.LBB10_26:                              .byte 0x41,0x8b,0x7e,0x08                  # mov edi, dword ptr [r14 + 8]
+    .byte 0x41,0x0f,0xaf,0xf9                  # imul edi, r9d
+    .byte 0x48,0x63,0xff                       # movsxd rdi, edi
+    .byte 0x49,0x03,0x7e,0x10                  # add rdi, qword ptr [r14 + 16]
+    .byte 0x4d,0x39,0xc5                       # cmp r13, r8
+    .byte 0x0f,0x93,0xc0                       # setae al
+    .byte 0x49,0x39,0xd5                       # cmp r13, rdx
+    .byte 0x41,0x0f,0x9c,0xc7                  # setl r15b
+    .byte 0x41,0x20,0xc7                       # and r15b, al
+    .byte 0x41,0x20,0xef                       # and r15b, bpl
+    .byte 0x44,0x89,0xf8                       # mov eax, r15d
+    .byte 0x34,0x01                            # xor al, 1
+    .byte 0xc0,0xe0,0x06                       # shl al, 6
+    .byte 0x04,0xe6                            # add al, -26
+    .byte 0x45,0x84,0xff                       # test r15b, r15b
+    .byte 0x41,0xbf,0x26,0x00,0x00,0x00        # mov r15d, 38
+    .byte 0x45,0x0f,0x45,0xfa                  # cmovne r15d, r10d
+    .byte 0xbb,0x2a,0x00,0x00,0x00             # mov ebx, 42
+    .byte 0x41,0x0f,0x45,0xdb                  # cmovne ebx, r11d
+    .byte 0x4d,0x63,0xe4                       # movsxd r12, r12d
+    .byte 0x45,0x88,0x3c,0x3c                  # mov byte ptr [r12 + rdi], r15b
+    .byte 0x41,0x88,0x44,0x3c,0x01             # mov byte ptr [r12 + rdi + 1], al
+    .byte 0x41,0x88,0x5c,0x3c,0x02             # mov byte ptr [r12 + rdi + 2], bl
+    .byte 0x41,0xc6,0x44,0x3c,0x03,0xff        # mov byte ptr [r12 + rdi + 3], -1
+    .byte 0x49,0xff,0xc5                       # inc r13
+    .byte 0x41,0x83,0xc4,0x04                  # add r12d, 4
+    .byte 0x4c,0x39,0xe9                       # cmp rcx, r13
+    jne .LBB10_26
+    .byte 0x41,0xff,0xc1                       # inc r9d
+    .byte 0x8b,0x5c,0x24,0x50                  # mov ebx, dword ptr [rsp + 80]
+    .byte 0x41,0x39,0xd9                       # cmp r9d, ebx
+    jne .LBB10_25
+.LBB10_28:
+    .byte 0x83,0x7e,0x04,0x00                  # cmp dword ptr [rsi + 4], 0
+    jle .LBB10_29
+    .byte 0x4c,0x8b,0x74,0x24,0x48             # mov r14, qword ptr [rsp + 72]
+    .byte 0x42,0x8d,0x3c,0xb5,0x00,0x00,0x00,0x00 # lea edi, [4*r14]
+    .byte 0x31,0xdb                            # xor ebx, ebx
+    .byte 0x4c,0x8b,0x6c,0x24,0x28             # mov r13, qword ptr [rsp + 40]
+    .p2align 4
+.LBB10_31:  # inner loop
+    .byte 0x41,0x8d,0x04,0x1e                  # lea eax, [r14 + rbx]
+    .byte 0x41,0x0f,0xaf,0x45,0x08             # imul eax, dword ptr [r13 + 8]
+    .byte 0x48,0x63,0xc8                       # movsxd rcx, eax
+    .byte 0x49,0x03,0x4d,0x10                  # add rcx, qword ptr [r13 + 16]
+    .byte 0x48,0x01,0xf9                       # add rcx, rdi
+    .byte 0x4c,0x63,0x46,0x08                  # movsxd r8, dword ptr [rsi + 8]
+    .byte 0x44,0x89,0xc0                       # mov eax, r8d
+    .byte 0x0f,0xaf,0xc3                       # imul eax, ebx
+    .byte 0x48,0x63,0xd0                       # movsxd rdx, eax
+    .byte 0x48,0x03,0x56,0x10                  # add rdx, qword ptr [rsi + 16]
+    .byte 0xe8 ; .long memcpy-.-4              # call memcpy
+    .byte 0xff,0xc3                            # inc ebx
+    .byte 0x3b,0x5e,0x04                       # cmp ebx, dword ptr [rsi + 4]
+    jl .LBB10_31
+    jmp .LBB10_48
+.LBB10_71:
+    .byte 0x48,0x89,0xd7                       # mov rdi, rdx
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0xe8 ; .long ximg_create-.-4         # call ximg_create
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB10_47
+    .byte 0x49,0x89,0xc5                       # mov r13, rax
+    .byte 0xf3,0x0f,0x7e,0x06                  # movq xmm0, qword ptr [rsi]
+    .byte 0x66,0x0f,0x70,0xc8,0x55             # pshufd xmm1, xmm0, 85
+    .byte 0x66,0x0f,0x7e,0xc9                  # movd ecx, xmm1
+    .byte 0x85,0xc9                            # test ecx, ecx
+    jle .LBB10_48
+    .byte 0xf3,0x44,0x0f,0xe6,0xc0             # cvtdq2pd xmm8, xmm0
+    .byte 0x66,0x44,0x0f,0x59,0x05 ; .long __xmm@3fe00000000000003fe0000000000000-.-4 # mulpd xmm8, xmmword ptr [rip + __xmm@3fe00000000000003fe0000000000000]
+    .byte 0x66,0x41,0x0f,0x28,0xc8             # movapd xmm1, xmm8
+    .byte 0x66,0x41,0x0f,0x15,0xc8             # unpckhpd xmm1, xmm8
+    .byte 0x66,0x45,0x0f,0x28,0xd0             # movapd xmm10, xmm8
+    .byte 0x66,0x0f,0x29,0x4c,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm1
+    .byte 0xf2,0x44,0x0f,0x5d,0xd1             # minsd xmm10, xmm1
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x0f,0x2a,0x4f,0x08             # cvtsi2sd xmm1, dword ptr [rdi + 8]
+    .byte 0xf2,0x0f,0x5e,0x0d ; .long __real@4059000000000000-.-4 # divsd xmm1, qword ptr [rip + 100]
+    .byte 0xf2,0x0f,0x10,0x15 ; .long __real@bff0000000000000-.-4 # movsd xmm2, qword ptr [rip + -1]
+    .byte 0xf2,0x0f,0x5f,0xd1                  # maxsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@3ff0000000000000-.-4 # movsd xmm6, qword ptr [rip + 1]
+    .byte 0x66,0x44,0x0f,0x28,0xe6             # movapd xmm12, xmm6
+    .byte 0xf2,0x44,0x0f,0x5d,0xe2             # minsd xmm12, xmm2
+    .byte 0x66,0x0f,0x28,0x15 ; .long __xmm@80000000000000008000000000000000-.-4 # movapd xmm2, xmmword ptr [rip + __xmm@80000000000000008000000000000000]
+    .byte 0x66,0x41,0x0f,0x57,0xd4             # xorpd xmm2, xmm12
+    .byte 0x66,0x44,0x0f,0x2e,0xe2             # ucomisd xmm12, xmm2
+    .byte 0x66,0x44,0x0f,0x14,0xe2             # unpcklpd xmm12, xmm2
+    .byte 0x66,0x44,0x0f,0x59,0x25 ; .long __xmm@3ff80000000000003ff8000000000000-.-4 # mulpd xmm12, xmmword ptr [rip + __xmm@3ff80000000000003ff8000000000000]
+    .byte 0x66,0x44,0x0f,0x58,0x25 ; .long __xmm@3ff00000000000003ff0000000000000-.-4 # addpd xmm12, xmmword ptr [rip + __xmm@3ff00000000000003ff0000000000000]
+    jae .LBB10_75
+    .byte 0x66,0x45,0x0f,0x15,0xe4             # unpckhpd xmm12, xmm12
+    .byte 0x66,0x0f,0x28,0xd6                  # movapd xmm2, xmm6
+    .byte 0xf2,0x41,0x0f,0x5e,0xd4             # divsd xmm2, xmm12
+    .byte 0x66,0x44,0x0f,0x28,0xe2             # movapd xmm12, xmm2
+.LBB10_75:
+    .byte 0x66,0x0f,0x7e,0xc0                  # movd eax, xmm0
+    .byte 0x66,0x41,0x0f,0x28,0xc2             # movapd xmm0, xmm10
+    .byte 0x66,0x41,0x0f,0x14,0xc2             # unpcklpd xmm0, xmm10
+    .byte 0x66,0x0f,0x29,0x44,0x24,0x30        # movapd xmmword ptr [rsp + 48], xmm0
+    .byte 0x31,0xdb                            # xor ebx, ebx
+    .byte 0x66,0x44,0x0f,0x28,0x35 ; .long __xmm@3fe00000000000003fe0000000000000-.-4 # movapd xmm14, xmmword ptr [rip + __xmm@3fe00000000000003fe0000000000000]
+    jmp .LBB10_76
+    .p2align 4
+.LBB10_88:
+    .byte 0x8b,0x4e,0x04                       # mov ecx, dword ptr [rsi + 4]
+.LBB10_89:
+    .byte 0xff,0xc3                            # inc ebx
+    .byte 0x39,0xcb                            # cmp ebx, ecx
+    jge .LBB10_48
+.LBB10_76:  # loop
+    .byte 0x85,0xc0                            # test eax, eax
+    jle .LBB10_89
+    .byte 0x45,0x0f,0x57,0xff                  # xorps xmm15, xmm15
+    .byte 0xf2,0x44,0x0f,0x2a,0xfb             # cvtsi2sd xmm15, ebx
+    .byte 0x66,0x45,0x0f,0x28,0xef             # movapd xmm13, xmm15
+    .byte 0xf2,0x44,0x0f,0x5c,0x6c,0x24,0x50   # subsd xmm13, qword ptr [rsp + 80]
+    .byte 0xf2,0x45,0x0f,0x5e,0xea             # divsd xmm13, xmm10
+    .byte 0x66,0x45,0x0f,0x28,0xcd             # movapd xmm9, xmm13
+    .byte 0xf2,0x45,0x0f,0x59,0xcd             # mulsd xmm9, xmm13
+    .byte 0x45,0x31,0xf6                       # xor r14d, r14d
+    .byte 0x45,0x31,0xff                       # xor r15d, r15d
+    jmp .LBB10_78
+    .p2align 4
+.LBB10_87:
+    .byte 0x45,0x8b,0x45,0x08                  # mov r8d, dword ptr [r13 + 8]
+    .byte 0x44,0x0f,0xaf,0xc3                  # imul r8d, ebx
+    .byte 0x4d,0x63,0xc0                       # movsxd r8, r8d
+    .byte 0x4d,0x03,0x45,0x10                  # add r8, qword ptr [r13 + 16]
+    .byte 0x44,0x0f,0xaf,0x4e,0x08             # imul r9d, dword ptr [rsi + 8]
+    .byte 0x4d,0x63,0xc9                       # movsxd r9, r9d
+    .byte 0x4c,0x03,0x4e,0x10                  # add r9, qword ptr [rsi + 16]
+    .byte 0x4d,0x63,0xff                       # movsxd r15, r15d
+    .byte 0xc1,0xe1,0x02                       # shl ecx, 2
+    .byte 0x48,0x63,0xc9                       # movsxd rcx, ecx
+    .byte 0xf6,0xc2,0x01                       # test dl, 1
+    .byte 0x48,0x0f,0x44,0xc1                  # cmove rax, rcx
+    .byte 0x42,0x8b,0x04,0x08                  # mov eax, dword ptr [rax + r9]
+    .byte 0x43,0x89,0x04,0x07                  # mov dword ptr [r15 + r8], eax
+    .byte 0x49,0xff,0xc6                       # inc r14
+    .byte 0x48,0x63,0x06                       # movsxd rax, dword ptr [rsi]
+    .byte 0x41,0x83,0xc7,0x04                  # add r15d, 4
+    .byte 0x49,0x39,0xc6                       # cmp r14, rax
+    jge .LBB10_88
+.LBB10_78:                              .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x41,0x0f,0x2a,0xc6             # cvtsi2sd xmm0, r14d
+    .byte 0x66,0x44,0x0f,0x28,0xd8             # movapd xmm11, xmm0
+    .byte 0xf2,0x45,0x0f,0x5c,0xd8             # subsd xmm11, xmm8
+    .byte 0xf2,0x45,0x0f,0x5e,0xda             # divsd xmm11, xmm10
+    .byte 0x66,0x41,0x0f,0x28,0xd3             # movapd xmm2, xmm11
+    .byte 0xf2,0x41,0x0f,0x59,0xd3             # mulsd xmm2, xmm11
+    .byte 0xf2,0x41,0x0f,0x58,0xd1             # addsd xmm2, xmm9
+    .byte 0x0f,0x57,0xff                       # xorps xmm7, xmm7
+    .byte 0xf2,0x0f,0x51,0xfa                  # sqrtsd xmm7, xmm2
+    .byte 0x66,0x0f,0x2e,0xf7                  # ucomisd xmm6, xmm7
+    .byte 0x66,0x41,0x0f,0x14,0xc7             # unpcklpd xmm0, xmm15
+    jbe .LBB10_81
+    .byte 0x66,0x0f,0x2e,0x3d ; .long __real@3f1a36e2eb1c432d-.-4 # ucomisd xmm7, qword ptr [rip + 0.0001]
+    jbe .LBB10_81
+    .byte 0x66,0x0f,0x28,0xc7                  # movapd xmm0, xmm7
+    .byte 0x66,0x41,0x0f,0x28,0xcc             # movapd xmm1, xmm12
+    .byte 0xe8 ; .long pow-.-4                 # call pow
+    .byte 0xf2,0x0f,0x5e,0xc7                  # divsd xmm0, xmm7
+    .byte 0x66,0x45,0x0f,0x14,0xdd             # unpcklpd xmm11, xmm13
+    .byte 0x66,0x0f,0x14,0xc0                  # unpcklpd xmm0, xmm0
+    .byte 0x66,0x41,0x0f,0x59,0xc3             # mulpd xmm0, xmm11
+    .byte 0x66,0x0f,0x59,0x44,0x24,0x30        # mulpd xmm0, xmmword ptr [rsp + 48]
+    .byte 0x66,0x41,0x0f,0x58,0xc0             # addpd xmm0, xmm8
+    .byte 0x8b,0x06                            # mov eax, dword ptr [rsi]
+.LBB10_81:
+    .byte 0xff,0xc8                            # dec eax
+    .byte 0x8b,0x56,0x04                       # mov edx, dword ptr [rsi + 4]
+    .byte 0x66,0x41,0x0f,0x58,0xc6             # addpd xmm0, xmm14
+    .byte 0x66,0x0f,0xe6,0xc0                  # cvttpd2dq xmm0, xmm0
+    .byte 0x66,0x0f,0x7e,0xc1                  # movd ecx, xmm0
+    .byte 0x39,0xc1                            # cmp ecx, eax
+    jl .LBB10_83
+    .byte 0x89,0xc1                            # mov ecx, eax
+.LBB10_83:
+    .byte 0xff,0xca                            # dec edx
+    .byte 0x66,0x0f,0x70,0xd0,0x55             # pshufd xmm2, xmm0, 85
+    .byte 0x66,0x41,0x0f,0x7e,0xd0             # movd r8d, xmm2
+    .byte 0x41,0x39,0xd0                       # cmp r8d, edx
+    jl .LBB10_85
+    .byte 0x41,0x89,0xd0                       # mov r8d, edx
+.LBB10_85:
+    .byte 0x66,0x0f,0x70,0xc0,0x50             # pshufd xmm0, xmm0, 80
+    .byte 0x66,0x0f,0x50,0xd0                  # movmskpd edx, xmm0
+    .byte 0x31,0xc0                            # xor eax, eax
+    .byte 0x41,0xb9,0x00,0x00,0x00,0x00        # mov r9d, 0
+    .byte 0xf6,0xc2,0x02                       # test dl, 2
+    jne .LBB10_87
+    .byte 0x45,0x89,0xc1                       # mov r9d, r8d
+    jmp .LBB10_87
+.LBB10_90:
+    .byte 0x48,0x8b,0x84,0x24,0xb8,0x01,0x00,0x00 # mov rax, qword ptr [rsp + 440]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x8b,0x0d ; .long __security_cookie-.-4 # mov rcx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xc1                       # cmp rcx, rax
+    jne .LBB10_49
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0x0f,0x28,0xb4,0x24,0xc0,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 448]
+    .byte 0x0f,0x28,0xbc,0x24,0xd0,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 464]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0xe0,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 480]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0xf0,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 496]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x00,0x02,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 512]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x10,0x02,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 528]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0x20,0x02,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 544]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0x30,0x02,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 560]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0x40,0x02,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 576]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0x50,0x02,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 592]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0x68,0x02,0x00,0x00   # add rsp, 616
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xe9 ; .long ximg_clone-.-4          # jmp ximg_clone
+.LBB10_13:
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x8b,0x54,0x24,0x30             # mov rdx, qword ptr [rsp + 48]
+    # kill: def $edx killed $edx killed $rdx
+    .byte 0xe8 ; .long xedit_blur-.-4          # call xedit_blur
+    .byte 0x49,0x89,0xc5                       # mov r13, rax
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x4d,0x85,0xed                       # test r13, r13
+    je .LBB10_47
+    .byte 0x83,0x7e,0x04,0x00                  # cmp dword ptr [rsi + 4], 0
+    jle .LBB10_48
+    .byte 0x4c,0x8b,0x74,0x24,0x50             # mov r14, qword ptr [rsp + 80]
+    .byte 0x42,0x8d,0x3c,0xb5,0x00,0x00,0x00,0x00 # lea edi, [4*r14]
+    .byte 0x31,0xdb                            # xor ebx, ebx
+    .p2align 4
+.LBB10_16:  # inner loop
+    .byte 0x41,0x8d,0x04,0x1e                  # lea eax, [r14 + rbx]
+    .byte 0x41,0x0f,0xaf,0x45,0x08             # imul eax, dword ptr [r13 + 8]
+    .byte 0x48,0x63,0xc8                       # movsxd rcx, eax
+    .byte 0x49,0x03,0x4d,0x10                  # add rcx, qword ptr [r13 + 16]
+    .byte 0x48,0x01,0xf9                       # add rcx, rdi
+    .byte 0x4c,0x63,0x46,0x08                  # movsxd r8, dword ptr [rsi + 8]
+    .byte 0x44,0x89,0xc0                       # mov eax, r8d
+    .byte 0x0f,0xaf,0xc3                       # imul eax, ebx
+    .byte 0x48,0x63,0xd0                       # movsxd rdx, eax
+    .byte 0x48,0x03,0x56,0x10                  # add rdx, qword ptr [rsi + 16]
+    .byte 0xe8 ; .long memcpy-.-4              # call memcpy
+    .byte 0xff,0xc3                            # inc ebx
+    .byte 0x3b,0x5e,0x04                       # cmp ebx, dword ptr [rsi + 4]
+    jl .LBB10_16
+    jmp .LBB10_48
+.LBB10_46:
+    .byte 0x4c,0x89,0xe9                       # mov rcx, r13
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+.LBB10_47:
+    .byte 0x45,0x31,0xed                       # xor r13d, r13d
+.LBB10_48:
+    .byte 0x48,0x8b,0x84,0x24,0xb8,0x01,0x00,0x00 # mov rax, qword ptr [rsp + 440]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x8b,0x0d ; .long __security_cookie-.-4 # mov rcx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xc1                       # cmp rcx, rax
+    jne .LBB10_49
+    .byte 0x4c,0x89,0xe8                       # mov rax, r13
+    .byte 0x0f,0x28,0xb4,0x24,0xc0,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 448]
+    .byte 0x0f,0x28,0xbc,0x24,0xd0,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 464]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0xe0,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 480]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0xf0,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 496]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x00,0x02,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 512]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x10,0x02,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 528]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0x20,0x02,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 544]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0x30,0x02,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 560]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0x40,0x02,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 576]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0x50,0x02,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 592]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0x68,0x02,0x00,0x00   # add rsp, 616
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB10_58:
+    .byte 0x48,0x89,0xf1                       # mov rcx, rsi
+    .byte 0xe8 ; .long ximg_free-.-4           # call ximg_free
+    jmp .LBB10_48
+.LBB10_29:
+    .byte 0x4c,0x8b,0x6c,0x24,0x28             # mov r13, qword ptr [rsp + 40]
+    jmp .LBB10_48
+.LBB10_49:
+    .byte 0x48,0x8b,0x8c,0x24,0xb8,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 440]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0xe8 ; .long __security_check_cookie-.-4 # call __security_check_cookie
+    .byte 0xcc                                 # int3
+    .section .rdata,"dr"
+    .p2align 2, 0x0
+.LJTI10_0:
+    .long .LBB10_3-.LJTI10_0
+    .long .LBB10_21-.LJTI10_0
+    .long .LBB10_32-.LJTI10_0
+    .long .LBB10_44-.LJTI10_0
+    .long .LBB10_59-.LJTI10_0
+    .long .LBB10_71-.LJTI10_0
+    .text
+    .seh_endproc
+
+# xedit_clone_or_heal(src, st)
+    .def xedit_clone_or_heal; .scl 2; .type 32; .endef
+    .globl __real@3fa999999999999a
+
+    .section .rdata,"dr",discard,__real@3fa999999999999a
+    .p2align 3, 0x0
+__real@3fa999999999999a:
+    .quad 0x3fa999999999999a              # double 0.050000000000000003
+    .globl __real@3fefae147ae147ae
+
+    .section .rdata,"dr",discard,__real@3fefae147ae147ae
+    .p2align 3, 0x0
+__real@3fefae147ae147ae:
+    .quad 0x3fefae147ae147ae              # double 0.98999999999999999
+    .globl __real@3ff921fb54442d18
+
+    .section .rdata,"dr",discard,__real@3ff921fb54442d18
+    .p2align 3, 0x0
+__real@3ff921fb54442d18:
+    .quad 0x3ff921fb54442d18              # double 1.5707963267948966
+    .text
+    .globl xedit_clone_or_heal
+    .p2align 2
+xedit_clone_or_heal:
+    .seh_proc xedit_clone_or_heal
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xf8,0x00,0x00,0x00   # sub rsp, 248
+    .seh_stackalloc 248
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xe0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 224], xmm15
+    .seh_savexmm xmm15, 224
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xd0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 208], xmm14
+    .seh_savexmm xmm14, 208
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm13
+    .seh_savexmm xmm13, 192
+    .byte 0x66,0x44,0x0f,0x7f,0xa4,0x24,0xb0,0x00,0x00,0x00 # movdqa xmmword ptr [rsp + 176], xmm12
+    .seh_savexmm xmm12, 176
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm11
+    .seh_savexmm xmm11, 160
+    .byte 0x66,0x44,0x0f,0x29,0x94,0x24,0x90,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 144], xmm10
+    .seh_savexmm xmm10, 144
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm9
+    .seh_savexmm xmm9, 128
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x70   # movapd xmmword ptr [rsp + 112], xmm8
+    .seh_savexmm xmm8, 112
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x60        # movapd xmmword ptr [rsp + 96], xmm7
+    .seh_savexmm xmm7, 96
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x50        # movapd xmmword ptr [rsp + 80], xmm6
+    .seh_savexmm xmm6, 80
+    .seh_endprologue
+    .byte 0x49,0x89,0xcc                       # mov r12, rcx
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x94,0xc0                       # sete al
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    .byte 0x0f,0x94,0xc1                       # sete cl
+    .byte 0x08,0xc1                            # or cl, al
+    jne .LBB11_21
+    .byte 0x48,0x89,0xd6                       # mov rsi, rdx
+    .byte 0x4c,0x89,0xe1                       # mov rcx, r12
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB11_21
+    .byte 0x48,0x89,0x44,0x24,0x40             # mov qword ptr [rsp + 64], rax
+    .byte 0x41,0x8b,0x2c,0x24                  # mov ebp, dword ptr [r12]
+    .byte 0x41,0x8b,0x44,0x24,0x04             # mov eax, dword ptr [r12 + 4]
+    .byte 0x89,0x44,0x24,0x2c                  # mov dword ptr [rsp + 44], eax
+    .byte 0x8b,0x46,0x10                       # mov eax, dword ptr [rsi + 16]
+    .byte 0x83,0xf8,0x03                       # cmp eax, 3
+    .byte 0x41,0xbf,0x02,0x00,0x00,0x00        # mov r15d, 2
+    .byte 0x44,0x0f,0x4d,0xf8                  # cmovge r15d, eax
+    .byte 0x8b,0x06                            # mov eax, dword ptr [rsi]
+    .byte 0x8b,0x4e,0x04                       # mov ecx, dword ptr [rsi + 4]
+    .byte 0x2b,0x46,0x08                       # sub eax, dword ptr [rsi + 8]
+    .byte 0x89,0x44,0x24,0x38                  # mov dword ptr [rsp + 56], eax
+    .byte 0x2b,0x4e,0x0c                       # sub ecx, dword ptr [rsi + 12]
+    .byte 0x89,0x4c,0x24,0x34                  # mov dword ptr [rsp + 52], ecx
+    .byte 0x66,0x0f,0x57,0xff                  # xorpd xmm7, xmm7
+    .byte 0x66,0x45,0x0f,0x57,0xc0             # xorpd xmm8, xmm8
+    .byte 0x80,0x7e,0x28,0x01                  # cmp byte ptr [rsi + 40], 1
+    .byte 0xf2,0x41,0x0f,0x2a,0xf7             # cvtsi2sd xmm6, r15d
+    jne .LBB11_25
+    .byte 0x45,0x8d,0x6f,0x03                  # lea r13d, [r15 + 3]
+    .byte 0xbb,0xfd,0xff,0xff,0xff             # mov ebx, -3
+    .byte 0x44,0x29,0xfb                       # sub ebx, r15d
+    .byte 0x44,0x39,0xeb                       # cmp ebx, r13d
+    jg .LBB11_25
+    .byte 0xf2,0x44,0x0f,0x10,0x15 ; .long __real@3fe999999999999a-.-4 # movsd xmm10, qword ptr [rip + 0.8]
+    .byte 0xf2,0x45,0x0f,0x2a,0xdd             # cvtsi2sd xmm11, r13d
+    .byte 0xf2,0x44,0x0f,0x59,0xd6             # mulsd xmm10, xmm6
+    .byte 0x66,0x45,0x0f,0xef,0xe4             # pxor xmm12, xmm12
+    .byte 0xc7,0x44,0x24,0x30,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 48], 0
+    .byte 0x66,0x45,0x0f,0x57,0xed             # xorpd xmm13, xmm13
+    .byte 0x41,0x89,0xde                       # mov r14d, ebx
+    .byte 0x66,0x45,0x0f,0x57,0xc9             # xorpd xmm9, xmm9
+    .byte 0x66,0x45,0x0f,0x57,0xc0             # xorpd xmm8, xmm8
+    .byte 0x89,0x5c,0x24,0x28                  # mov dword ptr [rsp + 40], ebx
+    jmp .LBB11_6
+    .p2align 4
+.LBB11_5:
+    .byte 0x41,0xff,0xc6                       # inc r14d
+    .byte 0x45,0x39,0xee                       # cmp r14d, r13d
+    .byte 0x8b,0x5c,0x24,0x28                  # mov ebx, dword ptr [rsp + 40]
+    jg .LBB11_22
+.LBB11_6:  # loop
+    .byte 0x44,0x89,0xf7                       # mov edi, r14d
+    .byte 0x41,0x0f,0xaf,0xfe                  # imul edi, r14d
+    jmp .LBB11_8
+    .p2align 4
+.LBB11_7:
+    .byte 0xff,0xc3                            # inc ebx
+    .byte 0x44,0x39,0xeb                       # cmp ebx, r13d
+    jg .LBB11_5
+.LBB11_8:                               .byte 0x89,0xd8                            # mov eax, ebx
+    .byte 0x0f,0xaf,0xc3                       # imul eax, ebx
+    .byte 0x01,0xf8                            # add eax, edi
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x2e,0xc5             # ucomisd xmm0, xmm13
+    jb .LBB11_10
+    .byte 0xf2,0x0f,0x51,0xc0                  # sqrtsd xmm0, xmm0
+    .byte 0x66,0x44,0x0f,0x2e,0xd0             # ucomisd xmm10, xmm0
+    jbe .LBB11_11
+    jmp .LBB11_7
+    .p2align 4
+.LBB11_10:
+    .byte 0xe8 ; .long sqrt-.-4                # call sqrt
+    .byte 0x66,0x44,0x0f,0x2e,0xd0             # ucomisd xmm10, xmm0
+    ja .LBB11_7
+.LBB11_11:
+    .byte 0x66,0x41,0x0f,0x2e,0xc3             # ucomisd xmm0, xmm11
+    ja .LBB11_7
+    .byte 0x8b,0x46,0x08                       # mov eax, dword ptr [rsi + 8]
+    .byte 0x01,0xd8                            # add eax, ebx
+    js .LBB11_7
+    .byte 0x8b,0x4e,0x0c                       # mov ecx, dword ptr [rsi + 12]
+    .byte 0x44,0x01,0xf1                       # add ecx, r14d
+    .byte 0x39,0xe8                            # cmp eax, ebp
+    .byte 0x0f,0x9d,0xc2                       # setge dl
+    .byte 0x85,0xc9                            # test ecx, ecx
+    .byte 0x41,0x0f,0x98,0xc0                  # sets r8b
+    .byte 0x41,0x08,0xd0                       # or r8b, dl
+    jne .LBB11_7
+    .byte 0x3b,0x4c,0x24,0x2c                  # cmp ecx, dword ptr [rsp + 44]
+    jge .LBB11_7
+    .byte 0x89,0xc2                            # mov edx, eax
+    .byte 0x03,0x54,0x24,0x38                  # add edx, dword ptr [rsp + 56]
+    js .LBB11_7
+    .byte 0x39,0xea                            # cmp edx, ebp
+    jae .LBB11_7
+    .byte 0x41,0x89,0xc8                       # mov r8d, ecx
+    .byte 0x44,0x03,0x44,0x24,0x34             # add r8d, dword ptr [rsp + 52]
+    js .LBB11_7
+    .byte 0x44,0x3b,0x44,0x24,0x2c             # cmp r8d, dword ptr [rsp + 44]
+    jge .LBB11_7
+    .byte 0x4d,0x8b,0x4c,0x24,0x10             # mov r9, qword ptr [r12 + 16]
+    .byte 0x45,0x8b,0x54,0x24,0x08             # mov r10d, dword ptr [r12 + 8]
+    .byte 0x41,0x0f,0xaf,0xca                  # imul ecx, r10d
+    .byte 0x48,0x63,0xc9                       # movsxd rcx, ecx
+    .byte 0x4c,0x01,0xc9                       # add rcx, r9
+    .byte 0xc1,0xe0,0x02                       # shl eax, 2
+    .byte 0x48,0x98                            # cdqe
+    .byte 0x45,0x0f,0xaf,0xc2                  # imul r8d, r10d
+    .byte 0x4d,0x63,0xc0                       # movsxd r8, r8d
+    .byte 0x4d,0x01,0xc8                       # add r8, r9
+    .byte 0xc1,0xe2,0x02                       # shl edx, 2
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x44,0x0f,0xb6,0x0c,0x08             # movzx r9d, byte ptr [rax + rcx]
+    .byte 0x46,0x0f,0xb6,0x14,0x02             # movzx r10d, byte ptr [rdx + r8]
+    .byte 0x41,0xc1,0xe2,0x08                  # shl r10d, 8
+    .byte 0x45,0x09,0xca                       # or r10d, r9d
+    .byte 0x66,0x41,0x0f,0x6e,0xc2             # movd xmm0, r10d
+    .byte 0x66,0x41,0x0f,0x60,0xc4             # punpcklbw xmm0, xmm12
+    .byte 0x66,0x41,0x0f,0x61,0xc4             # punpcklwd xmm0, xmm12
+    .byte 0xf3,0x0f,0xe6,0xc0                  # cvtdq2pd xmm0, xmm0
+    .byte 0x66,0x44,0x0f,0x58,0xc0             # addpd xmm8, xmm0
+    .byte 0x0f,0xb7,0x44,0x08,0x01             # movzx eax, word ptr [rax + rcx + 1]
+    .byte 0x66,0x0f,0x6e,0xc0                  # movd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x60,0xc4             # punpcklbw xmm0, xmm12
+    .byte 0x66,0x41,0x0f,0x61,0xc4             # punpcklwd xmm0, xmm12
+    .byte 0xf3,0x0f,0xe6,0xc0                  # cvtdq2pd xmm0, xmm0
+    .byte 0x66,0x0f,0x58,0xf8                  # addpd xmm7, xmm0
+    .byte 0x42,0x0f,0xb7,0x44,0x02,0x01        # movzx eax, word ptr [rdx + r8 + 1]
+    .byte 0x66,0x0f,0x6e,0xc0                  # movd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x60,0xc4             # punpcklbw xmm0, xmm12
+    .byte 0x66,0x41,0x0f,0x61,0xc4             # punpcklwd xmm0, xmm12
+    .byte 0xf3,0x0f,0xe6,0xc0                  # cvtdq2pd xmm0, xmm0
+    .byte 0x66,0x44,0x0f,0x58,0xc8             # addpd xmm9, xmm0
+    .byte 0xff,0x44,0x24,0x30                  # inc dword ptr [rsp + 48]
+    jmp .LBB11_7
+.LBB11_21:
+    .byte 0x31,0xc0                            # xor eax, eax
+    jmp .LBB11_63
+.LBB11_22:
+    .byte 0x8b,0x44,0x24,0x30                  # mov eax, dword ptr [rsp + 48]
+    .byte 0x85,0xc0                            # test eax, eax
+    jle .LBB11_24
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0x66,0x41,0x0f,0x15,0xc0             # unpckhpd xmm0, xmm8
+    .byte 0xf2,0x44,0x0f,0x5c,0xc0             # subsd xmm8, xmm0
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0xf2,0x44,0x0f,0x5e,0xc0             # divsd xmm8, xmm0
+    .byte 0x66,0x41,0x0f,0x5c,0xf9             # subpd xmm7, xmm9
+    .byte 0x66,0x0f,0x14,0xc0                  # unpcklpd xmm0, xmm0
+    .byte 0x66,0x0f,0x5e,0xf8                  # divpd xmm7, xmm0
+    jmp .LBB11_25
+.LBB11_24:
+    .byte 0x66,0x0f,0x57,0xff                  # xorpd xmm7, xmm7
+    .byte 0x66,0x45,0x0f,0x57,0xc0             # xorpd xmm8, xmm8
+.LBB11_25:
+    .byte 0xf2,0x0f,0x10,0x46,0x18             # movsd xmm0, qword ptr [rsi + 24]
+    .byte 0xf2,0x44,0x0f,0x10,0x0d ; .long __real@3fa999999999999a-.-4 # movsd xmm9, qword ptr [rip + 0.05]
+    .byte 0x66,0x44,0x0f,0x2e,0xc8             # ucomisd xmm9, xmm0
+    .byte 0x66,0x45,0x0f,0x28,0xd1             # movapd xmm10, xmm9
+    ja .LBB11_28
+    .byte 0xf2,0x44,0x0f,0x10,0x15 ; .long __real@3fefae147ae147ae-.-4 # movsd xmm10, qword ptr [rip + 0.99]
+    .byte 0x66,0x41,0x0f,0x2e,0xc2             # ucomisd xmm0, xmm10
+    ja .LBB11_28
+    .byte 0x66,0x44,0x0f,0x28,0xd0             # movapd xmm10, xmm0
+.LBB11_28:
+    .byte 0x4c,0x89,0x64,0x24,0x48             # mov qword ptr [rsp + 72], r12
+    .byte 0xf2,0x0f,0x10,0x46,0x20             # movsd xmm0, qword ptr [rsi + 32]
+    .byte 0x66,0x44,0x0f,0x2e,0xc8             # ucomisd xmm9, xmm0
+    ja .LBB11_31
+    .byte 0xf2,0x44,0x0f,0x10,0x0d ; .long __real@3ff0000000000000-.-4 # movsd xmm9, qword ptr [rip + 1]
+    .byte 0x66,0x41,0x0f,0x2e,0xc1             # ucomisd xmm0, xmm9
+    ja .LBB11_31
+    .byte 0x66,0x44,0x0f,0x28,0xc8             # movapd xmm9, xmm0
+.LBB11_31:
+    .byte 0x45,0x89,0xfd                       # mov r13d, r15d
+    .byte 0x41,0xf7,0xdd                       # neg r13d
+    .byte 0xf2,0x44,0x0f,0x10,0x1d ; .long __real@3ff0000000000000-.-4 # movsd xmm11, qword ptr [rip + 1]
+    .byte 0x66,0x45,0x0f,0x28,0xe3             # movapd xmm12, xmm11
+    .byte 0xf2,0x45,0x0f,0x5c,0xe2             # subsd xmm12, xmm10
+    .byte 0x66,0x44,0x0f,0x28,0xef             # movapd xmm13, xmm7
+    .byte 0x66,0x44,0x0f,0x15,0xef             # unpckhpd xmm13, xmm7
+    .byte 0x66,0x45,0x0f,0x57,0xf6             # xorpd xmm14, xmm14
+    .byte 0xf2,0x44,0x0f,0x10,0x3d ; .long __real@406fe00000000000-.-4 # movsd xmm15, qword ptr [rip + 255]
+    .byte 0x44,0x89,0x6c,0x24,0x3c             # mov dword ptr [rsp + 60], r13d
+    jmp .LBB11_33
+    .p2align 4
+.LBB11_32:
+    .byte 0x41,0xff,0xc5                       # inc r13d
+    .byte 0x45,0x39,0xfd                       # cmp r13d, r15d
+    jg .LBB11_62
+.LBB11_33:  # loop
+    .byte 0x44,0x8b,0x76,0x0c                  # mov r14d, dword ptr [rsi + 12]
+    .byte 0x45,0x01,0xee                       # add r14d, r13d
+    js .LBB11_32
+    .byte 0x44,0x3b,0x74,0x24,0x2c             # cmp r14d, dword ptr [rsp + 44]
+    jge .LBB11_32
+    .byte 0x44,0x89,0xf0                       # mov eax, r14d
+    .byte 0x03,0x44,0x24,0x34                  # add eax, dword ptr [rsp + 52]
+    .byte 0x89,0x44,0x24,0x28                  # mov dword ptr [rsp + 40], eax
+    js .LBB11_32
+    .byte 0x8b,0x44,0x24,0x28                  # mov eax, dword ptr [rsp + 40]
+    .byte 0x3b,0x44,0x24,0x2c                  # cmp eax, dword ptr [rsp + 44]
+    jge .LBB11_32
+    .byte 0x44,0x89,0xe8                       # mov eax, r13d
+    .byte 0x41,0x0f,0xaf,0xc5                  # imul eax, r13d
+    .byte 0x89,0x44,0x24,0x30                  # mov dword ptr [rsp + 48], eax
+    .byte 0x44,0x8b,0x64,0x24,0x3c             # mov r12d, dword ptr [rsp + 60]
+    jmp .LBB11_41
+.LBB11_38:
+    .byte 0x31,0xd2                            # xor edx, edx
+.LBB11_39:
+    .byte 0x88,0x54,0x01,0x02                  # mov byte ptr [rcx + rax + 2], dl
+    .p2align 4
+.LBB11_40:
+    .byte 0x41,0xff,0xc4                       # inc r12d
+    .byte 0x45,0x39,0xfc                       # cmp r12d, r15d
+    jg .LBB11_32
+.LBB11_41:                              .byte 0x8b,0x5e,0x08                       # mov ebx, dword ptr [rsi + 8]
+    .byte 0x44,0x01,0xe3                       # add ebx, r12d
+    js .LBB11_40
+    .byte 0x39,0xeb                            # cmp ebx, ebp
+    jge .LBB11_40
+    .byte 0x89,0xdf                            # mov edi, ebx
+    .byte 0x03,0x7c,0x24,0x38                  # add edi, dword ptr [rsp + 56]
+    js .LBB11_40
+    .byte 0x39,0xef                            # cmp edi, ebp
+    jge .LBB11_40
+    .byte 0x44,0x89,0xe0                       # mov eax, r12d
+    .byte 0x41,0x0f,0xaf,0xc4                  # imul eax, r12d
+    .byte 0x03,0x44,0x24,0x30                  # add eax, dword ptr [rsp + 48]
+    .byte 0x0f,0x57,0xc0                       # xorps xmm0, xmm0
+    .byte 0xf2,0x0f,0x2a,0xc0                  # cvtsi2sd xmm0, eax
+    .byte 0x66,0x41,0x0f,0x2e,0xc6             # ucomisd xmm0, xmm14
+    jb .LBB11_47
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x0f,0x51,0xc8                  # sqrtsd xmm1, xmm0
+    jmp .LBB11_48
+.LBB11_47:
+    .byte 0xe8 ; .long sqrt-.-4                # call sqrt
+    .byte 0x66,0x0f,0x28,0xc8                  # movapd xmm1, xmm0
+.LBB11_48:
+    .byte 0xf2,0x0f,0x5e,0xce                  # divsd xmm1, xmm6
+    .byte 0x66,0x41,0x0f,0x2e,0xcb             # ucomisd xmm1, xmm11
+    ja .LBB11_40
+    .byte 0x66,0x44,0x0f,0x2e,0xd1             # ucomisd xmm10, xmm1
+    .byte 0x66,0x41,0x0f,0x28,0xc1             # movapd xmm0, xmm9
+    jae .LBB11_51
+    .byte 0xf2,0x41,0x0f,0x5c,0xca             # subsd xmm1, xmm10
+    .byte 0xf2,0x41,0x0f,0x5e,0xcc             # divsd xmm1, xmm12
+    .byte 0xf2,0x0f,0x59,0x0d ; .long __real@3ff921fb54442d18-.-4 # mulsd xmm1, qword ptr [rip + 1.5707963267949]
+    .byte 0x66,0x0f,0x28,0xc1                  # movapd xmm0, xmm1
+    .byte 0xe8 ; .long cos-.-4                 # call cos
+    .byte 0xf2,0x41,0x0f,0x59,0xc1             # mulsd xmm0, xmm9
+.LBB11_51:
+    .byte 0x48,0x8b,0x44,0x24,0x48             # mov rax, qword ptr [rsp + 72]
+    .byte 0x48,0x8b,0x48,0x10                  # mov rcx, qword ptr [rax + 16]
+    .byte 0x44,0x8b,0x40,0x08                  # mov r8d, dword ptr [rax + 8]
+    .byte 0x44,0x89,0xc0                       # mov eax, r8d
+    .byte 0x41,0x0f,0xaf,0xc6                  # imul eax, r14d
+    .byte 0x48,0x63,0xd0                       # movsxd rdx, eax
+    .byte 0x48,0x01,0xca                       # add rdx, rcx
+    .byte 0xc1,0xe3,0x02                       # shl ebx, 2
+    .byte 0x48,0x63,0xc3                       # movsxd rax, ebx
+    .byte 0x44,0x0f,0xaf,0x44,0x24,0x28        # imul r8d, dword ptr [rsp + 40]
+    .byte 0x4d,0x63,0xc0                       # movsxd r8, r8d
+    .byte 0x49,0x01,0xc8                       # add r8, rcx
+    .byte 0x4c,0x8b,0x4c,0x24,0x40             # mov r9, qword ptr [rsp + 64]
+    .byte 0x41,0x8b,0x49,0x08                  # mov ecx, dword ptr [r9 + 8]
+    .byte 0x41,0x0f,0xaf,0xce                  # imul ecx, r14d
+    .byte 0x48,0x63,0xc9                       # movsxd rcx, ecx
+    .byte 0x49,0x03,0x49,0x10                  # add rcx, qword ptr [r9 + 16]
+    .byte 0xc1,0xe7,0x02                       # shl edi, 2
+    .byte 0x44,0x0f,0xb6,0x0c,0x10             # movzx r9d, byte ptr [rax + rdx]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x41,0x0f,0x2a,0xd1             # cvtsi2sd xmm2, r9d
+    .byte 0x4c,0x63,0xcf                       # movsxd r9, edi
+    .byte 0x66,0x41,0x0f,0x28,0xcb             # movapd xmm1, xmm11
+    .byte 0xf2,0x0f,0x5c,0xc8                  # subsd xmm1, xmm0
+    .byte 0x47,0x0f,0xb6,0x14,0x01             # movzx r10d, byte ptr [r9 + r8]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x41,0x0f,0x2a,0xda             # cvtsi2sd xmm3, r10d
+    .byte 0xf2,0x41,0x0f,0x58,0xd8             # addsd xmm3, xmm8
+    .byte 0xf2,0x0f,0x59,0xd8                  # mulsd xmm3, xmm0
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x66,0x44,0x0f,0x2e,0xf2             # ucomisd xmm14, xmm2
+    jae .LBB11_54
+    .byte 0x41,0xb2,0xff                       # mov r10b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd7             # ucomisd xmm2, xmm15
+    jae .LBB11_55
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x44,0x0f,0x2c,0xd2             # cvttsd2si r10d, xmm2
+    jmp .LBB11_55
+.LBB11_54:
+    .byte 0x45,0x31,0xd2                       # xor r10d, r10d
+.LBB11_55:
+    .byte 0x44,0x88,0x14,0x01                  # mov byte ptr [rcx + rax], r10b
+    .byte 0x44,0x0f,0xb6,0x54,0x02,0x01        # movzx r10d, byte ptr [rdx + rax + 1]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x41,0x0f,0x2a,0xd2             # cvtsi2sd xmm2, r10d
+    .byte 0x47,0x0f,0xb6,0x54,0x08,0x01        # movzx r10d, byte ptr [r8 + r9 + 1]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x41,0x0f,0x2a,0xda             # cvtsi2sd xmm3, r10d
+    .byte 0xf2,0x0f,0x58,0xdf                  # addsd xmm3, xmm7
+    .byte 0xf2,0x0f,0x59,0xd8                  # mulsd xmm3, xmm0
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x58,0xd3                  # addsd xmm2, xmm3
+    .byte 0x66,0x44,0x0f,0x2e,0xf2             # ucomisd xmm14, xmm2
+    jae .LBB11_58
+    .byte 0x41,0xb2,0xff                       # mov r10b, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd7             # ucomisd xmm2, xmm15
+    jae .LBB11_59
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x44,0x0f,0x2c,0xd2             # cvttsd2si r10d, xmm2
+    jmp .LBB11_59
+.LBB11_58:
+    .byte 0x45,0x31,0xd2                       # xor r10d, r10d
+.LBB11_59:
+    .byte 0x44,0x88,0x54,0x01,0x01             # mov byte ptr [rcx + rax + 1], r10b
+    .byte 0x0f,0xb6,0x54,0x02,0x02             # movzx edx, byte ptr [rdx + rax + 2]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x0f,0x2a,0xd2                  # cvtsi2sd xmm2, edx
+    .byte 0x43,0x0f,0xb6,0x54,0x08,0x02        # movzx edx, byte ptr [r8 + r9 + 2]
+    .byte 0x0f,0x57,0xdb                       # xorps xmm3, xmm3
+    .byte 0xf2,0x0f,0x2a,0xda                  # cvtsi2sd xmm3, edx
+    .byte 0xf2,0x41,0x0f,0x58,0xdd             # addsd xmm3, xmm13
+    .byte 0xf2,0x0f,0x59,0xc3                  # mulsd xmm0, xmm3
+    .byte 0xf2,0x0f,0x59,0xd1                  # mulsd xmm2, xmm1
+    .byte 0xf2,0x0f,0x58,0xd0                  # addsd xmm2, xmm0
+    .byte 0x66,0x44,0x0f,0x2e,0xf2             # ucomisd xmm14, xmm2
+    jae .LBB11_38
+    .byte 0xb2,0xff                            # mov dl, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xd7             # ucomisd xmm2, xmm15
+    jae .LBB11_39
+    .byte 0xf2,0x0f,0x58,0x15 ; .long __real@3fe0000000000000-.-4 # addsd xmm2, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x2c,0xd2                  # cvttsd2si edx, xmm2
+    jmp .LBB11_39
+.LBB11_62:
+    .byte 0x48,0x8b,0x44,0x24,0x40             # mov rax, qword ptr [rsp + 64]
+.LBB11_63:
+    .byte 0x0f,0x28,0x74,0x24,0x50             # movaps xmm6, xmmword ptr [rsp + 80]
+    .byte 0x0f,0x28,0x7c,0x24,0x60             # movaps xmm7, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x70        # movaps xmm8, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x80,0x00,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x90,0x00,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0xa0,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xc0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 192]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xd0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 208]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xe0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 224]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xf8,0x00,0x00,0x00   # add rsp, 248
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_redeye_removal(src, x, y, w, h)
+    .def xedit_redeye_removal; .scl 2; .type 32; .endef
+    .globl __real@3ff7333333333333
+
+    .section .rdata,"dr",discard,__real@3ff7333333333333
+    .p2align 3, 0x0
+__real@3ff7333333333333:
+    .quad 0x3ff7333333333333              # double 1.45
+    .globl __real@bff7333333333333
+
+    .section .rdata,"dr",discard,__real@bff7333333333333
+    .p2align 3, 0x0
+__real@bff7333333333333:
+    .quad 0xbff7333333333333              # double -1.45
+    .globl __real@3ff6666666666666
+
+    .section .rdata,"dr",discard,__real@3ff6666666666666
+    .p2align 3, 0x0
+__real@3ff6666666666666:
+    .quad 0x3ff6666666666666              # double 1.3999999999999999
+    .globl __real@3fd0000000000000
+
+    .section .rdata,"dr",discard,__real@3fd0000000000000
+    .p2align 3, 0x0
+__real@3fd0000000000000:
+    .quad 0x3fd0000000000000              # double 0.25
+    .globl __real@3fe6666666666666
+
+    .section .rdata,"dr",discard,__real@3fe6666666666666
+    .p2align 3, 0x0
+__real@3fe6666666666666:
+    .quad 0x3fe6666666666666              # double 0.69999999999999996
+    .text
+    .globl xedit_redeye_removal
+    .p2align 2
+xedit_redeye_removal:
+    .seh_proc xedit_redeye_removal
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xd8,0x00,0x00,0x00   # sub rsp, 216
+    .seh_stackalloc 216
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xc0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 192], xmm15
+    .seh_savexmm xmm15, 192
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xb0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 176], xmm14
+    .seh_savexmm xmm14, 176
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xa0,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 160], xmm13
+    .seh_savexmm xmm13, 160
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0x90,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 144], xmm12
+    .seh_savexmm xmm12, 144
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0x80,0x00,0x00,0x00 # movapd xmmword ptr [rsp + 128], xmm11
+    .seh_savexmm xmm11, 128
+    .byte 0x66,0x44,0x0f,0x29,0x54,0x24,0x70   # movapd xmmword ptr [rsp + 112], xmm10
+    .seh_savexmm xmm10, 112
+    .byte 0x66,0x44,0x0f,0x29,0x4c,0x24,0x60   # movapd xmmword ptr [rsp + 96], xmm9
+    .seh_savexmm xmm9, 96
+    .byte 0x66,0x44,0x0f,0x29,0x44,0x24,0x50   # movapd xmmword ptr [rsp + 80], xmm8
+    .seh_savexmm xmm8, 80
+    .byte 0x66,0x0f,0x29,0x7c,0x24,0x40        # movapd xmmword ptr [rsp + 64], xmm7
+    .seh_savexmm xmm7, 64
+    .byte 0x66,0x0f,0x29,0x74,0x24,0x30        # movapd xmmword ptr [rsp + 48], xmm6
+    .seh_savexmm xmm6, 48
+    .seh_endprologue
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB12_1
+    .byte 0x44,0x89,0xcb                       # mov ebx, r9d
+    .byte 0x44,0x89,0xc6                       # mov esi, r8d
+    .byte 0x89,0xd7                            # mov edi, edx
+    .byte 0x49,0x89,0xce                       # mov r14, rcx
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x45,0x31,0xdb                       # xor r11d, r11d
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    je .LBB12_1
+    .byte 0x44,0x8b,0x94,0x24,0x40,0x01,0x00,0x00 # mov r10d, dword ptr [rsp + 320]
+    .byte 0x41,0x8b,0x4e,0x04                  # mov ecx, dword ptr [r14 + 4]
+    .byte 0xff,0xc9                            # dec ecx
+    .byte 0x39,0xce                            # cmp esi, ecx
+    .byte 0x89,0xca                            # mov edx, ecx
+    .byte 0x0f,0x4c,0xd6                       # cmovl edx, esi
+    .byte 0x45,0x8b,0x06                       # mov r8d, dword ptr [r14]
+    .byte 0x85,0xf6                            # test esi, esi
+    .byte 0x41,0x0f,0x48,0xd3                  # cmovs edx, r11d
+    .byte 0x45,0x8d,0x0c,0x32                  # lea r9d, [r10 + rsi]
+    .byte 0x41,0x39,0xc9                       # cmp r9d, ecx
+    .byte 0x41,0x0f,0x4c,0xc9                  # cmovl ecx, r9d
+    .byte 0x45,0x85,0xc9                       # test r9d, r9d
+    .byte 0x41,0x0f,0x48,0xcb                  # cmovs ecx, r11d
+    .byte 0x41,0xff,0xc8                       # dec r8d
+    .byte 0x44,0x39,0xc7                       # cmp edi, r8d
+    .byte 0x45,0x89,0xc1                       # mov r9d, r8d
+    .byte 0x44,0x0f,0x4c,0xcf                  # cmovl r9d, edi
+    .byte 0x85,0xff                            # test edi, edi
+    .byte 0x45,0x0f,0x48,0xcb                  # cmovs r9d, r11d
+    .byte 0x8d,0x2c,0x3b                       # lea ebp, [rbx + rdi]
+    .byte 0x44,0x39,0xc5                       # cmp ebp, r8d
+    .byte 0x44,0x0f,0x4c,0xc5                  # cmovl r8d, ebp
+    .byte 0x85,0xed                            # test ebp, ebp
+    .byte 0x45,0x0f,0x48,0xc3                  # cmovs r8d, r11d
+    .byte 0x39,0xca                            # cmp edx, ecx
+    jg .LBB12_2
+    .byte 0x45,0x39,0xc1                       # cmp r9d, r8d
+    jg .LBB12_2
+    .byte 0xf2,0x0f,0x2a,0xcb                  # cvtsi2sd xmm1, ebx
+    .byte 0xf2,0x0f,0x10,0x05 ; .long __real@3fe0000000000000-.-4 # movsd xmm0, qword ptr [rip + 0.5]
+    .byte 0xf2,0x0f,0x59,0xc8                  # mulsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x10,0x25 ; .long __real@4000000000000000-.-4 # movsd xmm4, qword ptr [rip + 2]
+    .byte 0x66,0x0f,0x28,0xd4                  # movapd xmm2, xmm4
+    .byte 0xf2,0x0f,0x5f,0xd1                  # maxsd xmm2, xmm1
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x41,0x0f,0x2a,0xca             # cvtsi2sd xmm1, r10d
+    .byte 0xf2,0x0f,0x59,0xc8                  # mulsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x5f,0xe1                  # maxsd xmm4, xmm1
+    .byte 0xf2,0x0f,0x2a,0xdf                  # cvtsi2sd xmm3, edi
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x0f,0x2a,0xce                  # cvtsi2sd xmm1, esi
+    .byte 0xf2,0x0f,0x58,0xda                  # addsd xmm3, xmm2
+    .byte 0xf2,0x0f,0x11,0x64,0x24,0x28        # movsd qword ptr [rsp + 40], xmm4
+    .byte 0xf2,0x0f,0x58,0xcc                  # addsd xmm1, xmm4
+    .byte 0xf2,0x0f,0x11,0x4c,0x24,0x20        # movsd qword ptr [rsp + 32], xmm1
+    .byte 0x46,0x8d,0x14,0x8d,0x00,0x00,0x00,0x00 # lea r10d, [4*r9]
+    .byte 0xf2,0x44,0x0f,0x10,0x2d ; .long __real@3ff0000000000000-.-4 # movsd xmm13, qword ptr [rip + 1]
+    .byte 0xf2,0x0f,0x10,0x35 ; .long __real@3ff7333333333333-.-4 # movsd xmm6, qword ptr [rip + 1.45]
+    .byte 0x66,0x45,0x0f,0x57,0xdb             # xorpd xmm11, xmm11
+    .byte 0xf2,0x44,0x0f,0x10,0x25 ; .long __real@406fe00000000000-.-4 # movsd xmm12, qword ptr [rip + 255]
+    jmp .LBB12_7
+    .p2align 4
+.LBB12_26:
+    .byte 0xff,0xc2                            # inc edx
+    .byte 0x39,0xca                            # cmp edx, ecx
+    jg .LBB12_2
+.LBB12_7:  # loop
+    .byte 0x45,0x0f,0x57,0xf6                  # xorps xmm14, xmm14
+    .byte 0xf2,0x44,0x0f,0x2a,0xf2             # cvtsi2sd xmm14, edx
+    .byte 0xf2,0x44,0x0f,0x5c,0x74,0x24,0x20   # subsd xmm14, qword ptr [rsp + 32]
+    .byte 0xf2,0x44,0x0f,0x5e,0x74,0x24,0x28   # divsd xmm14, qword ptr [rsp + 40]
+    .byte 0xf2,0x45,0x0f,0x59,0xf6             # mulsd xmm14, xmm14
+    .byte 0x45,0x89,0xd3                       # mov r11d, r10d
+    .byte 0x44,0x89,0xce                       # mov esi, r9d
+    jmp .LBB12_8
+.LBB12_21:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB12_24:
+    .byte 0x40,0x88,0x2c,0x1f                  # mov byte ptr [rdi + rbx], bpl
+    .p2align 4
+.LBB12_25:
+    .byte 0xff,0xc6                            # inc esi
+    .byte 0x41,0x83,0xc3,0x04                  # add r11d, 4
+    .byte 0x44,0x39,0xc6                       # cmp esi, r8d
+    jg .LBB12_26
+.LBB12_8:                               .byte 0x0f,0x57,0xff                       # xorps xmm7, xmm7
+    .byte 0xf2,0x0f,0x2a,0xfe                  # cvtsi2sd xmm7, esi
+    .byte 0xf2,0x0f,0x5c,0xfb                  # subsd xmm7, xmm3
+    .byte 0xf2,0x0f,0x5e,0xfa                  # divsd xmm7, xmm2
+    .byte 0xf2,0x0f,0x59,0xff                  # mulsd xmm7, xmm7
+    .byte 0xf2,0x41,0x0f,0x58,0xfe             # addsd xmm7, xmm14
+    .byte 0x66,0x41,0x0f,0x2e,0xfd             # ucomisd xmm7, xmm13
+    ja .LBB12_25
+    .byte 0x8b,0x78,0x08                       # mov edi, dword ptr [rax + 8]
+    .byte 0x0f,0xaf,0xfa                       # imul edi, edx
+    .byte 0x48,0x63,0xff                       # movsxd rdi, edi
+    .byte 0x48,0x03,0x78,0x10                  # add rdi, qword ptr [rax + 16]
+    .byte 0x49,0x63,0xdb                       # movsxd rbx, r11d
+    .byte 0x44,0x0f,0xb6,0x34,0x3b             # movzx r14d, byte ptr [rbx + rdi]
+    .byte 0x44,0x0f,0xb6,0x7c,0x3b,0x01        # movzx r15d, byte ptr [rbx + rdi + 1]
+    .byte 0x0f,0xb6,0x6c,0x3b,0x02             # movzx ebp, byte ptr [rbx + rdi + 2]
+    .byte 0x40,0x80,0xfd,0xe7                  # cmp bpl, -25
+    .byte 0x41,0x0f,0x93,0xc4                  # setae r12b
+    .byte 0x41,0x80,0xff,0xd8                  # cmp r15b, -40
+    .byte 0x41,0x0f,0x93,0xc5                  # setae r13b
+    .byte 0x45,0x20,0xe5                       # and r13b, r12b
+    .byte 0x41,0x80,0xfe,0xd8                  # cmp r14b, -40
+    .byte 0x41,0x0f,0x93,0xc4                  # setae r12b
+    .byte 0x45,0x84,0xe5                       # test r13b, r12b
+    jne .LBB12_25
+    .byte 0x0f,0x57,0xe4                       # xorps xmm4, xmm4
+    .byte 0xf2,0x41,0x0f,0x2a,0xe6             # cvtsi2sd xmm4, r14d
+    .byte 0x0f,0x57,0xc9                       # xorps xmm1, xmm1
+    .byte 0xf2,0x41,0x0f,0x2a,0xcf             # cvtsi2sd xmm1, r15d
+    .byte 0x66,0x44,0x0f,0x28,0xfc             # movapd xmm15, xmm4
+    .byte 0xf2,0x44,0x0f,0x58,0xf9             # addsd xmm15, xmm1
+    .byte 0xf2,0x44,0x0f,0x59,0xf8             # mulsd xmm15, xmm0
+    .byte 0x40,0x80,0xfd,0x3d                  # cmp bpl, 61
+    jb .LBB12_25
+    .byte 0x45,0x0f,0x57,0xc0                  # xorps xmm8, xmm8
+    .byte 0xf2,0x44,0x0f,0x2a,0xc5             # cvtsi2sd xmm8, ebp
+    .byte 0x66,0x45,0x0f,0x28,0xd5             # movapd xmm10, xmm13
+    .byte 0xf2,0x45,0x0f,0x5f,0xd7             # maxsd xmm10, xmm15
+    .byte 0x66,0x41,0x0f,0x28,0xe8             # movapd xmm5, xmm8
+    .byte 0xf2,0x41,0x0f,0x5e,0xea             # divsd xmm5, xmm10
+    .byte 0x66,0x0f,0x2e,0xee                  # ucomisd xmm5, xmm6
+    jbe .LBB12_25
+    .byte 0xf2,0x0f,0x58,0x2d ; .long __real@bff7333333333333-.-4 # addsd xmm5, qword ptr [rip + -1.45]
+    .byte 0xf2,0x0f,0x59,0x2d ; .long __real@3ff6666666666666-.-4 # mulsd xmm5, qword ptr [rip + 1.4]
+    .byte 0xf2,0x44,0x0f,0x10,0x15 ; .long __real@3fd0000000000000-.-4 # movsd xmm10, qword ptr [rip + 0.25]
+    .byte 0xf2,0x44,0x0f,0x5f,0xd5             # maxsd xmm10, xmm5
+    .byte 0x66,0x45,0x0f,0x28,0xcd             # movapd xmm9, xmm13
+    .byte 0xf2,0x45,0x0f,0x5d,0xca             # minsd xmm9, xmm10
+    .byte 0xf2,0x0f,0x59,0xff                  # mulsd xmm7, xmm7
+    .byte 0x66,0x41,0x0f,0x28,0xed             # movapd xmm5, xmm13
+    .byte 0xf2,0x0f,0x5c,0xef                  # subsd xmm5, xmm7
+    .byte 0xf2,0x41,0x0f,0x59,0xe9             # mulsd xmm5, xmm9
+    .byte 0xf2,0x44,0x0f,0x59,0x3d ; .long __real@3fe6666666666666-.-4 # mulsd xmm15, qword ptr [rip + 0.7]
+    .byte 0x66,0x41,0x0f,0x28,0xfd             # movapd xmm7, xmm13
+    .byte 0xf2,0x0f,0x5c,0xfd                  # subsd xmm7, xmm5
+    .byte 0x66,0x45,0x0f,0x28,0xcf             # movapd xmm9, xmm15
+    .byte 0xf2,0x44,0x0f,0x59,0xcd             # mulsd xmm9, xmm5
+    .byte 0xf2,0x44,0x0f,0x59,0xc7             # mulsd xmm8, xmm7
+    .byte 0xf2,0x45,0x0f,0x58,0xc1             # addsd xmm8, xmm9
+    .byte 0x66,0x45,0x0f,0x2e,0xd8             # ucomisd xmm11, xmm8
+    jae .LBB12_13
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x45,0x0f,0x2e,0xc4             # ucomisd xmm8, xmm12
+    jae .LBB12_16
+    .byte 0xf2,0x44,0x0f,0x58,0xc0             # addsd xmm8, xmm0
+    .byte 0xf2,0x41,0x0f,0x2c,0xe8             # cvttsd2si ebp, xmm8
+    jmp .LBB12_16
+.LBB12_13:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB12_16:
+    .byte 0x40,0x88,0x6c,0x1f,0x02             # mov byte ptr [rdi + rbx + 2], bpl
+    .byte 0xf2,0x0f,0x59,0x2d ; .long __real@3fd6666666666666-.-4 # mulsd xmm5, qword ptr [rip + 0.35]
+    .byte 0x66,0x41,0x0f,0x28,0xfd             # movapd xmm7, xmm13
+    .byte 0xf2,0x0f,0x5c,0xfd                  # subsd xmm7, xmm5
+    .byte 0xf2,0x44,0x0f,0x59,0xfd             # mulsd xmm15, xmm5
+    .byte 0xf2,0x0f,0x59,0xcf                  # mulsd xmm1, xmm7
+    .byte 0xf2,0x41,0x0f,0x58,0xcf             # addsd xmm1, xmm15
+    .byte 0x66,0x44,0x0f,0x2e,0xd9             # ucomisd xmm11, xmm1
+    jae .LBB12_17
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xcc             # ucomisd xmm1, xmm12
+    jae .LBB12_20
+    .byte 0xf2,0x0f,0x58,0xc8                  # addsd xmm1, xmm0
+    .byte 0xf2,0x0f,0x2c,0xe9                  # cvttsd2si ebp, xmm1
+    jmp .LBB12_20
+.LBB12_17:
+    .byte 0x31,0xed                            # xor ebp, ebp
+.LBB12_20:
+    .byte 0x40,0x88,0x6c,0x1f,0x01             # mov byte ptr [rdi + rbx + 1], bpl
+    .byte 0xf2,0x0f,0x59,0xe7                  # mulsd xmm4, xmm7
+    .byte 0xf2,0x41,0x0f,0x58,0xe7             # addsd xmm4, xmm15
+    .byte 0x66,0x44,0x0f,0x2e,0xdc             # ucomisd xmm11, xmm4
+    jae .LBB12_21
+    .byte 0x40,0xb5,0xff                       # mov bpl, -1
+    .byte 0x66,0x41,0x0f,0x2e,0xe4             # ucomisd xmm4, xmm12
+    jae .LBB12_24
+    .byte 0xf2,0x0f,0x58,0xe0                  # addsd xmm4, xmm0
+    .byte 0xf2,0x0f,0x2c,0xec                  # cvttsd2si ebp, xmm4
+    jmp .LBB12_24
+.LBB12_1:
+    .byte 0x31,0xc0                            # xor eax, eax
+.LBB12_2:
+    .byte 0x0f,0x28,0x74,0x24,0x30             # movaps xmm6, xmmword ptr [rsp + 48]
+    .byte 0x0f,0x28,0x7c,0x24,0x40             # movaps xmm7, xmmword ptr [rsp + 64]
+    .byte 0x44,0x0f,0x28,0x44,0x24,0x50        # movaps xmm8, xmmword ptr [rsp + 80]
+    .byte 0x44,0x0f,0x28,0x4c,0x24,0x60        # movaps xmm9, xmmword ptr [rsp + 96]
+    .byte 0x44,0x0f,0x28,0x54,0x24,0x70        # movaps xmm10, xmmword ptr [rsp + 112]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x80,0x00,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 128]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0x90,0x00,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 144]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xa0,0x00,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 160]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xb0,0x00,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 176]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xc0,0x00,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 192]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xd8,0x00,0x00,0x00   # add rsp, 216
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+    .seh_endproc
+
+# xedit_render_annotations(src, annots, count)
+    .def xedit_render_annotations; .scl 2; .type 32; .endef
+    .globl __real@3fd999999999999a
+
+    .section .rdata,"dr",discard,__real@3fd999999999999a
+    .p2align 3, 0x0
+__real@3fd999999999999a:
+    .quad 0x3fd999999999999a              # double 0.40000000000000002
+    .globl __xmm@3fd999999999999a3fd999999999999a
+
+    .section .rdata,"dr",discard,__xmm@3fd999999999999a3fd999999999999a
+    .p2align 4, 0x0
+__xmm@3fd999999999999a3fd999999999999a:
+    .quad 0x3fd999999999999a              # double 0.40000000000000002
+    .quad 0x3fd999999999999a              # double 0.40000000000000002
+    .globl __real@3fe3333333333333
+
+    .section .rdata,"dr",discard,__real@3fe3333333333333
+    .p2align 3, 0x0
+__real@3fe3333333333333:
+    .quad 0x3fe3333333333333              # double 0.59999999999999998
+    .globl __xmm@3fe33333333333333fe3333333333333
+
+    .section .rdata,"dr",discard,__xmm@3fe33333333333333fe3333333333333
+    .p2align 4, 0x0
+__xmm@3fe33333333333333fe3333333333333:
+    .quad 0x3fe3333333333333              # double 0.59999999999999998
+    .quad 0x3fe3333333333333              # double 0.59999999999999998
+    .globl __real@4024000000000000
+
+    .section .rdata,"dr",discard,__real@4024000000000000
+    .p2align 3, 0x0
+__real@4024000000000000:
+    .quad 0x4024000000000000              # double 10
+    .globl __real@bfdccccccccccccd
+
+    .section .rdata,"dr",discard,__real@bfdccccccccccccd
+    .p2align 3, 0x0
+__real@bfdccccccccccccd:
+    .quad 0xbfdccccccccccccd              # double -0.45000000000000001
+    .text
+    .globl xedit_render_annotations
+    .p2align 2
+xedit_render_annotations:
+    .seh_proc xedit_render_annotations
+    .byte 0x41,0x57                            # push r15
+    .seh_pushreg r15
+    .byte 0x41,0x56                            # push r14
+    .seh_pushreg r14
+    .byte 0x41,0x55                            # push r13
+    .seh_pushreg r13
+    .byte 0x41,0x54                            # push r12
+    .seh_pushreg r12
+    .byte 0x56                                 # push rsi
+    .seh_pushreg rsi
+    .byte 0x57                                 # push rdi
+    .seh_pushreg rdi
+    .byte 0x55                                 # push rbp
+    .seh_pushreg rbp
+    .byte 0x53                                 # push rbx
+    .seh_pushreg rbx
+    .byte 0x48,0x81,0xec,0xd8,0x01,0x00,0x00   # sub rsp, 472
+    .seh_stackalloc 472
+    .byte 0x66,0x44,0x0f,0x29,0xbc,0x24,0xc0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 448], xmm15
+    .seh_savexmm xmm15, 448
+    .byte 0x66,0x44,0x0f,0x29,0xb4,0x24,0xb0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 432], xmm14
+    .seh_savexmm xmm14, 432
+    .byte 0x66,0x44,0x0f,0x29,0xac,0x24,0xa0,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 416], xmm13
+    .seh_savexmm xmm13, 416
+    .byte 0x66,0x44,0x0f,0x29,0xa4,0x24,0x90,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 400], xmm12
+    .seh_savexmm xmm12, 400
+    .byte 0x66,0x44,0x0f,0x29,0x9c,0x24,0x80,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 384], xmm11
+    .seh_savexmm xmm11, 384
+    .byte 0x66,0x44,0x0f,0x7f,0x94,0x24,0x70,0x01,0x00,0x00 # movdqa xmmword ptr [rsp + 368], xmm10
+    .seh_savexmm xmm10, 368
+    .byte 0x66,0x44,0x0f,0x29,0x8c,0x24,0x60,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 352], xmm9
+    .seh_savexmm xmm9, 352
+    .byte 0x66,0x44,0x0f,0x29,0x84,0x24,0x50,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 336], xmm8
+    .seh_savexmm xmm8, 336
+    .byte 0x66,0x0f,0x29,0xbc,0x24,0x40,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 320], xmm7
+    .seh_savexmm xmm7, 320
+    .byte 0x66,0x0f,0x29,0xb4,0x24,0x30,0x01,0x00,0x00 # movapd xmmword ptr [rsp + 304], xmm6
+    .seh_savexmm xmm6, 304
+    .seh_endprologue
+    .byte 0x48,0x89,0x94,0x24,0x88,0x00,0x00,0x00 # mov qword ptr [rsp + 136], rdx
+    .byte 0x48,0x8b,0x05 ; .long __security_cookie-.-4 # mov rax, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x89,0x84,0x24,0x28,0x01,0x00,0x00 # mov qword ptr [rsp + 296], rax
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    je .LBB13_1
+    .byte 0x44,0x89,0xc7                       # mov edi, r8d
+    .byte 0xe8 ; .long ximg_clone-.-4          # call ximg_clone
+    .byte 0x48,0x89,0xc6                       # mov rsi, rax
+    .byte 0x85,0xff                            # test edi, edi
+    jle .LBB13_30
+    .byte 0x48,0x83,0xbc,0x24,0x88,0x00,0x00,0x00,0x00 # cmp qword ptr [rsp + 136], 0
+    je .LBB13_30
+    .byte 0x48,0x85,0xf6                       # test rsi, rsi
+    je .LBB13_30
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0xff,0x15 ; .long __imp_GetDC-.-4    # call qword ptr [rip + __imp_GetDC]
+    .byte 0x48,0x89,0xc3                       # mov rbx, rax
+    .byte 0x48,0x89,0xc1                       # mov rcx, rax
+    .byte 0xff,0x15 ; .long __imp_CreateCompatibleDC-.-4 # call qword ptr [rip + __imp_CreateCompatibleDC]
+    .byte 0x66,0x45,0x0f,0xef,0xd2             # pxor xmm10, xmm10
+    .byte 0xf3,0x44,0x0f,0x7f,0x94,0x24,0xf8,0x00,0x00,0x00 # movdqu xmmword ptr [rsp + 248], xmm10
+    .byte 0x48,0xc7,0x84,0x24,0x08,0x01,0x00,0x00,0x00,0x00,0x00,0x00 # mov qword ptr [rsp + 264], 0
+    .byte 0xc7,0x84,0x24,0xe4,0x00,0x00,0x00,0x28,0x00,0x00,0x00 # mov dword ptr [rsp + 228], 40
+    .byte 0x8b,0x0e                            # mov ecx, dword ptr [rsi]
+    .byte 0x89,0x8c,0x24,0xe8,0x00,0x00,0x00   # mov dword ptr [rsp + 232], ecx
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0x2b,0x4e,0x04                       # sub ecx, dword ptr [rsi + 4]
+    .byte 0x49,0x89,0xc7                       # mov r15, rax
+    .byte 0x89,0x8c,0x24,0xec,0x00,0x00,0x00   # mov dword ptr [rsp + 236], ecx
+    .byte 0x48,0xc7,0x84,0x24,0xf0,0x00,0x00,0x00,0x01,0x00,0x20,0x00 # mov qword ptr [rsp + 240], 2097153
+    .byte 0x48,0xc7,0x84,0x24,0xd8,0x00,0x00,0x00,0x00,0x00,0x00,0x00 # mov qword ptr [rsp + 216], 0
+    .byte 0xc7,0x44,0x24,0x28,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 40], 0
+    .byte 0x48,0xc7,0x44,0x24,0x20,0x00,0x00,0x00,0x00 # mov qword ptr [rsp + 32], 0
+    .byte 0x48,0x8d,0x94,0x24,0xe4,0x00,0x00,0x00 # lea rdx, [rsp + 228]
+    .byte 0x4c,0x8d,0x8c,0x24,0xd8,0x00,0x00,0x00 # lea r9, [rsp + 216]
+    .byte 0x48,0x89,0xc1                       # mov rcx, rax
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0xff,0x15 ; .long __imp_CreateDIBSection-.-4 # call qword ptr [rip + __imp_CreateDIBSection]
+    .byte 0x49,0x89,0xc6                       # mov r14, rax
+    .byte 0x48,0x85,0xc0                       # test rax, rax
+    .byte 0x0f,0x95,0xc0                       # setne al
+    .byte 0x48,0x8b,0x8c,0x24,0xd8,0x00,0x00,0x00 # mov rcx, qword ptr [rsp + 216]
+    .byte 0x48,0x85,0xc9                       # test rcx, rcx
+    .byte 0x0f,0x95,0xc2                       # setne dl
+    .byte 0x20,0xc2                            # and dl, al
+    .byte 0x80,0xfa,0x01                       # cmp dl, 1
+    jne .LBB13_29
+    .byte 0x48,0x89,0x9c,0x24,0xa0,0x00,0x00,0x00 # mov qword ptr [rsp + 160], rbx
+    .byte 0x48,0x8b,0x56,0x10                  # mov rdx, qword ptr [rsi + 16]
+    .byte 0x48,0x63,0x46,0x08                  # movsxd rax, dword ptr [rsi + 8]
+    .byte 0x4c,0x63,0x46,0x04                  # movsxd r8, dword ptr [rsi + 4]
+    .byte 0x4c,0x0f,0xaf,0xc0                  # imul r8, rax
+    .byte 0xe8 ; .long memcpy-.-4              # call memcpy
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x4c,0x89,0xb4,0x24,0x98,0x00,0x00,0x00 # mov qword ptr [rsp + 152], r14
+    .byte 0x4c,0x89,0xf2                       # mov rdx, r14
+    .byte 0xff,0x15 ; .long __imp_SelectObject-.-4 # call qword ptr [rip + __imp_SelectObject]
+    .byte 0x48,0x89,0x84,0x24,0x90,0x00,0x00,0x00 # mov qword ptr [rsp + 144], rax
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0xba,0x01,0x00,0x00,0x00             # mov edx, 1
+    .byte 0xff,0x15 ; .long __imp_SetBkMode-.-4 # call qword ptr [rip + __imp_SetBkMode]
+    .byte 0x89,0xf8                            # mov eax, edi
+    .byte 0x48,0x89,0x84,0x24,0xa8,0x00,0x00,0x00 # mov qword ptr [rsp + 168], rax
+    .byte 0x48,0x8b,0x1d ; .long __imp_SelectObject-.-4 # mov rbx, qword ptr [rip + __imp_SelectObject]
+    .byte 0xf2,0x44,0x0f,0x10,0x3d ; .long __real@3fe3333333333333-.-4 # movsd xmm15, qword ptr [rip + 0.6]
+    .byte 0x66,0x44,0x0f,0x28,0x1d ; .long __xmm@3fe33333333333333fe3333333333333-.-4 # movapd xmm11, xmmword ptr [rip + __xmm@3fe33333333333333fe3333333333333]
+    .byte 0x31,0xc0                            # xor eax, eax
+    .byte 0x4c,0x89,0x7c,0x24,0x70             # mov qword ptr [rsp + 112], r15
+    jmp .LBB13_7
+.LBB13_11:
+    .byte 0x89,0x5c,0x24,0x20                  # mov dword ptr [rsp + 32], ebx
+    .byte 0x48,0x8b,0x4c,0x24,0x70             # mov rcx, qword ptr [rsp + 112]
+    .byte 0x44,0x89,0xea                       # mov edx, r13d
+    .byte 0x41,0x89,0xe8                       # mov r8d, ebp
+    .byte 0x45,0x89,0xf9                       # mov r9d, r15d
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0xff,0x15 ; .long __imp_Rectangle-.-4 # call qword ptr [rip + __imp_Rectangle]
+.LBB13_26:
+    .byte 0x48,0x89,0xf8                       # mov rax, rdi
+.LBB13_27:
+    .byte 0x4c,0x8b,0x7c,0x24,0x70             # mov r15, qword ptr [rsp + 112]
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x48,0x8b,0x1d ; .long __imp_SelectObject-.-4 # mov rbx, qword ptr [rip + __imp_SelectObject]
+    .byte 0xff,0xd3                            # call rbx
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x48,0x8b,0x94,0x24,0xb0,0x00,0x00,0x00 # mov rdx, qword ptr [rsp + 176]
+    .byte 0xff,0xd3                            # call rbx
+    .byte 0x48,0x8b,0x8c,0x24,0xb8,0x00,0x00,0x00 # mov rcx, qword ptr [rsp + 184]
+    .byte 0xff,0x15 ; .long __imp_DeleteObject-.-4 # call qword ptr [rip + __imp_DeleteObject]
+    .byte 0x48,0x8b,0x84,0x24,0xc0,0x00,0x00,0x00 # mov rax, qword ptr [rsp + 192]
+    .byte 0x48,0xff,0xc0                       # inc rax
+    .byte 0x48,0x3b,0x84,0x24,0xa8,0x00,0x00,0x00 # cmp rax, qword ptr [rsp + 168]
+    je .LBB13_28
+.LBB13_7:  # loop
+    .byte 0x48,0x89,0x84,0x24,0xc0,0x00,0x00,0x00 # mov qword ptr [rsp + 192], rax
+    .byte 0x48,0x69,0xf8,0x30,0x01,0x00,0x00   # imul rdi, rax, 304
+    .byte 0x4c,0x8b,0xb4,0x24,0x88,0x00,0x00,0x00 # mov r14, qword ptr [rsp + 136]
+    .byte 0x45,0x8b,0x44,0x3e,0x14             # mov r8d, dword ptr [r14 + rdi + 20]
+    .byte 0x45,0x8b,0x64,0x3e,0x18             # mov r12d, dword ptr [r14 + rdi + 24]
+    .byte 0x45,0x85,0xe4                       # test r12d, r12d
+    .byte 0xb8,0x02,0x00,0x00,0x00             # mov eax, 2
+    .byte 0x44,0x0f,0x4e,0xe0                  # cmovle r12d, eax
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0x44,0x89,0xe2                       # mov edx, r12d
+    .byte 0xff,0x15 ; .long __imp_CreatePen-.-4 # call qword ptr [rip + __imp_CreatePen]
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x48,0x89,0x84,0x24,0xb8,0x00,0x00,0x00 # mov qword ptr [rsp + 184], rax
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0xff,0xd3                            # call rbx
+    .byte 0x48,0x89,0x84,0x24,0xb0,0x00,0x00,0x00 # mov qword ptr [rsp + 176], rax
+    .byte 0xb9,0x05,0x00,0x00,0x00             # mov ecx, 5
+    .byte 0xff,0x15 ; .long __imp_GetStockObject-.-4 # call qword ptr [rip + __imp_GetStockObject]
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0xff,0xd3                            # call rbx
+    .byte 0x41,0x8b,0x54,0x3e,0x04             # mov edx, dword ptr [r14 + rdi + 4]
+    .byte 0x45,0x8b,0x7c,0x3e,0x0c             # mov r15d, dword ptr [r14 + rdi + 12]
+    .byte 0x44,0x39,0xfa                       # cmp edx, r15d
+    .byte 0x45,0x89,0xfd                       # mov r13d, r15d
+    .byte 0x44,0x0f,0x4c,0xea                  # cmovl r13d, edx
+    .byte 0x45,0x8b,0x44,0x3e,0x08             # mov r8d, dword ptr [r14 + rdi + 8]
+    .byte 0x41,0x8b,0x5c,0x3e,0x10             # mov ebx, dword ptr [r14 + rdi + 16]
+    .byte 0x44,0x0f,0x4f,0xfa                  # cmovg r15d, edx
+    .byte 0x41,0x39,0xd8                       # cmp r8d, ebx
+    .byte 0x89,0xdd                            # mov ebp, ebx
+    .byte 0x41,0x0f,0x4c,0xe8                  # cmovl ebp, r8d
+    .byte 0x45,0x8b,0x0c,0x3e                  # mov r9d, dword ptr [r14 + rdi]
+    .byte 0x41,0x0f,0x4f,0xd8                  # cmovg ebx, r8d
+    .byte 0x49,0x83,0xf9,0x07                  # cmp r9, 7
+    ja .LBB13_27
+    .byte 0x48,0x03,0xbc,0x24,0x88,0x00,0x00,0x00 # add rdi, qword ptr [rsp + 136]
+    .byte 0x48,0x8d,0x0d ; .long .LJTI13_0-.-4 # lea rcx, [rip + .LJTI13_0]
+    .byte 0x4e,0x63,0x0c,0x89                  # movsxd r9, dword ptr [rcx + 4*r9]
+    .byte 0x49,0x01,0xc9                       # add r9, rcx
+    .byte 0x41,0xff,0xe1                       # jmp r9
+.LBB13_10:
+    .byte 0x48,0x8b,0x5c,0x24,0x70             # mov rbx, qword ptr [rsp + 112]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0x49,0x89,0xc7                       # mov r15, rax
+    .byte 0xff,0x15 ; .long __imp_MoveToEx-.-4 # call qword ptr [rip + __imp_MoveToEx]
+    .byte 0x8b,0x57,0x0c                       # mov edx, dword ptr [rdi + 12]
+    .byte 0x44,0x8b,0x47,0x10                  # mov r8d, dword ptr [rdi + 16]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xff,0x15 ; .long __imp_LineTo-.-4   # call qword ptr [rip + __imp_LineTo]
+    .byte 0x8b,0x47,0x0c                       # mov eax, dword ptr [rdi + 12]
+    .byte 0x8b,0x4f,0x10                       # mov ecx, dword ptr [rdi + 16]
+    .byte 0x2b,0x47,0x04                       # sub eax, dword ptr [rdi + 4]
+    .byte 0xf2,0x0f,0x2a,0xc8                  # cvtsi2sd xmm1, eax
+    .byte 0x2b,0x4f,0x08                       # sub ecx, dword ptr [rdi + 8]
+    .byte 0xf2,0x0f,0x2a,0xc1                  # cvtsi2sd xmm0, ecx
+    .byte 0xe8 ; .long atan2-.-4               # call atan2
+    .byte 0x66,0x0f,0x28,0xf0                  # movapd xmm6, xmm0
+    .byte 0xf2,0x45,0x0f,0x2a,0xe4             # cvtsi2sd xmm12, r12d
+    .byte 0xf2,0x44,0x0f,0x59,0x25 ; .long __real@4010000000000000-.-4 # mulsd xmm12, qword ptr [rip + 4]
+    .byte 0xf2,0x44,0x0f,0x58,0x25 ; .long __real@4024000000000000-.-4 # addsd xmm12, qword ptr [rip + 10]
+    .byte 0x48,0x8b,0x47,0x0c                  # mov rax, qword ptr [rdi + 12]
+    .byte 0x48,0x89,0x84,0x24,0x10,0x01,0x00,0x00 # mov qword ptr [rsp + 272], rax
+    .byte 0x66,0x44,0x0f,0x28,0xc0             # movapd xmm8, xmm0
+    .byte 0xf2,0x44,0x0f,0x58,0x05 ; .long __real@bfdccccccccccccd-.-4 # addsd xmm8, qword ptr [rip + -0.45]
+    .byte 0xf2,0x0f,0x58,0x35 ; .long __real@3fdccccccccccccd-.-4 # addsd xmm6, qword ptr [rip + 0.45]
+    .byte 0xf3,0x44,0x0f,0x10,0x6f,0x0c        # movss xmm13, dword ptr [rdi + 12]
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xe8 ; .long cos-.-4                 # call cos
+    .byte 0x66,0x0f,0x28,0xf8                  # movapd xmm7, xmm0
+    .byte 0xf3,0x0f,0x10,0x47,0x10             # movss xmm0, dword ptr [rdi + 16]
+    .byte 0x44,0x0f,0x14,0xe8                  # unpcklps xmm13, xmm0
+    .byte 0x66,0x41,0x0f,0x28,0xc0             # movapd xmm0, xmm8
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x44,0x0f,0x28,0xc0             # movapd xmm8, xmm0
+    .byte 0xf3,0x44,0x0f,0x10,0x77,0x0c        # movss xmm14, dword ptr [rdi + 12]
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xe8 ; .long cos-.-4                 # call cos
+    .byte 0x66,0x44,0x0f,0x28,0xc8             # movapd xmm9, xmm0
+    .byte 0xf3,0x0f,0x10,0x47,0x10             # movss xmm0, dword ptr [rdi + 16]
+    .byte 0x44,0x0f,0x14,0xf0                  # unpcklps xmm14, xmm0
+    .byte 0xf3,0x45,0x0f,0xe6,0xf6             # cvtdq2pd xmm14, xmm14
+    .byte 0xf3,0x45,0x0f,0xe6,0xed             # cvtdq2pd xmm13, xmm13
+    .byte 0x66,0x0f,0x28,0xc6                  # movapd xmm0, xmm6
+    .byte 0xe8 ; .long sin-.-4                 # call sin
+    .byte 0x66,0x45,0x0f,0x14,0xe4             # unpcklpd xmm12, xmm12
+    .byte 0x66,0x41,0x0f,0x14,0xf8             # unpcklpd xmm7, xmm8
+    .byte 0x66,0x44,0x0f,0x14,0xc8             # unpcklpd xmm9, xmm0
+    .byte 0x66,0x45,0x0f,0x59,0xcc             # mulpd xmm9, xmm12
+    .byte 0x66,0x45,0x0f,0x5c,0xf1             # subpd xmm14, xmm9
+    .byte 0x66,0x41,0x0f,0x59,0xfc             # mulpd xmm7, xmm12
+    .byte 0x66,0x44,0x0f,0x5c,0xef             # subpd xmm13, xmm7
+    .byte 0x66,0x41,0x0f,0xe6,0xc5             # cvttpd2dq xmm0, xmm13
+    .byte 0x66,0x41,0x0f,0xe6,0xce             # cvttpd2dq xmm1, xmm14
+    .byte 0x66,0x0f,0x14,0xc1                  # unpcklpd xmm0, xmm1
+    .byte 0x66,0x0f,0x11,0x84,0x24,0x18,0x01,0x00,0x00 # movupd xmmword ptr [rsp + 280], xmm0
+    .byte 0x8b,0x4f,0x14                       # mov ecx, dword ptr [rdi + 20]
+    .byte 0xff,0x15 ; .long __imp_CreateSolidBrush-.-4 # call qword ptr [rip + __imp_CreateSolidBrush]
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x4c,0x8b,0x35 ; .long __imp_SelectObject-.-4 # mov r14, qword ptr [rip + __imp_SelectObject]
+    .byte 0x41,0xff,0xd6                       # call r14
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x48,0x8d,0x94,0x24,0x10,0x01,0x00,0x00 # lea rdx, [rsp + 272]
+    .byte 0x41,0xb8,0x03,0x00,0x00,0x00        # mov r8d, 3
+    .byte 0xff,0x15 ; .long __imp_Polygon-.-4  # call qword ptr [rip + __imp_Polygon]
+    .byte 0xb9,0x05,0x00,0x00,0x00             # mov ecx, 5
+    .byte 0xff,0x15 ; .long __imp_GetStockObject-.-4 # call qword ptr [rip + __imp_GetStockObject]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x41,0xff,0xd6                       # call r14
+    .byte 0x48,0x89,0xf9                       # mov rcx, rdi
+    .byte 0xff,0x15 ; .long __imp_DeleteObject-.-4 # call qword ptr [rip + __imp_DeleteObject]
+    .byte 0x4c,0x89,0xf8                       # mov rax, r15
+    jmp .LBB13_27
+.LBB13_13:
+    .byte 0x44,0x8b,0x26                       # mov r12d, dword ptr [rsi]
+    .byte 0x44,0x8b,0x76,0x04                  # mov r14d, dword ptr [rsi + 4]
+    .byte 0x41,0xff,0xcc                       # dec r12d
+    .byte 0x45,0x39,0xe5                       # cmp r13d, r12d
+    .byte 0x44,0x89,0xe2                       # mov edx, r12d
+    .byte 0x41,0x0f,0x4c,0xd5                  # cmovl edx, r13d
+    .byte 0x45,0x85,0xed                       # test r13d, r13d
+    .byte 0xb9,0x00,0x00,0x00,0x00             # mov ecx, 0
+    .byte 0x0f,0x48,0xd1                       # cmovs edx, ecx
+    .byte 0x48,0x89,0x94,0x24,0x80,0x00,0x00,0x00 # mov qword ptr [rsp + 128], rdx
+    .byte 0x41,0xff,0xce                       # dec r14d
+    .byte 0x44,0x39,0xf5                       # cmp ebp, r14d
+    .byte 0x45,0x89,0xf5                       # mov r13d, r14d
+    .byte 0x44,0x0f,0x4c,0xed                  # cmovl r13d, ebp
+    .byte 0x85,0xed                            # test ebp, ebp
+    .byte 0x44,0x0f,0x48,0xe9                  # cmovs r13d, ecx
+    .byte 0x45,0x39,0xe7                       # cmp r15d, r12d
+    .byte 0x45,0x0f,0x4c,0xe7                  # cmovl r12d, r15d
+    .byte 0x45,0x85,0xff                       # test r15d, r15d
+    .byte 0x44,0x0f,0x48,0xe1                  # cmovs r12d, ecx
+    .byte 0x44,0x39,0xf3                       # cmp ebx, r14d
+    .byte 0x44,0x0f,0x4c,0xf3                  # cmovl r14d, ebx
+    .byte 0x85,0xdb                            # test ebx, ebx
+    .byte 0x44,0x0f,0x48,0xf1                  # cmovs r14d, ecx
+    .byte 0x8b,0x5f,0x14                       # mov ebx, dword ptr [rdi + 20]
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0xff,0x15 ; .long __imp_GdiFlush-.-4 # call qword ptr [rip + __imp_GdiFlush]
+    .byte 0x48,0x89,0xf8                       # mov rax, rdi
+    .byte 0x48,0x8b,0xbc,0x24,0x80,0x00,0x00,0x00 # mov rdi, qword ptr [rsp + 128]
+    .byte 0x45,0x39,0xf5                       # cmp r13d, r14d
+    jg .LBB13_27
+    .byte 0x89,0xd9                            # mov ecx, ebx
+    .byte 0xc1,0xe9,0x10                       # shr ecx, 16
+    .byte 0x0f,0xb6,0xc9                       # movzx ecx, cl
+    .byte 0xf2,0x0f,0x2a,0xc1                  # cvtsi2sd xmm0, ecx
+    .byte 0x0f,0xb6,0xd3                       # movzx edx, bl
+    .byte 0x0f,0xb6,0xcf                       # movzx ecx, bh
+    .byte 0xf2,0x0f,0x2a,0xd2                  # cvtsi2sd xmm2, edx
+    .byte 0xf2,0x0f,0x2a,0xc9                  # cvtsi2sd xmm1, ecx
+    .byte 0xf2,0x0f,0x59,0x05 ; .long __real@3fd999999999999a-.-4 # mulsd xmm0, qword ptr [rip + 0.4]
+    .byte 0x66,0x0f,0x14,0xca                  # unpcklpd xmm1, xmm2
+    .byte 0x66,0x0f,0x59,0x0d ; .long __xmm@3fd999999999999a3fd999999999999a-.-4 # mulpd xmm1, xmmword ptr [rip + __xmm@3fd999999999999a3fd999999999999a]
+    .byte 0x44,0x39,0xe7                       # cmp edi, r12d
+    jg .LBB13_27
+    .byte 0x4c,0x8b,0x9c,0x24,0xd8,0x00,0x00,0x00 # mov r11, qword ptr [rsp + 216]
+    .byte 0x8d,0x0c,0xbd,0x00,0x00,0x00,0x00   # lea ecx, [4*rdi]
+    .p2align 4
+.LBB13_16:                              .byte 0x89,0xca                            # mov edx, ecx
+    .byte 0x41,0x89,0xf8                       # mov r8d, edi
+    .p2align 4
+.LBB13_17:                              .byte 0x44,0x8b,0x4e,0x08                  # mov r9d, dword ptr [rsi + 8]
+    .byte 0x45,0x0f,0xaf,0xcd                  # imul r9d, r13d
+    .byte 0x4d,0x63,0xc9                       # movsxd r9, r9d
+    .byte 0x4d,0x01,0xd9                       # add r9, r11
+    .byte 0x48,0x63,0xd2                       # movsxd rdx, edx
+    .byte 0x46,0x0f,0xb6,0x14,0x0a             # movzx r10d, byte ptr [rdx + r9]
+    .byte 0x0f,0x57,0xd2                       # xorps xmm2, xmm2
+    .byte 0xf2,0x41,0x0f,0x2a,0xd2             # cvtsi2sd xmm2, r10d
+    .byte 0xf2,0x41,0x0f,0x59,0xd7             # mulsd xmm2, xmm15
+    .byte 0xf2,0x0f,0x58,0xd0                  # addsd xmm2, xmm0
+    .byte 0xf2,0x44,0x0f,0x2c,0xd2             # cvttsd2si r10d, xmm2
+    .byte 0x46,0x88,0x14,0x0a                  # mov byte ptr [rdx + r9], r10b
+    .byte 0x46,0x0f,0xb7,0x54,0x0a,0x01        # movzx r10d, word ptr [rdx + r9 + 1]
+    .byte 0x66,0x41,0x0f,0x6e,0xd2             # movd xmm2, r10d
+    .byte 0x66,0x41,0x0f,0x60,0xd2             # punpcklbw xmm2, xmm10
+    .byte 0x66,0x41,0x0f,0x61,0xd2             # punpcklwd xmm2, xmm10
+    .byte 0xf3,0x0f,0xe6,0xd2                  # cvtdq2pd xmm2, xmm2
+    .byte 0x66,0x41,0x0f,0x59,0xd3             # mulpd xmm2, xmm11
+    .byte 0x66,0x0f,0x58,0xd1                  # addpd xmm2, xmm1
+    .byte 0xf2,0x44,0x0f,0x2c,0xd2             # cvttsd2si r10d, xmm2
+    .byte 0x46,0x88,0x54,0x0a,0x01             # mov byte ptr [rdx + r9 + 1], r10b
+    .byte 0x66,0x0f,0x15,0xd2                  # unpckhpd xmm2, xmm2
+    .byte 0xf2,0x44,0x0f,0x2c,0xd2             # cvttsd2si r10d, xmm2
+    .byte 0x46,0x88,0x54,0x0a,0x02             # mov byte ptr [rdx + r9 + 2], r10b
+    .byte 0x41,0xff,0xc0                       # inc r8d
+    .byte 0x83,0xc2,0x04                       # add edx, 4
+    .byte 0x45,0x39,0xe0                       # cmp r8d, r12d
+    jle .LBB13_17
+    .byte 0x41,0xff,0xc5                       # inc r13d
+    .byte 0x45,0x39,0xf5                       # cmp r13d, r14d
+    jle .LBB13_16
+    jmp .LBB13_27
+.LBB13_12:
+    .byte 0x89,0x5c,0x24,0x20                  # mov dword ptr [rsp + 32], ebx
+    .byte 0x48,0x8b,0x4c,0x24,0x70             # mov rcx, qword ptr [rsp + 112]
+    .byte 0x44,0x89,0xea                       # mov edx, r13d
+    .byte 0x41,0x89,0xe8                       # mov r8d, ebp
+    .byte 0x45,0x89,0xf9                       # mov r9d, r15d
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0xff,0x15 ; .long __imp_Ellipse-.-4  # call qword ptr [rip + __imp_Ellipse]
+    jmp .LBB13_26
+.LBB13_23:
+    .byte 0x48,0x8b,0x97,0x20,0x01,0x00,0x00   # mov rdx, qword ptr [rdi + 288]
+    .byte 0x48,0x85,0xd2                       # test rdx, rdx
+    je .LBB13_27
+    .byte 0x44,0x8b,0x87,0x28,0x01,0x00,0x00   # mov r8d, dword ptr [rdi + 296]
+    .byte 0x41,0x83,0xf8,0x02                  # cmp r8d, 2
+    jl .LBB13_27
+    .byte 0x48,0x8b,0x4c,0x24,0x70             # mov rcx, qword ptr [rsp + 112]
+    .byte 0x48,0x89,0xc7                       # mov rdi, rax
+    .byte 0xff,0x15 ; .long __imp_Polyline-.-4 # call qword ptr [rip + __imp_Polyline]
+    jmp .LBB13_26
+.LBB13_9:
+    .byte 0x48,0x8b,0x5c,0x24,0x70             # mov rbx, qword ptr [rsp + 112]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0x49,0x89,0xc6                       # mov r14, rax
+    .byte 0xff,0x15 ; .long __imp_MoveToEx-.-4 # call qword ptr [rip + __imp_MoveToEx]
+    .byte 0x8b,0x57,0x0c                       # mov edx, dword ptr [rdi + 12]
+    .byte 0x44,0x8b,0x47,0x10                  # mov r8d, dword ptr [rdi + 16]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xff,0x15 ; .long __imp_LineTo-.-4   # call qword ptr [rip + __imp_LineTo]
+    .byte 0x4c,0x89,0xf0                       # mov rax, r14
+    jmp .LBB13_27
+.LBB13_19:
+    .byte 0x48,0x89,0xc5                       # mov rbp, rax
+    .byte 0x48,0x63,0x06                       # movsxd rax, dword ptr [rsi]
+    .byte 0x48,0x69,0xc8,0x4f,0xec,0xc4,0x4e   # imul rcx, rax, 1321528399
+    .byte 0x48,0x89,0xc8                       # mov rax, rcx
+    .byte 0x48,0xc1,0xe8,0x3f                  # shr rax, 63
+    .byte 0x48,0xc1,0xf9,0x23                  # sar rcx, 35
+    .byte 0x01,0xc1                            # add ecx, eax
+    .byte 0x83,0xf9,0x11                       # cmp ecx, 17
+    .byte 0xb8,0x10,0x00,0x00,0x00             # mov eax, 16
+    .byte 0x0f,0x4c,0xc8                       # cmovl ecx, eax
+    .byte 0x83,0xf9,0x48                       # cmp ecx, 72
+    .byte 0xb8,0x48,0x00,0x00,0x00             # mov eax, 72
+    .byte 0x0f,0x4d,0xc8                       # cmovge ecx, eax
+    .byte 0xf7,0xd9                            # neg ecx
+    .byte 0x48,0x8d,0x05 ; .long W_Segoe_UI_41019747-.-4 # lea rax, [rip + W_Segoe_UI_41019747]
+    .byte 0x48,0x89,0x44,0x24,0x68             # mov qword ptr [rsp + 104], rax
+    .byte 0xc7,0x44,0x24,0x60,0x20,0x00,0x00,0x00 # mov dword ptr [rsp + 96], 32
+    .byte 0xc7,0x44,0x24,0x58,0x05,0x00,0x00,0x00 # mov dword ptr [rsp + 88], 5
+    .byte 0xc7,0x44,0x24,0x50,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 80], 0
+    .byte 0xc7,0x44,0x24,0x48,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 72], 0
+    .byte 0xc7,0x44,0x24,0x40,0x01,0x00,0x00,0x00 # mov dword ptr [rsp + 64], 1
+    .byte 0xc7,0x44,0x24,0x38,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 56], 0
+    .byte 0xc7,0x44,0x24,0x30,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 48], 0
+    .byte 0xc7,0x44,0x24,0x28,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 40], 0
+    .byte 0xc7,0x44,0x24,0x20,0xbc,0x02,0x00,0x00 # mov dword ptr [rsp + 32], 700
+    # kill: def $ecx killed $ecx killed $rcx
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0xff,0x15 ; .long __imp_CreateFontW-.-4 # call qword ptr [rip + __imp_CreateFontW]
+    .byte 0x49,0x89,0xc7                       # mov r15, rax
+    .byte 0x48,0x8b,0x5c,0x24,0x70             # mov rbx, qword ptr [rsp + 112]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x4c,0x8b,0x35 ; .long __imp_SelectObject-.-4 # mov r14, qword ptr [rip + __imp_SelectObject]
+    .byte 0x41,0xff,0xd6                       # call r14
+    .byte 0x49,0x89,0xc4                       # mov r12, rax
+    .byte 0x80,0x7f,0x1c,0x01                  # cmp byte ptr [rdi + 28], 1
+    jne .LBB13_21
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0xff,0x15 ; .long __imp_SetTextColor-.-4 # call qword ptr [rip + __imp_SetTextColor]
+    .byte 0x4c,0x8d,0x6f,0x1e                  # lea r13, [rdi + 30]
+    .byte 0x4c,0x89,0xe9                       # mov rcx, r13
+    .byte 0xe8 ; .long wcslen-.-4              # call wcslen
+    .byte 0x8b,0x57,0x04                       # mov edx, dword ptr [rdi + 4]
+    .byte 0x44,0x8b,0x47,0x08                  # mov r8d, dword ptr [rdi + 8]
+    .byte 0x41,0x83,0xc0,0x02                  # add r8d, 2
+    .byte 0x83,0xc2,0x02                       # add edx, 2
+    .byte 0x89,0x44,0x24,0x20                  # mov dword ptr [rsp + 32], eax
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x4d,0x89,0xe9                       # mov r9, r13
+    .byte 0xff,0x15 ; .long __imp_TextOutW-.-4 # call qword ptr [rip + __imp_TextOutW]
+.LBB13_21:
+    .byte 0x8b,0x57,0x14                       # mov edx, dword ptr [rdi + 20]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0xff,0x15 ; .long __imp_SetTextColor-.-4 # call qword ptr [rip + __imp_SetTextColor]
+    .byte 0x4c,0x8d,0x6f,0x1e                  # lea r13, [rdi + 30]
+    .byte 0x4c,0x89,0xe9                       # mov rcx, r13
+    .byte 0xe8 ; .long wcslen-.-4              # call wcslen
+    .byte 0x8b,0x57,0x04                       # mov edx, dword ptr [rdi + 4]
+    .byte 0x44,0x8b,0x47,0x08                  # mov r8d, dword ptr [rdi + 8]
+    .byte 0x89,0x44,0x24,0x20                  # mov dword ptr [rsp + 32], eax
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x4d,0x89,0xe9                       # mov r9, r13
+    .byte 0xff,0x15 ; .long __imp_TextOutW-.-4 # call qword ptr [rip + __imp_TextOutW]
+    .byte 0x48,0x89,0xd9                       # mov rcx, rbx
+    .byte 0x4c,0x89,0xe2                       # mov rdx, r12
+    .byte 0x41,0xff,0xd6                       # call r14
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0xff,0x15 ; .long __imp_DeleteObject-.-4 # call qword ptr [rip + __imp_DeleteObject]
+    .byte 0x48,0x89,0xe8                       # mov rax, rbp
+    jmp .LBB13_27
+.LBB13_22:
+    .byte 0xb9,0xff,0xfd,0xe8,0x00             # mov ecx, 15269375
+    .byte 0x48,0x89,0x84,0x24,0x80,0x00,0x00,0x00 # mov qword ptr [rsp + 128], rax
+    .byte 0xff,0x15 ; .long __imp_CreateSolidBrush-.-4 # call qword ptr [rip + __imp_CreateSolidBrush]
+    .byte 0x48,0x89,0x44,0x24,0x78             # mov qword ptr [rsp + 120], rax
+    .byte 0x4c,0x8b,0x74,0x24,0x70             # mov r14, qword ptr [rsp + 112]
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x4c,0x8b,0x25 ; .long __imp_SelectObject-.-4 # mov r12, qword ptr [rip + __imp_SelectObject]
+    .byte 0x41,0xff,0xd4                       # call r12
+    .byte 0x89,0x5c,0x24,0x20                  # mov dword ptr [rsp + 32], ebx
+    .byte 0xc7,0x44,0x24,0x30,0x10,0x00,0x00,0x00 # mov dword ptr [rsp + 48], 16
+    .byte 0xc7,0x44,0x24,0x28,0x10,0x00,0x00,0x00 # mov dword ptr [rsp + 40], 16
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x44,0x89,0xea                       # mov edx, r13d
+    .byte 0x41,0x89,0xe8                       # mov r8d, ebp
+    .byte 0x45,0x89,0xf9                       # mov r9d, r15d
+    .byte 0xff,0x15 ; .long __imp_RoundRect-.-4 # call qword ptr [rip + __imp_RoundRect]
+    .byte 0x41,0x8d,0x45,0x14                  # lea eax, [r13 + 20]
+    .byte 0x89,0x84,0x24,0x10,0x01,0x00,0x00   # mov dword ptr [rsp + 272], eax
+    .byte 0x8d,0x43,0xfe                       # lea eax, [rbx - 2]
+    .byte 0x89,0x84,0x24,0x14,0x01,0x00,0x00   # mov dword ptr [rsp + 276], eax
+    .byte 0x41,0x8d,0x4d,0xf4                  # lea ecx, [r13 - 12]
+    .byte 0x89,0x8c,0x24,0x18,0x01,0x00,0x00   # mov dword ptr [rsp + 280], ecx
+    .byte 0x8d,0x4b,0x16                       # lea ecx, [rbx + 22]
+    .byte 0x89,0x8c,0x24,0x1c,0x01,0x00,0x00   # mov dword ptr [rsp + 284], ecx
+    .byte 0x41,0x8d,0x4d,0x2a                  # lea ecx, [r13 + 42]
+    .byte 0x89,0x8c,0x24,0x20,0x01,0x00,0x00   # mov dword ptr [rsp + 288], ecx
+    .byte 0x89,0x84,0x24,0x24,0x01,0x00,0x00   # mov dword ptr [rsp + 292], eax
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x8d,0x94,0x24,0x10,0x01,0x00,0x00 # lea rdx, [rsp + 272]
+    .byte 0x41,0xb8,0x03,0x00,0x00,0x00        # mov r8d, 3
+    .byte 0xff,0x15 ; .long __imp_Polygon-.-4  # call qword ptr [rip + __imp_Polygon]
+    .byte 0xb9,0x05,0x00,0x00,0x00             # mov ecx, 5
+    .byte 0xff,0x15 ; .long __imp_GetStockObject-.-4 # call qword ptr [rip + __imp_GetStockObject]
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0x41,0xff,0xd4                       # call r12
+    .byte 0x48,0x8b,0x4c,0x24,0x78             # mov rcx, qword ptr [rsp + 120]
+    .byte 0x48,0x8b,0x05 ; .long __imp_DeleteObject-.-4 # mov rax, qword ptr [rip + __imp_DeleteObject]
+    .byte 0xff,0xd0                            # call rax
+    .byte 0x48,0x63,0x06                       # movsxd rax, dword ptr [rsi]
+    .byte 0x48,0x69,0xc8,0x79,0x78,0x78,0x78   # imul rcx, rax, 2021161081
+    .byte 0x48,0x89,0xc8                       # mov rax, rcx
+    .byte 0x48,0xc1,0xe8,0x3f                  # shr rax, 63
+    .byte 0x48,0xc1,0xf9,0x24                  # sar rcx, 36
+    .byte 0x01,0xc1                            # add ecx, eax
+    .byte 0x83,0xf9,0x0f                       # cmp ecx, 15
+    .byte 0xb8,0x0e,0x00,0x00,0x00             # mov eax, 14
+    .byte 0x0f,0x4c,0xc8                       # cmovl ecx, eax
+    .byte 0x83,0xf9,0x30                       # cmp ecx, 48
+    .byte 0xb8,0x30,0x00,0x00,0x00             # mov eax, 48
+    .byte 0x0f,0x4d,0xc8                       # cmovge ecx, eax
+    .byte 0xf7,0xd9                            # neg ecx
+    .byte 0x48,0x8d,0x05 ; .long W_Segoe_UI_41019747-.-4 # lea rax, [rip + W_Segoe_UI_41019747]
+    .byte 0x48,0x89,0x44,0x24,0x68             # mov qword ptr [rsp + 104], rax
+    .byte 0xc7,0x44,0x24,0x60,0x20,0x00,0x00,0x00 # mov dword ptr [rsp + 96], 32
+    .byte 0xc7,0x44,0x24,0x58,0x05,0x00,0x00,0x00 # mov dword ptr [rsp + 88], 5
+    .byte 0xc7,0x44,0x24,0x50,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 80], 0
+    .byte 0xc7,0x44,0x24,0x48,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 72], 0
+    .byte 0xc7,0x44,0x24,0x40,0x01,0x00,0x00,0x00 # mov dword ptr [rsp + 64], 1
+    .byte 0xc7,0x44,0x24,0x38,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 56], 0
+    .byte 0xc7,0x44,0x24,0x30,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 48], 0
+    .byte 0xc7,0x44,0x24,0x28,0x00,0x00,0x00,0x00 # mov dword ptr [rsp + 40], 0
+    .byte 0xc7,0x44,0x24,0x20,0x58,0x02,0x00,0x00 # mov dword ptr [rsp + 32], 600
+    # kill: def $ecx killed $ecx killed $rcx
+    .byte 0x31,0xd2                            # xor edx, edx
+    .byte 0x45,0x31,0xc0                       # xor r8d, r8d
+    .byte 0x45,0x31,0xc9                       # xor r9d, r9d
+    .byte 0xff,0x15 ; .long __imp_CreateFontW-.-4 # call qword ptr [rip + __imp_CreateFontW]
+    .byte 0x49,0x89,0xc4                       # mov r12, rax
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x89,0xc2                       # mov rdx, rax
+    .byte 0xff,0x15 ; .long __imp_SelectObject-.-4 # call qword ptr [rip + __imp_SelectObject]
+    .byte 0x48,0x89,0x44,0x24,0x78             # mov qword ptr [rsp + 120], rax
+    .byte 0x8b,0x57,0x14                       # mov edx, dword ptr [rdi + 20]
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0xff,0x15 ; .long __imp_SetTextColor-.-4 # call qword ptr [rip + __imp_SetTextColor]
+    .byte 0x41,0x83,0xc5,0x0a                  # add r13d, 10
+    .byte 0x44,0x89,0xac,0x24,0xc8,0x00,0x00,0x00 # mov dword ptr [rsp + 200], r13d
+    .byte 0x83,0xc5,0x08                       # add ebp, 8
+    .byte 0x89,0xac,0x24,0xcc,0x00,0x00,0x00   # mov dword ptr [rsp + 204], ebp
+    .byte 0x41,0x83,0xc7,0xf6                  # add r15d, -10
+    .byte 0x44,0x89,0xbc,0x24,0xd0,0x00,0x00,0x00 # mov dword ptr [rsp + 208], r15d
+    .byte 0x83,0xc3,0xf8                       # add ebx, -8
+    .byte 0x89,0x9c,0x24,0xd4,0x00,0x00,0x00   # mov dword ptr [rsp + 212], ebx
+    .byte 0x48,0x83,0xc7,0x1e                  # add rdi, 30
+    .byte 0xc7,0x44,0x24,0x20,0x10,0x00,0x00,0x00 # mov dword ptr [rsp + 32], 16
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x89,0xfa                       # mov rdx, rdi
+    .byte 0x41,0xb8,0xff,0xff,0xff,0xff        # mov r8d, -1
+    .byte 0x4c,0x8d,0x8c,0x24,0xc8,0x00,0x00,0x00 # lea r9, [rsp + 200]
+    .byte 0xff,0x15 ; .long __imp_DrawTextW-.-4 # call qword ptr [rip + __imp_DrawTextW]
+    .byte 0x4c,0x89,0xf1                       # mov rcx, r14
+    .byte 0x48,0x8b,0x54,0x24,0x78             # mov rdx, qword ptr [rsp + 120]
+    .byte 0xff,0x15 ; .long __imp_SelectObject-.-4 # call qword ptr [rip + __imp_SelectObject]
+    .byte 0x4c,0x89,0xe1                       # mov rcx, r12
+    .byte 0xff,0x15 ; .long __imp_DeleteObject-.-4 # call qword ptr [rip + __imp_DeleteObject]
+    .byte 0x48,0x8b,0x84,0x24,0x80,0x00,0x00,0x00 # mov rax, qword ptr [rsp + 128]
+    jmp .LBB13_27
+.LBB13_1:
+    .byte 0x31,0xf6                            # xor esi, esi
+    jmp .LBB13_30
+.LBB13_28:
+    .byte 0xff,0x15 ; .long __imp_GdiFlush-.-4 # call qword ptr [rip + __imp_GdiFlush]
+    .byte 0x48,0x8b,0x4e,0x10                  # mov rcx, qword ptr [rsi + 16]
+    .byte 0x48,0x8b,0x94,0x24,0xd8,0x00,0x00,0x00 # mov rdx, qword ptr [rsp + 216]
+    .byte 0x48,0x63,0x46,0x08                  # movsxd rax, dword ptr [rsi + 8]
+    .byte 0x4c,0x63,0x46,0x04                  # movsxd r8, dword ptr [rsi + 4]
+    .byte 0x4c,0x0f,0xaf,0xc0                  # imul r8, rax
+    .byte 0xe8 ; .long memcpy-.-4              # call memcpy
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0x48,0x8b,0x94,0x24,0x90,0x00,0x00,0x00 # mov rdx, qword ptr [rsp + 144]
+    .byte 0xff,0x15 ; .long __imp_SelectObject-.-4 # call qword ptr [rip + __imp_SelectObject]
+    .byte 0x48,0x8b,0x8c,0x24,0x98,0x00,0x00,0x00 # mov rcx, qword ptr [rsp + 152]
+    .byte 0xff,0x15 ; .long __imp_DeleteObject-.-4 # call qword ptr [rip + __imp_DeleteObject]
+    .byte 0x48,0x8b,0x9c,0x24,0xa0,0x00,0x00,0x00 # mov rbx, qword ptr [rsp + 160]
+.LBB13_29:
+    .byte 0x4c,0x89,0xf9                       # mov rcx, r15
+    .byte 0xff,0x15 ; .long __imp_DeleteDC-.-4 # call qword ptr [rip + __imp_DeleteDC]
+    .byte 0x31,0xc9                            # xor ecx, ecx
+    .byte 0x48,0x89,0xda                       # mov rdx, rbx
+    .byte 0xff,0x15 ; .long __imp_ReleaseDC-.-4 # call qword ptr [rip + __imp_ReleaseDC]
+.LBB13_30:
+    .byte 0x48,0x8b,0x84,0x24,0x28,0x01,0x00,0x00 # mov rax, qword ptr [rsp + 296]
+    .byte 0x48,0x31,0xe0                       # xor rax, rsp
+    .byte 0x48,0x8b,0x0d ; .long __security_cookie-.-4 # mov rcx, qword ptr [rip + __security_cookie]
+    .byte 0x48,0x39,0xc1                       # cmp rcx, rax
+    jne .LBB13_32
+    .byte 0x48,0x89,0xf0                       # mov rax, rsi
+    .byte 0x0f,0x28,0xb4,0x24,0x30,0x01,0x00,0x00 # movaps xmm6, xmmword ptr [rsp + 304]
+    .byte 0x0f,0x28,0xbc,0x24,0x40,0x01,0x00,0x00 # movaps xmm7, xmmword ptr [rsp + 320]
+    .byte 0x44,0x0f,0x28,0x84,0x24,0x50,0x01,0x00,0x00 # movaps xmm8, xmmword ptr [rsp + 336]
+    .byte 0x44,0x0f,0x28,0x8c,0x24,0x60,0x01,0x00,0x00 # movaps xmm9, xmmword ptr [rsp + 352]
+    .byte 0x44,0x0f,0x28,0x94,0x24,0x70,0x01,0x00,0x00 # movaps xmm10, xmmword ptr [rsp + 368]
+    .byte 0x44,0x0f,0x28,0x9c,0x24,0x80,0x01,0x00,0x00 # movaps xmm11, xmmword ptr [rsp + 384]
+    .byte 0x44,0x0f,0x28,0xa4,0x24,0x90,0x01,0x00,0x00 # movaps xmm12, xmmword ptr [rsp + 400]
+    .byte 0x44,0x0f,0x28,0xac,0x24,0xa0,0x01,0x00,0x00 # movaps xmm13, xmmword ptr [rsp + 416]
+    .byte 0x44,0x0f,0x28,0xb4,0x24,0xb0,0x01,0x00,0x00 # movaps xmm14, xmmword ptr [rsp + 432]
+    .byte 0x44,0x0f,0x28,0xbc,0x24,0xc0,0x01,0x00,0x00 # movaps xmm15, xmmword ptr [rsp + 448]
+    .seh_startepilogue
+    .byte 0x48,0x81,0xc4,0xd8,0x01,0x00,0x00   # add rsp, 472
+    .byte 0x5b                                 # pop rbx
+    .byte 0x5d                                 # pop rbp
+    .byte 0x5f                                 # pop rdi
+    .byte 0x5e                                 # pop rsi
+    .byte 0x41,0x5c                            # pop r12
+    .byte 0x41,0x5d                            # pop r13
+    .byte 0x41,0x5e                            # pop r14
+    .byte 0x41,0x5f                            # pop r15
+    .seh_endepilogue
+    .byte 0xc3                                 # ret
+.LBB13_32:
+    .byte 0x48,0x8b,0x8c,0x24,0x28,0x01,0x00,0x00 # mov rcx, qword ptr [rsp + 296]
+    .byte 0x48,0x31,0xe1                       # xor rcx, rsp
+    .byte 0xe8 ; .long __security_check_cookie-.-4 # call __security_check_cookie
+    .byte 0xcc                                 # int3
+    .section .rdata,"dr"
+    .p2align 2, 0x0
+.LJTI13_0:
+    .long .LBB13_10-.LJTI13_0
+    .long .LBB13_9-.LJTI13_0
+    .long .LBB13_11-.LJTI13_0
+    .long .LBB13_12-.LJTI13_0
+    .long .LBB13_13-.LJTI13_0
+    .long .LBB13_19-.LJTI13_0
+    .long .LBB13_22-.LJTI13_0
+    .long .LBB13_23-.LJTI13_0
+    .text
+    .seh_endproc
+
+    .section .rdata,"dr"
+    .p2align 4, 0x0
+xedit_resample_name.names:
+    .quad W_Lanczos3_Sharpest_190a1cbc
+    .quad W_Lanczos2_8c6d74ed
+    .quad W_Mitchell_Netravali_38be39cb
+    .quad W_Catmull_Rom_81d8a9da
+    .quad W_Bicubic_04f93cf2
+    .quad W_B_Spline_Smooth_b1e90ad1
+    .quad W_Bilinear_Triangle_3cbaed6d
+    .quad W_Hermite_12fb7405
+    .quad W_Bell_Quadratic_5fe1b347
+    .quad W_Box_Area_29c04284
+    .quad W_Nearest_Neighbor_2841d0a9
+
+    .section .rdata,"dr",discard,W_Lanczos3_Sharpest_190a1cbc
+    .globl W_Lanczos3_Sharpest_190a1cbc
+    .p2align 1, 0x0
+W_Lanczos3_Sharpest_190a1cbc:
+    # 'Lanczos3 (Sharpest)'
+    .short 76,97,110,99,122,111,115,51,32,40,83,104,97,114,112,101
+    .short 115,116,41,0
+
+    .section .rdata,"dr",discard,W_Lanczos2_8c6d74ed
+    .globl W_Lanczos2_8c6d74ed
+    .p2align 1, 0x0
+W_Lanczos2_8c6d74ed:
+    # 'Lanczos2'
+    .short 76,97,110,99,122,111,115,50,0
+
+    .section .rdata,"dr",discard,W_Mitchell_Netravali_38be39cb
+    .globl W_Mitchell_Netravali_38be39cb
+    .p2align 1, 0x0
+W_Mitchell_Netravali_38be39cb:
+    # 'Mitchell-Netravali'
+    .short 77,105,116,99,104,101,108,108,45,78,101,116,114,97,118,97
+    .short 108,105,0
+
+    .section .rdata,"dr",discard,W_Catmull_Rom_81d8a9da
+    .globl W_Catmull_Rom_81d8a9da
+    .p2align 1, 0x0
+W_Catmull_Rom_81d8a9da:
+    # 'Catmull-Rom'
+    .short 67,97,116,109,117,108,108,45,82,111,109,0
+
+    .section .rdata,"dr",discard,W_Bicubic_04f93cf2
+    .globl W_Bicubic_04f93cf2
+    .p2align 1, 0x0
+W_Bicubic_04f93cf2:
+    # 'Bicubic'
+    .short 66,105,99,117,98,105,99,0
+
+    .section .rdata,"dr",discard,W_B_Spline_Smooth_b1e90ad1
+    .globl W_B_Spline_Smooth_b1e90ad1
+    .p2align 1, 0x0
+W_B_Spline_Smooth_b1e90ad1:
+    # 'B-Spline (Smooth)'
+    .short 66,45,83,112,108,105,110,101,32,40,83,109,111,111,116,104
+    .short 41,0
+
+    .section .rdata,"dr",discard,W_Bilinear_Triangle_3cbaed6d
+    .globl W_Bilinear_Triangle_3cbaed6d
+    .p2align 1, 0x0
+W_Bilinear_Triangle_3cbaed6d:
+    # 'Bilinear (Triangle)'
+    .short 66,105,108,105,110,101,97,114,32,40,84,114,105,97,110,103
+    .short 108,101,41,0
+
+    .section .rdata,"dr",discard,W_Hermite_12fb7405
+    .globl W_Hermite_12fb7405
+    .p2align 1, 0x0
+W_Hermite_12fb7405:
+    # 'Hermite'
+    .short 72,101,114,109,105,116,101,0
+
+    .section .rdata,"dr",discard,W_Bell_Quadratic_5fe1b347
+    .globl W_Bell_Quadratic_5fe1b347
+    .p2align 1, 0x0
+W_Bell_Quadratic_5fe1b347:
+    # 'Bell (Quadratic)'
+    .short 66,101,108,108,32,40,81,117,97,100,114,97,116,105,99,41
+    .short 0
+
+    .section .rdata,"dr",discard,W_Box_Area_29c04284
+    .globl W_Box_Area_29c04284
+    .p2align 1, 0x0
+W_Box_Area_29c04284:
+    # 'Box (Area)'
+    .short 66,111,120,32,40,65,114,101,97,41,0
+
+    .section .rdata,"dr",discard,W_Nearest_Neighbor_2841d0a9
+    .globl W_Nearest_Neighbor_2841d0a9
+    .p2align 1, 0x0
+W_Nearest_Neighbor_2841d0a9:
+    # 'Nearest Neighbor'
+    .short 78,101,97,114,101,115,116,32,78,101,105,103,104,98,111,114
+    .short 0
+
+    .section .rdata,"dr",discard,W_Segoe_UI_41019747
+    .globl W_Segoe_UI_41019747
+    .p2align 1, 0x0
+W_Segoe_UI_41019747:
+    # 'Segoe UI'
+    .short 83,101,103,111,101,32,85,73,0
+    .section .rdata,"dr"
+    .p2align 3, 0x0
+.Lswitch.table.xedit_resize:
+    .quad 0x4008000000000000              # double 3
+    .quad 0x4000000000000000              # double 2
+    .quad 0x4000000000000000              # double 2
+    .quad 0x4000000000000000              # double 2
+    .quad 0x4000000000000000              # double 2
+    .quad 0x4000000000000000              # double 2
+    .quad 0x3ff0000000000000              # double 1
+    .quad 0x3ff0000000000000              # double 1
+    .quad 0x3ff8000000000000              # double 1.5
+    .globl _fltused
