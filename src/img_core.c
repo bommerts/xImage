@@ -760,7 +760,6 @@ static XImage *downscale_bgra_fast(const XImage *src, int dw, int dh) {
     if (!dst) return NULL;
 
     int sw = src->width, sh = src->height;
-    bool has_a = ximg_has_alpha(src);
     uint32_t x_step = (uint32_t)(((uint64_t)sw << 16) / (uint64_t)dw);
     uint32_t y_step = (uint32_t)(((uint64_t)sh << 16) / (uint64_t)dh);
 
@@ -801,7 +800,9 @@ static XImage *downscale_bgra_fast(const XImage *src, int dw, int dh) {
             const uint8_t *p01 = r1 + x0 * 4;
             const uint8_t *p11 = r1 + x1 * 4;
 
-            if (!has_a) {
+            /* Opaque samples use the same rounded weights even if other pixels
+               are transparent. Avoid scanning the whole source for a preview. */
+            if ((p00[3] & p10[3] & p01[3] & p11[3]) == 255) {
                 dp[0] = (uint8_t)((p00[0]*w00 + p10[0]*w10 + p01[0]*w01 + p11[0]*w11 + 32768u) >> 16);
                 dp[1] = (uint8_t)((p00[1]*w00 + p10[1]*w10 + p01[1]*w01 + p11[1]*w11 + 32768u) >> 16);
                 dp[2] = (uint8_t)((p00[2]*w00 + p10[2]*w10 + p01[2]*w01 + p11[2]*w11 + 32768u) >> 16);

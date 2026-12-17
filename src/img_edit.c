@@ -284,65 +284,116 @@ XImage *xedit_resize(const XImage *src, int dst_w, int dst_h, XResampleAlg alg) 
     return dst;
 }
 
+/* Use the caller plus at most seven pool threads. Each piece owns its
+   output range. The caller can finish all pieces if the pool is busy. */
+enum { MAX_PIECES = 8 };
+typedef void (*PixelTask)(void *context, int piece, size_t first, size_t end);
+
+typedef struct {
+    PixelTask task;
+    void *context;
+    size_t count;
+    int pieces;
+    volatile LONG next;
+} PixelWork;
+
+static int pixel_pieces(size_t pixels, size_t grain) {
+    if (pixels < 2 * grain) return 1;
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    size_t n = pixels / grain;
+    if (n > info.dwNumberOfProcessors) n = info.dwNumberOfProcessors;
+    return n > MAX_PIECES ? MAX_PIECES : (int)n;
+}
+
+static void CALLBACK process_pieces(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work) {
+    (void)instance;
+    (void)work;
+    PixelWork *job = context;
+    size_t step = job->count / job->pieces;
+    for (;;) {
+        int i = InterlockedIncrement(&job->next) - 1;
+        if (i >= job->pieces) return;
+        job->task(job->context, i, i * step, i + 1 == job->pieces ? job->count : (i + 1) * step);
+    }
+}
+
+static void run_pieces(size_t count, int pieces, PixelTask task, void *context) {
+    if (pieces == 1 || count < (size_t)pieces) {
+        task(context, 0, 0, count);
+        return;
+    }
+    PixelWork job = { task, context, count, pieces, 0 };
+    PTP_WORK work = CreateThreadpoolWork(process_pieces, &job, NULL);
+    if (work) {
+        for (int i = 1; i < pieces; ++i) SubmitThreadpoolWork(work);
+    }
+    process_pieces(NULL, &job, NULL);
+    if (work) {
+        WaitForThreadpoolWorkCallbacks(work, TRUE);
+        CloseThreadpoolWork(work);
+    }
+}
+
 /* ==================== Rotate, Flip & Crop ==================== */
+
+typedef struct {
+    const XImage *src;
+    XImage *dst;
+    int steps;
+} TransformJob;
+
+static void transform_rows(void *context, int piece, size_t first, size_t end) {
+    (void)piece;
+    const TransformJob *job = context;
+    const XImage *src = job->src;
+    XImage *dst = job->dst;
+    int w = src->width, h = src->height;
+
+    /* A horizontal flip and a half turn both reverse each row. */
+    if (job->steps == 0 || job->steps == 2) {
+        for (int y = (int)first; y < (int)end; ++y) {
+            int dy = job->steps == 2 ? h - 1 - y : y;
+            const uint32_t *sr = (const uint32_t *)(src->bgra + (size_t)y * src->stride);
+            uint32_t *dr = (uint32_t *)(dst->bgra + (size_t)dy * dst->stride);
+            for (int x = 0; x < w; ++x) dr[w - 1 - x] = sr[x];
+        }
+        return;
+    }
+
+    /* Transpose 32x32 tiles. Each source column owns one destination row. */
+    uint32_t *out = (uint32_t *)dst->bgra;
+    for (int tx = (int)first; tx < (int)end; tx += 32) {
+        int xmax = tx + 32 < (int)end ? tx + 32 : (int)end;
+        for (int ty = 0; ty < h; ty += 32) {
+            int ymax = ty + 32 < h ? ty + 32 : h;
+            for (int y = ty; y < ymax; ++y) {
+                const uint32_t *sr = (const uint32_t *)(src->bgra + (size_t)y * src->stride);
+                if (job->steps == 1) {
+                    for (int x = tx; x < xmax; ++x) out[(size_t)x * h + (h - 1 - y)] = sr[x];
+                } else {
+                    for (int x = tx; x < xmax; ++x) out[(size_t)(w - 1 - x) * h + y] = sr[x];
+                }
+            }
+        }
+    }
+}
+
+static XImage *transform_image(const XImage *src, int steps) {
+    bool transpose = steps == 1 || steps == 3;
+    XImage *dst = ximg_create_uninit(transpose ? src->height : src->width,
+                                     transpose ? src->width : src->height);
+    if (!dst) return NULL;
+    TransformJob job = { src, dst, steps };
+    int pieces = pixel_pieces((size_t)src->width * src->height, 256 * 1024);
+    run_pieces(dst->height, pieces, transform_rows, &job);
+    return dst;
+}
 
 XImage *xedit_rotate90(const XImage *src, int clockwise_steps) {
     if (!src) return NULL;
     int steps = ((clockwise_steps % 4) + 4) % 4;
-    if (steps == 0) return ximg_clone(src);
-    int w = src->width, h = src->height;
-    int nw = (steps == 1 || steps == 3) ? h : w;
-    int nh = (steps == 1 || steps == 3) ? w : h;
-    XImage *dst = ximg_create_uninit(nw, nh);
-    if (!dst) return NULL;
-
-    const uint32_t *spx = (const uint32_t *)src->bgra;
-    uint32_t *dpx = (uint32_t *)dst->bgra;
-
-    if (steps == 2) {
-        for (int y = 0; y < h; y++) {
-            const uint32_t *sr = spx + (size_t)y * (size_t)w;
-            uint32_t *dr = dpx + (size_t)(h - 1 - y) * (size_t)w;
-            for (int x = 0; x < w; x++) {
-                dr[w - 1 - x] = sr[x];
-            }
-        }
-        return dst;
-    }
-
-    /* Cache-friendly 32x32 tiled transpose for 90 / 270 degree rotations */
-    const int TILE = 32;
-    if (steps == 1) {
-        for (int ty = 0; ty < h; ty += TILE) {
-            int ymax = ty + TILE < h ? ty + TILE : h;
-            for (int tx = 0; tx < w; tx += TILE) {
-                int xmax = tx + TILE < w ? tx + TILE : w;
-                for (int y = ty; y < ymax; y++) {
-                    const uint32_t *sr = spx + (size_t)y * (size_t)w;
-                    int dx = h - 1 - y;
-                    for (int x = tx; x < xmax; x++) {
-                        dpx[(size_t)x * (size_t)nw + (size_t)dx] = sr[x];
-                    }
-                }
-            }
-        }
-    } else {
-        for (int ty = 0; ty < h; ty += TILE) {
-            int ymax = ty + TILE < h ? ty + TILE : h;
-            for (int tx = 0; tx < w; tx += TILE) {
-                int xmax = tx + TILE < w ? tx + TILE : w;
-                for (int y = ty; y < ymax; y++) {
-                    const uint32_t *sr = spx + (size_t)y * (size_t)w;
-                    int dx = y;
-                    for (int x = tx; x < xmax; x++) {
-                        int dy = w - 1 - x;
-                        dpx[(size_t)dy * (size_t)nw + (size_t)dx] = sr[x];
-                    }
-                }
-            }
-        }
-    }
-    return dst;
+    return steps == 0 ? ximg_clone(src) : transform_image(src, steps);
 }
 
 XImage *xedit_rotate_arbitrary(const XImage *src, double degrees, COLORREF bg) {
@@ -387,18 +438,7 @@ XImage *xedit_rotate_arbitrary(const XImage *src, double degrees, COLORREF bg) {
 }
 
 XImage *xedit_flip_h(const XImage *src) {
-    if (!src) return NULL;
-    XImage *dst = ximg_create_uninit(src->width, src->height);
-    if (!dst) return NULL;
-    int w = src->width;
-    for (int y = 0; y < src->height; y++) {
-        const uint32_t *sr = (const uint32_t *)(src->bgra + (size_t)y * (size_t)src->stride);
-        uint32_t *dr = (uint32_t *)(dst->bgra + (size_t)y * (size_t)dst->stride);
-        for (int x = 0; x < w; x++) {
-            dr[w - 1 - x] = sr[x];
-        }
-    }
-    return dst;
+    return src ? transform_image(src, 0) : NULL;
 }
 
 XImage *xedit_flip_v(const XImage *src) {
@@ -683,51 +723,101 @@ XImage *xedit_curves(const XImage *src, const XCurvesOpts *opts) {
     return dst;
 }
 
-XImage *xedit_color_effect(const XImage *src, XColorEffect fx) {
-    if (!src) return NULL;
-    XImage *dst = ximg_clone(src);
-    if (!dst) return NULL;
+typedef struct {
+    const uint8_t *src;
+    uint8_t *dst;
+    XColorEffect fx;
+    uint8_t low[MAX_PIECES][3], high[MAX_PIECES][3];
+    uint8_t lut[3][256];
+} ColorJob;
 
-    size_t n = (size_t)dst->width * (size_t)dst->height * 4;
-    if (fx == COLOR_FX_GRAYSCALE) {
-        for (size_t i = 0; i < n; i += 4) {
-            uint8_t y = clamp_u8(0.299 * dst->bgra[i + 2] + 0.587 * dst->bgra[i + 1] + 0.114 * dst->bgra[i]);
-            dst->bgra[i] = dst->bgra[i + 1] = dst->bgra[i + 2] = y;
-        }
-    } else if (fx == COLOR_FX_SEPIA) {
-        for (size_t i = 0; i < n; i += 4) {
-            double b = dst->bgra[i], g = dst->bgra[i + 1], r = dst->bgra[i + 2];
-            dst->bgra[i + 2] = clamp_u8(0.393*r + 0.769*g + 0.189*b);
-            dst->bgra[i + 1] = clamp_u8(0.349*r + 0.686*g + 0.168*b);
-            dst->bgra[i + 0] = clamp_u8(0.272*r + 0.534*g + 0.131*b);
-        }
-    } else if (fx == COLOR_FX_NEGATIVE) {
-        for (size_t i = 0; i < n; i += 4) {
-            dst->bgra[i] = 255 - dst->bgra[i];
-            dst->bgra[i + 1] = 255 - dst->bgra[i + 1];
-            dst->bgra[i + 2] = 255 - dst->bgra[i + 2];
-        }
-    } else if (fx == COLOR_FX_AUTO_COLOR || fx == COLOR_FX_AUTO_CONTRAST) {
-        int mn[3] = {255, 255, 255}, mx[3] = {0, 0, 0};
-        for (size_t i = 0; i < n; i += 4) {
-            for (int c = 0; c < 3; c++) {
-                if (dst->bgra[i + c] < mn[c]) mn[c] = dst->bgra[i + c];
-                if (dst->bgra[i + c] > mx[c]) mx[c] = dst->bgra[i + c];
-            }
-        }
-        if (fx == COLOR_FX_AUTO_CONTRAST) {
-            int gmn = mn[0] < mn[1] ? (mn[0] < mn[2] ? mn[0] : mn[2]) : (mn[1] < mn[2] ? mn[1] : mn[2]);
-            int gmx = mx[0] > mx[1] ? (mx[0] > mx[2] ? mx[0] : mx[2]) : (mx[1] > mx[2] ? mx[1] : mx[2]);
-            mn[0] = mn[1] = mn[2] = gmn;
-            mx[0] = mx[1] = mx[2] = gmx;
-        }
-        for (size_t i = 0; i < n; i += 4) {
-            for (int c = 0; c < 3; c++) {
-                int span = mx[c] - mn[c];
-                if (span > 0) dst->bgra[i + c] = clamp_u8((dst->bgra[i + c] - mn[c]) * 255.0 / span);
-            }
+static void color_range(void *context, int piece, size_t first, size_t end) {
+    ColorJob *job = context;
+    const uint8_t *p = job->src + first * 4;
+    int lo[3] = {255, 255, 255}, hi[3] = {0};
+    for (size_t i = first; i < end; ++i, p += 4) {
+        for (int c = 0; c < 3; ++c) {
+            if (p[c] < lo[c]) lo[c] = p[c];
+            if (p[c] > hi[c]) hi[c] = p[c];
         }
     }
+    if (job->fx == COLOR_FX_AUTO_CONTRAST) {
+        for (int c = 1; c < 3; ++c) {
+            if (lo[c] < lo[0]) lo[0] = lo[c];
+            if (hi[c] > hi[0]) hi[0] = hi[c];
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        job->low[piece][c] = (uint8_t)lo[c];
+        job->high[piece][c] = (uint8_t)hi[c];
+    }
+}
+
+static void apply_color(void *context, int piece, size_t first, size_t end) {
+    (void)piece;
+    const ColorJob *job = context;
+    const uint8_t *p = job->src + first * 4;
+    uint8_t *out = job->dst + first * 4;
+    if (job->fx == COLOR_FX_GRAYSCALE) {
+        for (size_t i = first; i < end; ++i, p += 4, out += 4) {
+            uint8_t y = (uint8_t)(0.299*p[2] + 0.587*p[1] + 0.114*p[0] + 0.5);
+            out[0] = out[1] = out[2] = y;
+            out[3] = p[3];
+        }
+    } else if (job->fx == COLOR_FX_SEPIA) {
+        for (size_t i = first; i < end; ++i, p += 4, out += 4) {
+            double b = p[0], g = p[1], r = p[2];
+            out[2] = clamp_u8(0.393*r + 0.769*g + 0.189*b);
+            out[1] = clamp_u8(0.349*r + 0.686*g + 0.168*b);
+            out[0] = clamp_u8(0.272*r + 0.534*g + 0.131*b);
+            out[3] = p[3];
+        }
+    } else if (job->fx == COLOR_FX_NEGATIVE) {
+        for (size_t i = first; i < end; ++i, p += 4, out += 4) {
+            out[0] = 255 - p[0];
+            out[1] = 255 - p[1];
+            out[2] = 255 - p[2];
+            out[3] = p[3];
+        }
+    } else {
+        for (size_t i = first; i < end; ++i, p += 4, out += 4) {
+            out[0] = job->lut[0][p[0]];
+            out[1] = job->lut[1][p[1]];
+            out[2] = job->lut[2][p[2]];
+            out[3] = p[3];
+        }
+    }
+}
+
+XImage *xedit_color_effect(const XImage *src, XColorEffect fx) {
+    if (!src || !src->bgra) return NULL;
+    if (fx < COLOR_FX_GRAYSCALE || fx > COLOR_FX_AUTO_CONTRAST) return ximg_clone(src);
+    XImage *dst = ximg_create_uninit(src->width, src->height);
+    if (!dst) return NULL;
+
+    size_t pixels = (size_t)src->width * src->height;
+    int pieces = pixel_pieces(pixels, 256 * 1024);
+    ColorJob job = { src->bgra, dst->bgra, fx };
+    if (fx == COLOR_FX_AUTO_COLOR || fx == COLOR_FX_AUTO_CONTRAST) {
+        run_pieces(pixels, pieces, color_range, &job);
+        /* Auto contrast shares one range. Auto color stretches each channel. */
+        int channels = fx == COLOR_FX_AUTO_CONTRAST ? 1 : 3;
+        for (int c = 0; c < channels; ++c) {
+            int lo = 255, hi = 0;
+            for (int i = 0; i < pieces; ++i) {
+                if (job.low[i][c] < lo) lo = job.low[i][c];
+                if (job.high[i][c] > hi) hi = job.high[i][c];
+            }
+            for (int v = lo; v <= hi; ++v) {
+                job.lut[c][v] = hi == lo ? (uint8_t)v : clamp_u8((v - lo) * 255.0 / (hi - lo));
+            }
+        }
+        if (channels == 1) {
+            memcpy(job.lut[1], job.lut[0], 256);
+            memcpy(job.lut[2], job.lut[0], 256);
+        }
+    }
+    run_pieces(pixels, pieces, apply_color, &job);
     return dst;
 }
 
@@ -1142,42 +1232,86 @@ XImage *xedit_render_annotations(const XImage *src, const XAnnotation *annots, i
 
 /* ==================== Histogram & Exact 24-bit Unique Color Counter ==================== */
 
+/* Each worker tracks exact RGB membership in 2 MiB. Merge the sets before
+   counting so a color found in several pieces is counted only once. */
+enum { RGB_WORDS = (1u << 24) / 64 };
+typedef struct {
+    const uint8_t *pixels;
+    XHistogram *bins;
+    uint64_t *seen;
+    int pieces;
+} HistogramJob;
+
+static void count_pixels(void *context, int piece, size_t first, size_t end) {
+    const HistogramJob *job = context;
+    XHistogram *h = &job->bins[piece];
+    uint64_t *seen = job->seen ? job->seen + piece * RGB_WORDS : NULL;
+    const uint8_t *p = job->pixels + first * 4;
+    for (size_t i = first; i < end; ++i, p += 4) {
+        unsigned b = p[0], g = p[1], r = p[2];
+        h->blue[b]++;
+        h->green[g]++;
+        h->red[r]++;
+        h->lum[(77 * r + 150 * g + 29 * b + 128) >> 8]++;
+        if (seen) {
+            unsigned key = (r << 16) | (g << 8) | b;
+            uint64_t mask = UINT64_C(1) << (key & 63);
+            uint64_t *word = &seen[key >> 6];
+            if (job->pieces == 1 && !(*word & mask)) h->unique_colors++;
+            *word |= mask;
+        }
+    }
+}
+
+static int count_colors(const HistogramJob *job) {
+    int unique = 0;
+    for (int j = 0; j < RGB_WORDS; ++j) {
+        uint64_t bits = job->seen[j];
+        for (int i = 1; i < job->pieces; ++i) bits |= job->seen[i * RGB_WORDS + j];
+        if (!bits) continue;
+        /* Parallel bit count within a word, without requiring CPU extensions. */
+        bits -= (bits >> 1) & UINT64_C(0x5555555555555555);
+        bits = (bits & UINT64_C(0x3333333333333333)) + ((bits >> 2) & UINT64_C(0x3333333333333333));
+        bits = (bits + (bits >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+        unique += (int)((bits * UINT64_C(0x0101010101010101)) >> 56);
+    }
+    return unique;
+}
+
 void xedit_compute_histogram(const XImage *img, XHistogram *h) {
     memset(h, 0, sizeof(*h));
     if (!img || !img->bgra) return;
 
-    /* 2^24 bits = 2 MB exact bitset for unique 24-bit RGB colors */
-    uint8_t *seen = (uint8_t *)calloc(1u << 21, 1);
-    int64_t total = (int64_t)img->width * (int64_t)img->height;
-    int64_t lum_sum = 0;
-    int unique = 0;
-
-    const uint8_t *p = img->bgra;
-    for (int64_t i = 0; i < total; i++, p += 4) {
-        uint8_t b = p[0], g = p[1], r = p[2];
-        h->blue[b]++;
-        h->green[g]++;
-        h->red[r]++;
-        int y = (77 * r + 150 * g + 29 * b + 128) >> 8;
-        if (y > 255) y = 255;
-        h->lum[y]++;
-        lum_sum += y;
-
-        if (seen) {
-            uint32_t key = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
-            uint32_t bidx = key >> 3;
-            uint8_t mask = (uint8_t)(1u << (key & 7));
-            if ((seen[bidx] & mask) == 0) {
-                seen[bidx] |= mask;
-                unique++;
+    size_t total = (size_t)img->width * img->height;
+    int pieces = pixel_pieces(total, 512 * 1024);
+    XHistogram *bins = pieces > 1 ? calloc(pieces, sizeof(*bins)) : NULL;
+    if (!bins) pieces = 1;
+    uint64_t *seen = calloc(pieces * RGB_WORDS, sizeof(*seen));
+    if (!seen && pieces > 1) {
+        pieces = 1;
+        seen = calloc(RGB_WORDS, sizeof(*seen));
+    }
+    HistogramJob job = { img->bgra, pieces == 1 ? h : bins, seen, pieces };
+    run_pieces(total, pieces, count_pixels, &job);
+    if (pieces > 1) {
+        for (int i = 0; i < pieces; ++i) {
+            for (int v = 0; v < 256; ++v) {
+                h->red[v] += bins[i].red[v];
+                h->green[v] += bins[i].green[v];
+                h->blue[v] += bins[i].blue[v];
+                h->lum[v] += bins[i].lum[v];
             }
         }
+        h->unique_colors = count_colors(&job);
     }
-
     free(seen);
+    free(bins);
+
+    int64_t lum_sum = 0;
 
     int mx = 1;
     for (int i = 0; i < 256; i++) {
+        lum_sum += (int64_t)i * h->lum[i];
         if (h->red[i] > mx) mx = h->red[i];
         if (h->green[i] > mx) mx = h->green[i];
         if (h->blue[i] > mx) mx = h->blue[i];
@@ -1185,7 +1319,6 @@ void xedit_compute_histogram(const XImage *img, XHistogram *h) {
     }
 
     h->max_count = mx;
-    h->unique_colors = unique;
     h->total_pixels = total;
     h->mean_lum = total > 0 ? (double)lum_sum / (double)total : 0.0;
 }

@@ -486,8 +486,17 @@ void xui_canvas_set_image(HWND hwnd, const XImage *img, bool fit) {
     ximg_free_animation(st->anim_frames, st->anim_count);
     st->anim_frames = NULL; st->anim_count = 0;
 
-    ximg_free(st->img);
-    st->img = img ? ximg_clone(img) : NULL;
+    /* Reuse the canvas's private buffer for same-size edits and rotations. */
+    if (img && img->bgra && st->img &&
+        (size_t)st->img->stride * st->img->height == (size_t)img->stride * img->height) {
+        st->img->width = img->width;
+        st->img->height = img->height;
+        st->img->stride = img->stride;
+        memcpy(st->img->bgra, img->bgra, (size_t)img->stride * img->height);
+    } else {
+        ximg_free(st->img);
+        st->img = img ? ximg_clone(img) : NULL;
+    }
     canvas_rebuild_mip(st);
     if (fit) canvas_recalc_fit(hwnd, st);
     InvalidateRect(hwnd, NULL, FALSE);

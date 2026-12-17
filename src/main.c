@@ -657,6 +657,18 @@ static void refresh_favorites_menu(void) {
     }
 }
 
+typedef struct {
+    const XImage *image;
+    XHistogram histogram;
+} PreviewStats;
+
+static void CALLBACK compute_preview_stats(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work) {
+    (void)instance;
+    (void)work;
+    PreviewStats *stats = context;
+    xedit_compute_histogram(stats->image, &stats->histogram);
+}
+
 static void refresh_preview_session(void) {
     if (!g_app.session.current) {
         xui_canvas_set_image(g_app.preview_canvas, NULL, true);
@@ -664,10 +676,21 @@ static void refresh_preview_session(void) {
         update_status_bar();
         return;
     }
-    xui_canvas_set_image(g_app.preview_canvas, g_app.session.current, true);
-    XHistogram hist;
-    xedit_compute_histogram(g_app.session.current, &hist);
-    xui_hist_set_data(g_app.histogram, &hist);
+    /* The canvas and histogram only read the session image. Join before
+       returning to the message loop, where another edit could replace it. */
+    PreviewStats stats = { g_app.session.current };
+    PTP_WORK work = NULL;
+    if ((size_t)stats.image->width * stats.image->height >= 512 * 1024)
+        work = CreateThreadpoolWork(compute_preview_stats, &stats, NULL);
+    if (work) SubmitThreadpoolWork(work);
+    xui_canvas_set_image(g_app.preview_canvas, stats.image, true);
+    if (work) {
+        WaitForThreadpoolWorkCallbacks(work, FALSE);
+        CloseThreadpoolWork(work);
+    } else {
+        xedit_compute_histogram(stats.image, &stats.histogram);
+    }
+    xui_hist_set_data(g_app.histogram, &stats.histogram);
     update_status_bar();
 }
 

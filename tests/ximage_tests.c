@@ -150,8 +150,92 @@ static void test_save_guards(const wchar_t *dir, const XImage *img) {
           ximg_get_frame_count(path) == 2, "Saving one frame cannot flatten an animated GIF");
 }
 
+static uint8_t rounded_channel(double value) {
+    return value >= 255.0 ? 255 : (uint8_t)(value + 0.5);
+}
+
+static void test_pixel_edits(void) {
+    /* Uneven row and pixel splits, repeated colors across pieces, one flat
+       channel and extrema confined to opposite ends of the image. */
+    const int w = 2049, h = 1025, n = w * h;
+    XImage *src = ximg_create(w, h);
+    CHECK(src != NULL, "Allocate parallel edit fixture");
+    if (!src) return;
+    XHistogram expected = {0}, actual;
+    int64_t sum = 0;
+    for (int i = 0; i < n; ++i) {
+        uint8_t *p = src->bgra + i * 4;
+        p[0] = (uint8_t)(i == 0 ? 10 : 20 + i % 201);
+        p[1] = (uint8_t)(i == n - 1 ? 240 : 30 + (i / 201) % 161);
+        p[2] = 107;
+        p[3] = (uint8_t)i;
+        int lum = (77 * p[2] + 150 * p[1] + 29 * p[0] + 128) / 256;
+        expected.blue[p[0]]++;
+        expected.green[p[1]]++;
+        expected.red[p[2]]++;
+        expected.lum[lum]++;
+        sum += lum;
+    }
+    xedit_compute_histogram(src, &actual);
+    CHECK(actual.total_pixels == n && actual.unique_colors == 201 * 161 + 2 &&
+          actual.max_count == n && actual.mean_lum == (double)sum / n &&
+          !memcmp(expected.blue, actual.blue, sizeof(expected.blue)) &&
+          !memcmp(expected.green, actual.green, sizeof(expected.green)) &&
+          !memcmp(expected.red, actual.red, sizeof(expected.red)) &&
+          !memcmp(expected.lum, actual.lum, sizeof(expected.lum)), "Exact histogram across pieces");
+
+    for (int fx = COLOR_FX_GRAYSCALE; fx <= COLOR_FX_AUTO_CONTRAST; ++fx) {
+        XImage *dst = xedit_color_effect(src, (XColorEffect)fx);
+        bool match = dst && dst->width == w && dst->height == h;
+        for (int i = 0; match && i < n; ++i) {
+            const uint8_t *p = src->bgra + i * 4;
+            uint8_t pixel[4] = {p[0], p[1], p[2], p[3]};
+            double b = p[0], g = p[1], r = p[2];
+            if (fx == COLOR_FX_GRAYSCALE) {
+                pixel[0] = pixel[1] = pixel[2] = rounded_channel(0.299*r + 0.587*g + 0.114*b);
+            } else if (fx == COLOR_FX_SEPIA) {
+                pixel[0] = rounded_channel(0.272*r + 0.534*g + 0.131*b);
+                pixel[1] = rounded_channel(0.349*r + 0.686*g + 0.168*b);
+                pixel[2] = rounded_channel(0.393*r + 0.769*g + 0.189*b);
+            } else if (fx == COLOR_FX_NEGATIVE) {
+                for (int c = 0; c < 3; ++c) pixel[c] = 255 - p[c];
+            } else if (fx == COLOR_FX_AUTO_COLOR) {
+                pixel[0] = rounded_channel((b - 10) * 255.0 / 210);
+                pixel[1] = rounded_channel((g - 30) * 255.0 / 210);
+            } else {
+                for (int c = 0; c < 3; ++c) pixel[c] = rounded_channel((p[c] - 10) * 255.0 / 230);
+            }
+            match = !memcmp(pixel, dst->bgra + 4 * i, 4);
+        }
+        CHECK(match, "Color effect matches scalar calculation and preserves alpha");
+        ximg_free(dst);
+    }
+    for (int turn = 0; turn < 4; ++turn) {
+        XImage *dst = turn ? xedit_rotate90(src, turn) : xedit_flip_h(src);
+        bool match = dst && dst->width == (turn % 2 ? h : w) && dst->height == (turn % 2 ? w : h);
+        for (int y = 0; match && y < h; ++y) {
+            for (int x = 0; match && x < w; ++x) {
+                int dx = turn == 1 ? h - 1 - y : turn == 3 ? y : w - 1 - x;
+                int dy = turn == 1 ? x : turn == 3 ? w - 1 - x : turn == 2 ? h - 1 - y : y;
+                match = !memcmp(src->bgra + y * src->stride + 4 * x, dst->bgra + dy * dst->stride + 4 * dx, 4);
+            }
+        }
+        CHECK(match, "Flip and rotations preserve every pixel across uneven tile boundaries");
+        ximg_free(dst);
+    }
+    ximg_free(src);
+
+    uint8_t samples[] = {0, 0, 0, 255, 255, 255, 255, 255, 200, 30, 60, 255, 0, 255, 0, 0};
+    XImage strip = {4, 1, 16, samples};
+    XImage *preview = ximg_downscale_fast(&strip, 2, 1);
+    const uint8_t want[] = {128, 128, 128, 255, 200, 30, 60, 128};
+    CHECK(preview && !memcmp(preview->bgra, want, sizeof(want)), "Opaque and transparent preview samples");
+    ximg_free(preview);
+}
+
 int main(int argc, char **argv) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    test_pixel_edits();
     wchar_t dir[MAX_PATH];
     make_temp_dir(dir, MAX_PATH);
 
