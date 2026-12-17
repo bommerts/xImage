@@ -310,11 +310,14 @@ pub unsafe extern "C" fn xupdate_parse_release_json(
     snprintf(
         std::ptr::addr_of_mut!(expected) as *mut i8,
         128u64,
-        if (installed as i32) != 0 {
-            b"xImageRust-Setup-%s.exe\x00".as_ptr() as *mut i8
-        } else {
-            b"xImageRust-%s-win-x64.zip\x00".as_ptr() as *mut i8
-        },
+        match (installed, cfg!(target_arch = "aarch64")) {
+            (true, true) => c"xImage-Setup-%s-arm64.exe",
+            (true, false) => c"xImage-Setup-%s.exe",
+            (false, true) => c"xImage-ARM64-%s-win.zip",
+            (false, false) => c"xImage-%s-win-x64.zip",
+        }
+        .as_ptr()
+        .cast_mut(),
         ver,
     );
     let assets: *mut i8 = strstr(json, b"\x22assets\x22\x00".as_ptr() as *mut i8);
@@ -500,7 +503,7 @@ pub unsafe extern "C" fn xupdate_check_github(
         return false;
     }
     let hSess: *mut c_void = WinHttpOpen(
-        (windows_sys::w!("xImageRust/1.5.0") as *mut u16),
+        UPDATE_AGENT.cast_mut(),
         0u32,
         std::ptr::null_mut::<u16>(),
         std::ptr::null_mut::<u16>(),
@@ -608,9 +611,9 @@ pub unsafe extern "C" fn xupdate_check_github(
                     ok = ((complete as i32) != 0)
                         && (((xupdate_parse_release_json(
                             buf,
-                            1i32,
-                            5i32,
-                            0i32,
+                            APP_SEMVER.0,
+                            APP_SEMVER.1,
+                            APP_SEMVER.2,
                             out_rel,
                             (!g_settings.portable_mode)
                                 && (((xsettings_installed_copy(false)) as i32) != 0),
@@ -776,7 +779,7 @@ pub unsafe extern "C" fn xupdate_download_asset(
         return false;
     }
     let session: *mut c_void = WinHttpOpen(
-        (windows_sys::w!("xImageRust/1.5.0") as *mut u16),
+        UPDATE_AGENT.cast_mut(),
         0u32,
         std::ptr::null_mut::<u16>(),
         std::ptr::null_mut::<u16>(),
@@ -907,7 +910,7 @@ pub unsafe extern "C" fn xupdate_create_apply_script(
             out_script_path,
             cap,
             (-1i32) as u64,
-            (windows_sys::w!("%sxImageRust_apply_update_%lu_%llu.ps1") as *mut u16),
+            (windows_sys::w!("%sxImage_apply_update_%lu_%llu.ps1") as *mut u16),
             std::ptr::addr_of_mut!(tmp) as *mut u16,
             pid,
             GetTickCount64(),
@@ -919,7 +922,7 @@ pub unsafe extern "C" fn xupdate_create_apply_script(
     if (f).is_null() {
         return false;
     }
-    fprintf(f,b"param([string]$asset,[string]$exe,[string]$digest)\x0d\x0a$ErrorActionPreference = 'Stop'\x0d\x0atry {\x0d\x0a  if (Get-Process -Id %lu -ErrorAction SilentlyContinue) { Wait-Process -Id %lu -Timeout 60 }\x0d\x0a  if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }\x0d\x0a  if ($asset.EndsWith('.zip')) {\x0d\x0a    $stage = Join-Path ([IO.Path]::GetDirectoryName($exe)) ([guid]::NewGuid().ToString('N'))\x0d\x0a    try {\x0d\x0a      Expand-Archive -LiteralPath $asset -DestinationPath $stage\x0d\x0a      [IO.File]::Replace((Join-Path $stage 'xImageRust.exe'), $exe, (Join-Path $stage 'previous.exe'))\x0d\x0a    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }\x0d\x0a  } else {\x0d\x0a    $p = Start-Process -FilePath $asset -ArgumentList '/S --update' -WindowStyle Hidden -Wait -PassThru\x0d\x0a    if ($p.ExitCode -ne 0) { throw 'Installation failed' }\x0d\x0a  }\x0d\x0a  Start-Process -FilePath $exe\x0d\x0a} finally { Remove-Item -LiteralPath $asset,$PSCommandPath -Force -ErrorAction SilentlyContinue }\x0d\x0a\x00".as_ptr() as *mut i8,pid,pid);
+    fprintf(f,b"param([string]$asset,[string]$exe,[string]$digest)\x0d\x0a$ErrorActionPreference = 'Stop'\x0d\x0atry {\x0d\x0a  if (Get-Process -Id %lu -ErrorAction SilentlyContinue) { Wait-Process -Id %lu -Timeout 60 }\x0d\x0a  if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }\x0d\x0a  if ($asset.EndsWith('.zip')) {\x0d\x0a    $stage = Join-Path ([IO.Path]::GetDirectoryName($exe)) ([guid]::NewGuid().ToString('N'))\x0d\x0a    try {\x0d\x0a      Expand-Archive -LiteralPath $asset -DestinationPath $stage\x0d\x0a      [IO.File]::Replace((Join-Path $stage 'xImage.exe'), $exe, (Join-Path $stage 'previous.exe'))\x0d\x0a    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }\x0d\x0a  } else {\x0d\x0a    $p = Start-Process -FilePath $asset -ArgumentList '/S --update' -WindowStyle Hidden -Wait -PassThru\x0d\x0a    if ($p.ExitCode -ne 0) { throw 'Installation failed' }\x0d\x0a  }\x0d\x0a  Start-Process -FilePath $exe\x0d\x0a} finally { Remove-Item -LiteralPath $asset,$PSCommandPath -Force -ErrorAction SilentlyContinue }\x0d\x0a\x00".as_ptr() as *mut i8,pid,pid);
     let mut ok: bool = !(ferror(f) != 0);
     if fclose(f) != 0 {
         ok = false;

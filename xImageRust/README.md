@@ -1,16 +1,20 @@
-# xImageRust for Windows x64
+# xImage for Windows
 
-This is the Rust port of the Windows app at C commit `b277edd`. Run
-`xImageRust.exe` in this folder. It accepts a file or folder on the command line.
-It uses its own settings under `%APPDATA%\xImageRust`. To use portable mode,
-place an empty `portable.txt` beside the executable. Settings then live in
-`PortableData`.
+This folder contains the official Windows x64 and ARM64 app, starting at 2.0.0.
+The Rust port is based on the Windows C source at commit `b277edd`.
+Run `xImage.exe` in this folder. It accepts a file or folder on the command line.
+It shares the settings and photo catalog of installed xImage under
+`%APPDATA%\xImage`. To use portable mode, place an empty `portable.txt`
+beside the executable. Settings then live in `PortableData`.
 
 ## Build and test
 
-Use the 64-bit MSVC Rust toolchain, Visual Studio Build Tools, the Windows SDK
-and LLVM. Put `llvm-rc.exe` on PATH or in `%LOCALAPPDATA%\Programs\LLVM\bin`.
-From this folder, run
+Use the stable MSVC Rust toolchain, PowerShell 7, Visual Studio Build Tools
+and the Windows SDK. From an x64 machine, run `build.bat` in the repository
+root to test and build the app and create the installer under `build`.
+For the app alone, run the following command in this folder from a Visual
+Studio developer shell with `rc.exe` on PATH or with `llvm-rc.exe` installed
+in `%LOCALAPPDATA%\Programs\LLVM\bin`.
 
 ```powershell
 pwsh -NoProfile -File .\build.ps1
@@ -26,6 +30,9 @@ would change the Windows clipboard.
 
 Cargo builds Rust source. The resource compiler reuses the menu, manifest,
 resource IDs and icon from `../src`. No C application objects are linked.
+The existing Windows setup program is written in C. GitHub Actions packages
+the Rust app for both architectures, runs native tests and prepares a draft
+Windows release for each version tag.
 
 ## Memory safety
 
@@ -47,5 +54,5 @@ The translated UI, Windows API calls, and parts of the codecs still use
 raw pointers and `unsafe`. Keep the Windows structure layout checks in
 `src/abi.rs` when editing those interfaces.
 
-The updater looks for Rust packages under `bommerts/xImageRust`. This local
-build has no published update feed. The Linux and macOS builds are unchanged.
+The updater checks `bommerts/xImage` for the installer or standalone ZIP
+that matches the architecture of the running app.

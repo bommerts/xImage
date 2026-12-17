@@ -246,7 +246,7 @@ pub unsafe extern "C" fn xscanner_acquire_page(owner: *mut HWND__) -> *mut XImag
                 std::ptr::addr_of_mut!(scan_file) as *mut u16,
                 260u64,
                 (-1i32) as u64,
-                (windows_sys::w!("%sxImageRust_scan_%u.png") as *mut u16),
+                (windows_sys::w!("%sxImage_scan_%u.png") as *mut u16),
                 std::ptr::addr_of_mut!(tmp) as *mut u16,
                 GetTickCount(),
             );
@@ -359,7 +359,7 @@ pub unsafe extern "C" fn xprint_images(
         40u64 as usize,
     );
     di.cbSize = 40i32;
-    di.lpszDocName = (windows_sys::w!("xImageRust Print Job") as *mut u16);
+    di.lpszDocName = (windows_sys::w!("xImage Print Job") as *mut u16);
     let mut ok: bool = false;
     if StartDocW(hdc, std::ptr::addr_of_mut!(di)) > 0i32 {
         let cols: i32 = if (*opts).cols < 1i32 {

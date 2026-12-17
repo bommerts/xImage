@@ -666,11 +666,11 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                     pwc.lpfnWndProc = (fs_panel_proc) as *mut c_void;
                     pwc.hInstance = (*cs).hInstance;
                     pwc.hbrBackground = std::ptr::null_mut::<HBRUSH__>();
-                    pwc.lpszClassName = (windows_sys::w!("xImageRustFsFlyout") as *mut u16);
+                    pwc.lpszClassName = (windows_sys::w!("xImageFsFlyout") as *mut u16);
                     RegisterClassExW(std::ptr::addr_of_mut!(pwc));
                     (*st).top_panel = CreateWindowExW(
                         8u32,
-                        (windows_sys::w!("xImageRustFsFlyout") as *mut u16),
+                        (windows_sys::w!("xImageFsFlyout") as *mut u16),
                         (windows_sys::w!("") as *mut u16),
                         (1073741824i32 | 8388608i32) as u32,
                         0i32,
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                     }
                     (*st).left_panel = CreateWindowExW(
                         0u32,
-                        (windows_sys::w!("xImageRustFsFlyout") as *mut u16),
+                        (windows_sys::w!("xImageFsFlyout") as *mut u16),
                         (windows_sys::w!("") as *mut u16),
                         (1073741824i32 | 8388608i32) as u32,
                         0i32,
@@ -836,7 +836,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                     }
                     (*st).right_panel = CreateWindowExW(
                         0u32,
-                        (windows_sys::w!("xImageRustFsFlyout") as *mut u16),
+                        (windows_sys::w!("xImageFsFlyout") as *mut u16),
                         (windows_sys::w!("") as *mut u16),
                         (1073741824i32 | 8388608i32) as u32,
                         w - 287i32,
@@ -983,7 +983,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                     }
                     (*st).bottom_panel = CreateWindowExW(
                         0u32,
-                        (windows_sys::w!("xImageRustFsFlyout") as *mut u16),
+                        (windows_sys::w!("xImageFsFlyout") as *mut u16),
                         (windows_sys::w!("") as *mut u16),
                         (1073741824i32 | 8388608i32) as u32,
                         bot_x,
@@ -2099,7 +2099,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                                     xui_msgbox(
                                         hwnd,
                                         (windows_sys::w!("Could not save the tag.") as *mut u16),
-                                        (windows_sys::w!("xImageRust") as *mut u16),
+                                        (windows_sys::w!("xImage") as *mut u16),
                                         (0i32 | 48i32) as u32,
                                     );
                                     break 'switch5;
@@ -2124,7 +2124,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                                     xui_msgbox(
                                         hwnd,
                                         (windows_sys::w!("Could not save the rating.") as *mut u16),
-                                        (windows_sys::w!("xImageRust") as *mut u16),
+                                        (windows_sys::w!("xImage") as *mut u16),
                                         (0i32 | 48i32) as u32,
                                     );
                                     break 'switch5;
@@ -2146,7 +2146,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                                 && (xui_msgbox(
                                     hwnd,
                                     (windows_sys::w!("Delete current image?") as *mut u16),
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (4i32 | 48i32) as u32,
                                 ) == 6i32)
                             {
@@ -2159,7 +2159,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                                         hwnd,
                                         (windows_sys::w!("Could not delete this image.")
                                             as *mut u16),
-                                        (windows_sys::w!("xImageRust") as *mut u16),
+                                        (windows_sys::w!("xImage") as *mut u16),
                                         (0i32 | 48i32) as u32,
                                     );
                                     break 'switch5;
@@ -2259,7 +2259,7 @@ pub unsafe extern "C" fn fs_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: i6
                                     } else {
                                         (windows_sys::w!("Could not save the comment.") as *mut u16)
                                     },
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (0i32 | (if (ok as i32) != 0 { 64i32 } else { 48i32 })) as u32,
                                 );
                             }
@@ -2356,7 +2356,7 @@ pub unsafe extern "C" fn register_fs_class(hInst: *mut HINSTANCE__) {
     )) as *mut HICON__;
     wc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
     wc.hbrBackground = (GetStockObject(4i32)) as *mut HBRUSH__;
-    wc.lpszClassName = (windows_sys::w!("xImageRustFullScreenClass") as *mut u16);
+    wc.lpszClassName = (windows_sys::w!("xImageFullScreenClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(wc));
 }
 
@@ -2433,8 +2433,8 @@ pub unsafe extern "C" fn xui_fullscreen_open(
         })) as u32;
     let hwnd: *mut HWND__ = CreateWindowExW(
         ex_style,
-        (windows_sys::w!("xImageRustFullScreenClass") as *mut u16),
-        (windows_sys::w!("xImageRust Full Screen") as *mut u16),
+        (windows_sys::w!("xImageFullScreenClass") as *mut u16),
+        (windows_sys::w!("xImage Full Screen") as *mut u16),
         2147483648u32 | 268435456u32,
         x,
         y,
@@ -2512,8 +2512,8 @@ pub unsafe extern "C" fn xui_fullscreen_open_mirror(
     let h: i32 = (*monitor_rect).bottom - (*monitor_rect).top;
     let hwnd: *mut HWND__ = CreateWindowExW(
         0u32,
-        (windows_sys::w!("xImageRustFullScreenClass") as *mut u16),
-        (windows_sys::w!("xImageRust Secondary Monitor") as *mut u16),
+        (windows_sys::w!("xImageFullScreenClass") as *mut u16),
+        (windows_sys::w!("xImage Secondary Monitor") as *mut u16),
         2147483648u32 | 268435456u32,
         x,
         y,

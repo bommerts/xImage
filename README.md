@@ -8,7 +8,7 @@ A lightning-fast desktop image browser, full-screen viewer, editor, batch conver
 
 ![xImage 3-pane browser showing folder tree, image preview, live RGB histogram, and thumbnail grid in dark mode](docs/screenshot.png)
 
-- **Written in C for Speed**: compiled directly to native machine code (`xImage.exe` on Windows using Win32, WIC, DWM, WinHTTP, WIA, WinMM, and GDI; `xImage.app` on macOS using Cocoa, CoreGraphics, ImageIO, and libcurl; `ximage` on Linux using GTK3, Cairo, GdkPixbuf, and libcurl) for instant startup, low memory usage, and fast image browsing and editing with zero heavy runtime overhead.
+- **Native apps**. xImage 2.0 for Windows is written in Rust. It shares image data between the editor and preview and processes large edits on multiple CPU cores. The macOS and Linux editions remain on the C codebase.
 - **Light, Dark, and Follow System Themes**: follows your system theme by default (`AppsUseLightTheme` + live `WM_SETTINGCHANGE` + DWM dark chrome on Windows; native `NSAppearance` on macOS; GNOME/GTK dark theme preference on Linux).
 - **Remembers Window Size & Position**: automatically restores window dimensions, position, and maximized state across launches.
 - **GitHub Releases Auto-Update**: checks `bommerts/xImage` when auto-update is enabled and downloads/notifies on new releases.
@@ -23,21 +23,23 @@ A lightning-fast desktop image browser, full-screen viewer, editor, batch conver
 - **Complete Image Editor**: Multi-level Undo/Redo, **all 11 resampling algorithms** (Lanczos3, Lanczos2, Mitchell, Catmull-Rom, Bicubic, B-Spline, Bilinear, Hermite, Bell, Box, Nearest Neighbor), Crop Board with aspect/paper ratios, Rotate/Flip, Lighting, Colors (RGB/HSL/Brightness/Contrast/Gamma), Levels, 5-point Curves, Sharpen/Blur, Grayscale/Sepia/Negative/Auto Color/Auto Contrast, 6 Special Effects (Drop Shadow, Framing, Bump Map, Pencil Sketch, Oil Painting, Lens/Spherize), Clone Stamp, Healing Brush, Red-Eye Removal, Draw Board (Arrow, Line, Rect, Oval, Highlight, Text, Callout, Freehand), and side-by-side Save As quality & file-size comparison.
 - **Compare, Slideshow, Batch & Hardware Tools**: Side-by-side comparison of up to 4 images with synchronized zoom/pan, Musical Slideshow with **156 transition effects** and MP3/WMA/WAV music playback, Batch Convert & Batch Rename, Contact Sheet Builder (PNG/JPG/PDF), Artistic Photo Montage ("Wallpaper Anywhere" + Desktop Wallpaper setter), Email exporter, Page-Layout Print, WIA Scanner batch acquisition, Versatile Screen Capture (Full Screen, All Monitors, Active Window, Rectangular, Freehand Polygon), and External Editors (`E`).
 
-## Download & Install (v1.5.0)
+## Download and install
 
-Grab the latest release from [GitHub Releases](https://github.com/bommerts/xImage/releases):
+### Windows 2.0.0
 
-### Windows (x64 & ARM64)
-- **`xImage-Setup-1.5.0.exe`** / **`xImage-Setup-1.5.0-arm64.exe`**: Native Windows Installer (creates Start Menu & Desktop shortcuts, registers image file associations for Explorer "Open with" & Windows Default Apps, registers in Windows Installed Apps with built-in uninstaller; supports `/S` silent install).
-- **`xImage-1.5.0-win-x64.zip`** / **`xImage-ARM64-1.5.0-win.zip`**: Standalone executable archives.
-- **`xImage-Portable-1.5.0-win-x64.zip`**: Portable USB edition (pre-configured with `portable.txt`).
-- **`bommerts.xImage.winget.yaml`**: WinGet manifest (supports x64 and ARM64): `winget install --manifest bommerts.xImage.winget.yaml`.
+Download the [x64 installer](https://github.com/bommerts/xImage/releases/download/v2.0.0/xImage-Setup-2.0.0.exe) for Intel and AMD PCs or the [ARM64 installer](https://github.com/bommerts/xImage/releases/download/v2.0.0/xImage-Setup-2.0.0-arm64.exe) for Windows on Arm.
 
-### macOS (Apple Silicon & Intel)
+Version 2.0 uses the existing xImage installation, settings and photo catalog. The installer supports silent installation with `/S`. The [Windows release](https://github.com/bommerts/xImage/releases/tag/v2.0.0) also includes standalone ZIPs, an x64 portable ZIP, checksums and a WinGet manifest.
+
+### macOS and Linux 1.5.0
+
+Download the [macOS and Linux packages](https://github.com/bommerts/xImage/releases/tag/v1.5.0).
+
+#### macOS (Apple Silicon & Intel)
 - **`xImage-1.5.0-macos-universal.dmg`**: Universal 2 macOS disk image (`arm64` + `x86_64`). Open the `.dmg` and drag `xImage.app` into `Applications`.
 - **`ximage.rb`**: Homebrew Cask manifest: `brew install --cask ./ximage.rb`.
 
-### Linux (Debian/Ubuntu, Fedora/RHEL/openSUSE, Universal AppImage)
+#### Linux (Debian/Ubuntu, Fedora/RHEL/openSUSE, Universal AppImage)
 - **Debian / Ubuntu x64 & ARM64 (`ximage_1.5.0_amd64.deb`, `ximage_1.5.0_arm64.deb`)**:
 ```bash
 sudo apt install ./ximage_1.5.0_amd64.deb
@@ -55,11 +57,10 @@ chmod +x xImage-1.5.0-x86_64.AppImage
 ## Building from Source
 
 ### Windows
-```bat
-build.bat
-```
 
-Or with CMake:
+Run `build.bat` for the official Rust x64 app, tests and installer. See the [Windows build instructions](xImageRust/README.md) for prerequisites. The app is written to `xImageRust\xImage.exe`.
+
+The legacy C version remains available for comparison through CMake.
 ```powershell
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release

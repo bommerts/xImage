@@ -964,7 +964,7 @@ pub unsafe extern "C" fn xcreate_set_wallpaper(image_path: *mut u16, style_mode:
         std::ptr::addr_of_mut!(wall) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%sxImageRust_wallpaper.bmp") as *mut u16),
+        (windows_sys::w!("%sxImage_wallpaper.bmp") as *mut u16),
         std::ptr::addr_of_mut!(tmp) as *mut u16,
     );
     let img: *mut XImage = ximg_load(image_path, 0i32, true);

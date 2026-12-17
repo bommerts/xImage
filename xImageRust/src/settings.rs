@@ -153,7 +153,7 @@ pub unsafe extern "C" fn xsettings_init_defaults(s: *mut XSettings) {
     wcscpy_s(
         std::ptr::addr_of_mut!((*s).github_repo) as *mut u16,
         64u64,
-        (windows_sys::w!("xImageRust") as *mut u16),
+        (windows_sys::w!("xImage") as *mut u16),
     );
     (*s).update_check_interval_hours = 24i32;
     (*s).last_update_check_unix = 0i64;
@@ -231,7 +231,7 @@ pub unsafe extern "C" fn xsettings_detect_portable(app_dir: *mut u16) -> bool {
         std::ptr::addr_of_mut!(p2) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust.portable") as *mut u16),
+        (windows_sys::w!("%s\\xImage.portable") as *mut u16),
         app_dir,
     );
     return (GetFileAttributesW(std::ptr::addr_of_mut!(p1) as *mut u16) != ((-1i32) as u32))
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn xsettings_get_data_dir(
                 out_dir,
                 cap,
                 (-1i32) as u64,
-                (windows_sys::w!("%s\\xImageRust") as *mut u16),
+                (windows_sys::w!("%s\\xImage") as *mut u16),
                 std::ptr::addr_of_mut!(appdata) as *mut u16,
             );
         } else {
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn get_ini_path(out_path: *mut u16, cap: u64, override_dat
         out_path,
         cap,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust.ini") as *mut u16),
+        (windows_sys::w!("%s\\xImage.ini") as *mut u16),
         std::ptr::addr_of_mut!(dir) as *mut u16,
     );
 }
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn xsettings_load(s: *mut XSettings, override_data_dir: *m
     GetPrivateProfileStringW(
         (windows_sys::w!("General") as *mut u16),
         (windows_sys::w!("GitHubRepo") as *mut u16),
-        (windows_sys::w!("xImageRust") as *mut u16),
+        (windows_sys::w!("xImage") as *mut u16),
         std::ptr::addr_of_mut!((*s).github_repo) as *mut u16,
         64u32,
         std::ptr::addr_of_mut!(ini) as *mut u16,
@@ -1195,7 +1195,7 @@ pub unsafe extern "C" fn xsettings_set_portable(
         );
         if !(f).is_null() {
             fputs(
-                b"xImageRust Portable Mode Enabled\x0d\x0a\x00".as_ptr() as *mut i8,
+                b"xImage Portable Mode Enabled\x0d\x0a\x00".as_ptr() as *mut i8,
                 f,
             );
             fclose(f);
@@ -1322,7 +1322,7 @@ pub unsafe extern "C" fn import_legacy(dir: *mut u16) -> bool {
         std::ptr::addr_of_mut!(path) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust_meta.db") as *mut u16),
+        (windows_sys::w!("%s\\xImage_meta.db") as *mut u16),
         dir,
     ) < 0i32
     {
@@ -1395,7 +1395,7 @@ pub unsafe extern "C" fn xdb_init(data_dir: *mut u16) {
             std::ptr::addr_of_mut!(path) as *mut u16,
             260u64,
             (-1i32) as u64,
-            (windows_sys::w!("%s\\xImageRust_meta.sqlite") as *mut u16),
+            (windows_sys::w!("%s\\xImage_meta.sqlite") as *mut u16),
             data_dir,
         ) < 0i32)
             || (sqlite3_open16(
@@ -1500,7 +1500,7 @@ pub unsafe extern "C" fn xsettings_installed_copy(repair: bool) -> bool {
     let mut bytes: u32 = 520u32;
     if ((((RegGetValueW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
-        (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImageRust")
+        (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage")
             as *mut u16),
         (windows_sys::w!("InstallLocation") as *mut u16),
         2u32,
@@ -1529,7 +1529,7 @@ pub unsafe extern "C" fn xsettings_installed_copy(repair: bool) -> bool {
     bytes = 128u32;
     RegGetValueW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
-        (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImageRust")
+        (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage")
             as *mut u16),
         (windows_sys::w!("DisplayVersion") as *mut u16),
         2u32,
@@ -1539,7 +1539,7 @@ pub unsafe extern "C" fn xsettings_installed_copy(repair: bool) -> bool {
     );
     if _wcsicmp(
         std::ptr::addr_of_mut!(ver) as *mut u16,
-        (windows_sys::w!("1.5.0") as *mut u16),
+        APP_VERSION.cast_mut(),
     ) != 0
     {
         let mut progs: [u16; 260] = unsafe { std::mem::zeroed::<[u16; 260]>() };
@@ -1556,14 +1556,14 @@ pub unsafe extern "C" fn xsettings_installed_copy(repair: bool) -> bool {
                 std::ptr::addr_of_mut!(link) as *mut u16,
                 260u64,
                 (-1i32) as u64,
-                (windows_sys::w!("%s\\xImageRust\\Uninstall xImageRust.lnk") as *mut u16),
+                (windows_sys::w!("%s\\xImage\\Uninstall xImage.lnk") as *mut u16),
                 std::ptr::addr_of_mut!(progs) as *mut u16,
             ) > 0i32))
             && (_snwprintf_s(
                 std::ptr::addr_of_mut!(target) as *mut u16,
                 260u64,
                 (-1i32) as u64,
-                (windows_sys::w!("%s\\xImageRust-Uninstall.exe") as *mut u16),
+                (windows_sys::w!("%s\\xImage-Uninstall.exe") as *mut u16),
                 std::ptr::addr_of_mut!(dir) as *mut u16,
             ) > 0i32))
             && (PathFileExistsW(std::ptr::addr_of_mut!(link) as *mut u16) != 0))
@@ -1573,18 +1573,18 @@ pub unsafe extern "C" fn xsettings_installed_copy(repair: bool) -> bool {
                 std::ptr::addr_of_mut!(link) as *mut u16,
                 std::ptr::addr_of_mut!(target) as *mut u16,
                 std::ptr::addr_of_mut!(dir) as *mut u16,
-                (windows_sys::w!("Uninstall xImageRust") as *mut u16),
+                (windows_sys::w!("Uninstall xImage") as *mut u16),
                 (windows_sys::w!("--uninstall") as *mut u16),
             );
         }
         RegSetKeyValueW(
             ((2147483649u32 as i32) as u64) as *mut HKEY__,
-            (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImageRust")
+            (windows_sys::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xImage")
                 as *mut u16),
             (windows_sys::w!("DisplayVersion") as *mut u16),
             1u32,
-            (windows_sys::w!("1.5.0") as *mut u16) as *mut c_void,
-            12u32,
+            APP_VERSION.cast_mut() as *mut c_void,
+            APP_VERSION_BYTES,
         );
     }
     return true;

@@ -686,9 +686,9 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
     check!(
         (wcscmp(
             std::ptr::addr_of_mut!(s.github_repo) as *mut u16,
-            (windows_sys::w!("xImageRust") as *mut u16)
+            (windows_sys::w!("xImage") as *mut u16)
         ) == 0i32),
-        "GitHub repo is xImageRust"
+        "GitHub repo is xImage"
     );
     check!(
         (xtheme_resolve(THEME_LIGHT) == EFF_THEME_LIGHT),
@@ -815,7 +815,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
         std::ptr::addr_of_mut!(dbpath) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust_meta.db") as *mut u16),
+        (windows_sys::w!("%s\\xImage_meta.db") as *mut u16),
         std::ptr::addr_of_mut!(pdata) as *mut u16,
     );
     let legacy: *mut _iobuf = _wfopen(
@@ -1422,7 +1422,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
         "Artistic montage builds cleanly"
     );
     ximg_free(mon);
-    let sample_json: *mut i8 = b"{\x22tag_name\x22:\x22v2.3.4\x22,\x22name\x22:\x22xImageRust 2.3.4\x22,\x22body\x22:\x22Lightning-fast C release\x22,\x22html_url\x22:\x22https://github.com/bommerts/xImageRust/releases/tag/v2.3.4\x22,\x22assets\x22:[{\x22name\x22:\x22xImageRust-2.3.4-macos-universal.dmg\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-2.3.4-macos-universal.dmg\x22},{\x22name\x22:\x22xImageRust-2.3.4-x86_64.AppImage\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-2.3.4-x86_64.AppImage\x22},{\x22name\x22:\x22xImageRust-ARM64-2.3.4-win.zip\x22,\x22size\x22:3,\x22uploader\x22:{\x22login\x22:\x22test\x22},\x22digest\x22:\x22sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-ARM64-2.3.4-win.zip\x22},{\x22name\x22:\x22xImageRust-Portable-2.3.4-win-x64.zip\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-Portable-2.3.4-win-x64.zip\x22},{\x22name\x22:\x22xImageRust-2.3.4-win-x64.zip\x22,\x22size\x22:3,\x22uploader\x22:{\x22login\x22:\x22test\x22},\x22digest\x22:\x22sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-2.3.4-win-x64.zip\x22},{\x22name\x22:\x22xImageRust-Setup-2.3.4-arm64.exe\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-Setup-2.3.4-arm64.exe\x22},{\x22name\x22:\x22xImageRust-Setup-2.3.4.exe\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/xImageRust-Setup-2.3.4.exe\x22},{\x22name\x22:\x22ximagerust-2.3.4-1.x86_64.rpm\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/ximagerust-2.3.4-1.x86_64.rpm\x22},{\x22name\x22:\x22ximagerust_2.3.4_amd64.deb\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImageRust/releases/download/v2.3.4/ximagerust_2.3.4_amd64.deb\x22}]}\x00".as_ptr() as *mut i8;
+    let sample_json: *mut i8 = b"{\x22tag_name\x22:\x22v2.3.4\x22,\x22name\x22:\x22xImage 2.3.4\x22,\x22body\x22:\x22Windows release\x22,\x22html_url\x22:\x22https://github.com/bommerts/xImage/releases/tag/v2.3.4\x22,\x22assets\x22:[{\x22name\x22:\x22xImage-2.3.4-macos-universal.dmg\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-macos-universal.dmg\x22},{\x22name\x22:\x22xImage-2.3.4-x86_64.AppImage\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-x86_64.AppImage\x22},{\x22name\x22:\x22xImage-ARM64-2.3.4-win.zip\x22,\x22size\x22:3,\x22uploader\x22:{\x22login\x22:\x22test\x22},\x22digest\x22:\x22sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-ARM64-2.3.4-win.zip\x22},{\x22name\x22:\x22xImage-Portable-2.3.4-win-x64.zip\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Portable-2.3.4-win-x64.zip\x22},{\x22name\x22:\x22xImage-2.3.4-win-x64.zip\x22,\x22size\x22:3,\x22uploader\x22:{\x22login\x22:\x22test\x22},\x22digest\x22:\x22sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-2.3.4-win-x64.zip\x22},{\x22name\x22:\x22xImage-Setup-2.3.4-arm64.exe\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4-arm64.exe\x22},{\x22name\x22:\x22xImage-Setup-2.3.4.exe\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/xImage-Setup-2.3.4.exe\x22},{\x22name\x22:\x22ximage-2.3.4-1.x86_64.rpm\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage-2.3.4-1.x86_64.rpm\x22},{\x22name\x22:\x22ximage_2.3.4_amd64.deb\x22,\x22browser_download_url\x22:\x22https://github.com/bommerts/xImage/releases/download/v2.3.4/ximage_2.3.4_amd64.deb\x22}]}\x00".as_ptr() as *mut i8;
     let mut rel: XUpdateRelease = unsafe { std::mem::zeroed::<XUpdateRelease>() };
     check!(
         xupdate_parse_release_json(
@@ -1443,9 +1443,15 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
     check!(
         (strcmp(
             std::ptr::addr_of_mut!(rel.asset_name) as *mut i8,
-            b"xImageRust-2.3.4-win-x64.zip\x00".as_ptr() as *mut i8
+            if cfg!(target_arch = "aarch64") {
+                c"xImage-ARM64-2.3.4-win.zip"
+            } else {
+                c"xImage-2.3.4-win-x64.zip"
+            }
+            .as_ptr()
+            .cast_mut()
         ) == 0i32),
-        "Updater prefers standard x64 Windows ZIP over ARM64/portable/macOS/Linux"
+        "Updater prefers the native Windows ZIP over other packages"
     );
     let mut downloaded: [u16; 260] = unsafe { std::mem::zeroed::<[u16; 260]>() };
     _snwprintf_s(
@@ -1511,9 +1517,15 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
     check!(
         (!(strcmp(
             std::ptr::addr_of_mut!(rel.asset_name) as *mut i8,
-            b"xImageRust-Setup-2.3.4.exe\x00".as_ptr() as *mut i8
+            if cfg!(target_arch = "aarch64") {
+                c"xImage-Setup-2.3.4-arm64.exe"
+            } else {
+                c"xImage-Setup-2.3.4.exe"
+            }
+            .as_ptr()
+            .cast_mut()
         ) != 0)),
-        "Installed x64 selects x64 installer"
+        "Installed app selects the native installer"
     );
     check!(
         ((!(rel.sha256[0] != 0)) && (!(rel.asset_size != 0))),
@@ -1673,12 +1685,12 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
         std::ptr::addr_of_mut!(reg_sandbox) as *mut u16,
         128u64,
         (-1i32) as u64,
-        (windows_sys::w!("Software\\xImageRust_TestSandbox_%u") as *mut u16),
+        (windows_sys::w!("Software\\xImage_TestSandbox_%u") as *mut u16),
         GetTickCount(),
     );
     check!(
         xsettings_register_file_assocs(
-            (windows_sys::w!("C:\\Program Files\\xImageRust\\xImageRust.exe") as *mut u16),
+            (windows_sys::w!("C:\\Program Files\\xImage\\xImage.exe") as *mut u16),
             std::ptr::addr_of_mut!(reg_sandbox) as *mut u16
         ),
         "Register Windows file associations in sandbox"
@@ -1706,13 +1718,13 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
             ) == 0i32)
                 && (RegQueryValueExW(
                     hk,
-                    (windows_sys::w!("xImageRust.Image") as *mut u16),
+                    (windows_sys::w!("xImage.Image") as *mut u16),
                     std::ptr::null_mut::<u32>(),
                     std::ptr::addr_of_mut!(vtype),
                     std::ptr::null_mut::<u8>(),
                     std::ptr::null_mut::<u32>()
                 ) == 0i32)),
-            ".jpg OpenWithProgids contains xImageRust.Image"
+            ".jpg OpenWithProgids contains xImage.Image"
         );
         if !(hk).is_null() {
             RegCloseKey(hk);
@@ -1735,7 +1747,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
             ) == 0i32)
                 && (RegQueryValueExW(
                     hk,
-                    (windows_sys::w!("xImageRust") as *mut u16),
+                    (windows_sys::w!("xImage") as *mut u16),
                     std::ptr::null_mut::<u32>(),
                     std::ptr::addr_of_mut!(vtype),
                     (std::ptr::addr_of_mut!(vbuf) as *mut u16) as *mut u8,
@@ -1743,9 +1755,9 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
                 ) == 0i32))
                 && (wcsstr(
                     std::ptr::addr_of_mut!(vbuf) as *mut u16,
-                    (windows_sys::w!("xImageRust\\Capabilities") as *mut u16)
+                    (windows_sys::w!("xImage\\Capabilities") as *mut u16)
                 ) != std::ptr::null_mut::<u16>())),
-            "RegisteredApplications points to xImageRust Capabilities"
+            "RegisteredApplications points to xImage Capabilities"
         );
         if !(hk).is_null() {
             RegCloseKey(hk);
@@ -1755,7 +1767,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
             std::ptr::addr_of_mut!(kbuf) as *mut u16,
             256u64,
             (-1i32) as u64,
-            (windows_sys::w!("%s\\Classes\\xImageRust.Image\\shell\\open\\command") as *mut u16),
+            (windows_sys::w!("%s\\Classes\\xImage.Image\\shell\\open\\command") as *mut u16),
             std::ptr::addr_of_mut!(reg_sandbox) as *mut u16,
         );
         vsz = 1024u32;
@@ -1778,7 +1790,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
                 ) == 0i32))
                 && (wcsstr(
                     std::ptr::addr_of_mut!(vbuf) as *mut u16,
-                    (windows_sys::w!("xImageRust.exe") as *mut u16)
+                    (windows_sys::w!("xImage.exe") as *mut u16)
                 ) != std::ptr::null_mut::<u16>()))
                 && (wcsstr(
                     std::ptr::addr_of_mut!(vbuf) as *mut u16,
@@ -1795,7 +1807,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
             std::ptr::addr_of_mut!(kbuf) as *mut u16,
             256u64,
             (-1i32) as u64,
-            (windows_sys::w!("%s\\Classes\\xImageRust.Image") as *mut u16),
+            (windows_sys::w!("%s\\Classes\\xImage.Image") as *mut u16),
             std::ptr::addr_of_mut!(reg_sandbox) as *mut u16,
         );
         check!(
@@ -1806,7 +1818,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
                 ((((131072i32 | 1i32) | 8i32) | 16i32) & (!1048576i32)) as u32,
                 std::ptr::addr_of_mut!(hk)
             ) != 0i32),
-            "Unregister removes xImageRust.Image ProgID"
+            "Unregister removes xImage.Image ProgID"
         );
         if !(hk).is_null() {
             RegCloseKey(hk);
@@ -3311,7 +3323,7 @@ pub unsafe fn test_main(argc: i32, argv: *mut *mut i8, mut dir: [u16; 260]) -> i
     ximg_free(pat);
     CoUninitialize();
     printf(
-        b"xImageRust Test Suite: %d checks run, %d failed.\x0a\x00".as_ptr() as *mut i8,
+        b"xImage Test Suite: %d checks run, %d failed.\x0a\x00".as_ptr() as *mut i8,
         g_tests_run,
         g_tests_failed,
     );

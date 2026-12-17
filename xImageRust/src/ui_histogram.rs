@@ -181,7 +181,7 @@ pub unsafe extern "C" fn xui_hist_register(hInst: *mut HINSTANCE__) {
     wc.lpfnWndProc = (hist_wndproc) as *mut c_void;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
-    wc.lpszClassName = (windows_sys::w!("xImageRustHistogramClass") as *mut u16);
+    wc.lpszClassName = (windows_sys::w!("xImageHistogramClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(wc));
 }
 
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn xui_hist_create(
 ) -> *mut HWND__ {
     return CreateWindowExW(
         0u32,
-        (windows_sys::w!("xImageRustHistogramClass") as *mut u16),
+        (windows_sys::w!("xImageHistogramClass") as *mut u16),
         (windows_sys::w!("") as *mut u16),
         (1073741824i32 | 268435456i32) as u32,
         0i32,

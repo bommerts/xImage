@@ -848,7 +848,7 @@ pub unsafe extern "C" fn xui_msgbox(
         if !(title).is_null() {
             title
         } else {
-            (windows_sys::w!("xImageRust") as *mut u16)
+            (windows_sys::w!("xImage") as *mut u16)
         },
         style,
         ex_style,
@@ -1068,7 +1068,7 @@ pub unsafe extern "C" fn xui_transfer_file(
         owner,
         (windows_sys::w!("Could not transfer the file. Check the destination and permissions.")
             as *mut u16),
-        (windows_sys::w!("xImageRust") as *mut u16),
+        (windows_sys::w!("xImage") as *mut u16),
         (0i32 | 48i32) as u32,
     );
     return false;
@@ -3019,7 +3019,7 @@ pub unsafe extern "C" fn compare_proc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                         hwnd,
                                         (windows_sys::w!("Could not delete this image.")
                                             as *mut u16),
-                                        (windows_sys::w!("xImageRust") as *mut u16),
+                                        (windows_sys::w!("xImage") as *mut u16),
                                         (0i32 | 48i32) as u32,
                                     );
                                     return 0i64;
@@ -4188,12 +4188,12 @@ pub unsafe extern "C" fn xui_dlg_contact_sheet(
     wcscpy_s(
         std::ptr::addr_of_mut!(o.header) as *mut u16,
         128u64,
-        (windows_sys::w!("xImageRust Contact Sheet") as *mut u16),
+        (windows_sys::w!("xImage Contact Sheet") as *mut u16),
     );
     wcscpy_s(
         std::ptr::addr_of_mut!(o.footer) as *mut u16,
         128u64,
-        (windows_sys::w!("Created with xImageRust") as *mut u16),
+        (windows_sys::w!("Created with xImage") as *mut u16),
     );
     o.show_names = true;
     o.show_dims = true;
@@ -4250,7 +4250,7 @@ pub unsafe extern "C" fn xui_dlg_montage(
         std::ptr::addr_of_mut!(out) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust_Montage.png") as *mut u16),
+        (windows_sys::w!("%s\\xImage_Montage.png") as *mut u16),
         default_dir,
     );
     let ok: bool = ximg_save_ex(
@@ -4264,14 +4264,14 @@ pub unsafe extern "C" fn xui_dlg_montage(
         xui_msgbox(
             owner,
             (windows_sys::w!(
-                "Could not save the montage. Check whether xImageRust_Montage.png already exists."
+                "Could not save the montage. Check whether xImage_Montage.png already exists."
             ) as *mut u16),
             (windows_sys::w!("Photo Montage") as *mut u16),
             (0i32 | 48i32) as u32,
         );
         return;
     }
-    if xui_msgbox(owner,(windows_sys::w!("Artistic photo montage saved to xImageRust_Montage.png!\n\nSet it as your Desktop Wallpaper now?") as *mut u16),(windows_sys::w!("Wallpaper Anywhere") as *mut u16),((4i32 | 32i32)) as u32) == 6i32 {
+    if xui_msgbox(owner,(windows_sys::w!("Artistic photo montage saved to xImage_Montage.png!\n\nSet it as your Desktop Wallpaper now?") as *mut u16),(windows_sys::w!("Wallpaper Anywhere") as *mut u16),((4i32 | 32i32)) as u32) == 6i32 {
 xcreate_set_wallpaper(std::ptr::addr_of_mut!(out) as *mut u16,0i32);
 }
 }
@@ -4406,7 +4406,7 @@ pub unsafe extern "C" fn xui_dlg_email(owner: *mut HWND__, paths: *mut *mut u16,
         std::ptr::addr_of_mut!(out_dir) as *mut u16,
         260u64,
         (-1i32) as u64,
-        (windows_sys::w!("%sxImageRust_Email_%u") as *mut u16),
+        (windows_sys::w!("%sxImage_Email_%u") as *mut u16),
         std::ptr::addr_of_mut!(tmp) as *mut u16,
         GetTickCount(),
     );
@@ -4658,14 +4658,14 @@ pub unsafe extern "C" fn settings_proc(hwnd: *mut HWND__, msg: u32, wp: u64, lp:
             if !reg_ok {
                 xui_msgbox(
                     hwnd,
-                    (windows_sys::w!("Could not register Windows file associations for xImageRust.")
+                    (windows_sys::w!("Could not register Windows file associations for xImage.")
                         as *mut u16),
                     (windows_sys::w!("Default App") as *mut u16),
                     (0i32 | 16i32) as u32,
                 );
             } else {
                 if !xsettings_open_default_apps() {
-                    xui_msgbox(hwnd,(windows_sys::w!("xImageRust has been registered for image file types!\n\nYou can now choose xImageRust under Explorer 'Open with' or Windows Settings -> Apps -> Default apps.") as *mut u16),(windows_sys::w!("Default App") as *mut u16),((0i32 | 64i32)) as u32);
+                    xui_msgbox(hwnd,(windows_sys::w!("xImage has been registered for image file types!\n\nYou can now choose xImage under Explorer 'Open with' or Windows Settings -> Apps -> Default apps.") as *mut u16),(windows_sys::w!("Default App") as *mut u16),((0i32 | 64i32)) as u32);
                 }
             }
             return 0i64;
@@ -4753,7 +4753,7 @@ pub unsafe extern "C" fn xui_dlg_settings(owner: *mut HWND__) -> bool {
     let dlg: *mut HWND__ = create_modal_window(
         owner,
         (windows_sys::w!("xImgSetDlg") as *mut u16),
-        (windows_sys::w!("xImageRust Settings") as *mut u16),
+        (windows_sys::w!("xImage Settings") as *mut u16),
         (2147483648u32 | 12582912u32) | 524288u32,
         1u32,
         542i32,
@@ -4917,7 +4917,7 @@ pub unsafe extern "C" fn xui_dlg_settings(owner: *mut HWND__) -> bool {
     );
     st.chk_esc_exit = add_chk(
         dlg,
-        (windows_sys::w!("Press Esc key to exit xImageRust") as *mut u16),
+        (windows_sys::w!("Press Esc key to exit xImage") as *mut u16),
         117i32,
         16i32,
         196i32,
@@ -5130,9 +5130,8 @@ pub unsafe extern "C" fn normalize_notes_crlf(utf8: *mut i8, out: *mut u16, cap:
         wcscpy_s(
             out,
             cap,
-            (windows_sys::w!(
-                "A new version of xImageRust is ready to download from GitHub Releases."
-            ) as *mut u16),
+            (windows_sys::w!("A new version of xImage is ready to download from GitHub Releases.")
+                as *mut u16),
         );
         return;
     }
@@ -5141,9 +5140,8 @@ pub unsafe extern "C" fn normalize_notes_crlf(utf8: *mut i8, out: *mut u16, cap:
         wcscpy_s(
             out,
             cap,
-            (windows_sys::w!(
-                "A new version of xImageRust is ready to download from GitHub Releases."
-            ) as *mut u16),
+            (windows_sys::w!("A new version of xImage is ready to download from GitHub Releases.")
+                as *mut u16),
         );
         return;
     }
@@ -5221,9 +5219,8 @@ pub unsafe extern "C" fn normalize_notes_crlf(utf8: *mut i8, out: *mut u16, cap:
         wcscpy_s(
             out,
             cap,
-            (windows_sys::w!(
-                "A new version of xImageRust is ready to download from GitHub Releases."
-            ) as *mut u16),
+            (windows_sys::w!("A new version of xImage is ready to download from GitHub Releases.")
+                as *mut u16),
         );
     }
 }
@@ -5365,7 +5362,7 @@ pub unsafe extern "C" fn xui_dlg_update_available(
     let dlg: *mut HWND__ = create_modal_window(
         owner,
         (windows_sys::w!("xImgUpdateDlg") as *mut u16),
-        (windows_sys::w!("xImageRust Update Available") as *mut u16),
+        (windows_sys::w!("xImage Update Available") as *mut u16),
         style,
         ex_style,
         client_w,
@@ -5402,7 +5399,7 @@ pub unsafe extern "C" fn xui_dlg_update_available(
         std::ptr::addr_of_mut!(st.heading) as *mut u16,
         160u64,
         (-1i32) as u64,
-        (windows_sys::w!("A new version of xImageRust (%s) is available!") as *mut u16),
+        (windows_sys::w!("A new version of xImage (%s) is available!") as *mut u16),
         std::ptr::addr_of_mut!(wtag) as *mut u16,
     );
     _snwprintf_s(
@@ -5410,7 +5407,7 @@ pub unsafe extern "C" fn xui_dlg_update_available(
         160u64,
         (-1i32) as u64,
         (windows_sys::w!("Installed: v%s   |   Latest: %s") as *mut u16),
-        (windows_sys::w!("1.5.0") as *mut u16),
+        APP_VERSION.cast_mut(),
         std::ptr::addr_of_mut!(wtag) as *mut u16,
     );
     add_lbl(

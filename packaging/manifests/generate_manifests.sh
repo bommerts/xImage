@@ -62,7 +62,7 @@ PublisherUrl: https://github.com/${REPO_OWNER}
 PackageName: xImage
 PackageUrl: https://github.com/${REPO_OWNER}/${REPO_NAME}
 License: MIT
-ShortDescription: Lightning-fast native desktop image browser, full-screen viewer, and editor written in C.
+ShortDescription: Native Windows image browser, full-screen viewer, and editor written in Rust.
 InstallerType: exe
 Scope: user
 InstallModes:

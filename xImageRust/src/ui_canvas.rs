@@ -680,7 +680,7 @@ pub unsafe extern "C" fn xui_canvas_register(hInst: *mut HINSTANCE__) {
     wc.lpfnWndProc = (canvas_wndproc) as *mut c_void;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
-    wc.lpszClassName = (windows_sys::w!("xImageRustCanvasClass") as *mut u16);
+    wc.lpszClassName = (windows_sys::w!("xImageCanvasClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(wc));
 }
 
@@ -691,7 +691,7 @@ pub unsafe extern "C" fn xui_canvas_create(
 ) -> *mut HWND__ {
     return CreateWindowExW(
         0u32,
-        (windows_sys::w!("xImageRustCanvasClass") as *mut u16),
+        (windows_sys::w!("xImageCanvasClass") as *mut u16),
         (windows_sys::w!("") as *mut u16),
         ((1073741824i32 | 268435456i32) | 65536i32) as u32,
         0i32,
@@ -1331,7 +1331,7 @@ pub unsafe extern "C" fn xui_build_image_context_menu(
             pop,
             0u32,
             1013u64,
-            (windows_sys::w!("Exit xImageRust\tEsc") as *mut u16),
+            (windows_sys::w!("Exit xImage\tEsc") as *mut u16),
         );
     }
     return pop;

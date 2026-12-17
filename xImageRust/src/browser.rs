@@ -1740,7 +1740,7 @@ pub unsafe extern "C" fn navigate_to_folder_ex(
             std::ptr::addr_of_mut!(wtitle) as *mut u16,
             (260i32 + 32i32) as u64,
             (-1i32) as u64,
-            (windows_sys::w!("xImageRust - %s") as *mut u16),
+            (windows_sys::w!("xImage - %s") as *mut u16),
             std::ptr::addr_of_mut!(norm_folder) as *mut u16,
         );
         SetWindowTextW(g_app.hwnd, std::ptr::addr_of_mut!(wtitle) as *mut u16);
@@ -2963,7 +2963,7 @@ pub unsafe extern "C" fn thumb_grid_proc(hwnd: *mut HWND__, msg: u32, wp: u64, l
                         xui_msgbox(
                             hwnd,
                             (windows_sys::w!("Could not save the tag.") as *mut u16),
-                            (windows_sys::w!("xImageRust") as *mut u16),
+                            (windows_sys::w!("xImage") as *mut u16),
                             (0i32 | 48i32) as u32,
                         );
                     }
@@ -3122,7 +3122,7 @@ pub unsafe extern "C" fn thumb_grid_proc(hwnd: *mut HWND__, msg: u32, wp: u64, l
                             xui_msgbox(
                                 g_app.hwnd,
                                 (windows_sys::w!("Could not save the new order.") as *mut u16),
-                                (windows_sys::w!("xImageRust") as *mut u16),
+                                (windows_sys::w!("xImage") as *mut u16),
                                 (0i32 | 48i32) as u32,
                             );
                         }
@@ -4101,8 +4101,8 @@ pub unsafe extern "C" fn handle_update_prompt(
                 std::ptr::addr_of_mut!(msg) as *mut u16,
                 256u64,
                 (-1i32) as u64,
-                (windows_sys::w!("xImageRust v%s is up to date!") as *mut u16),
-                (windows_sys::w!("1.5.0") as *mut u16),
+                (windows_sys::w!("xImage v%s is up to date!") as *mut u16),
+                APP_VERSION.cast_mut(),
             );
             xui_msgbox(
                 owner,
@@ -4638,7 +4638,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                 g_app.histogram = xui_hist_create(hwnd, hi, IDC_HISTOGRAM);
                 g_app.thumb_grid = CreateWindowExW(
                     0u32,
-                    (windows_sys::w!("xImageRustThumbGridClass") as *mut u16),
+                    (windows_sys::w!("xImageThumbGridClass") as *mut u16),
                     (windows_sys::w!("") as *mut u16),
                     ((((1073741824i32 | 268435456i32) | 8388608i32) | 2097152i32) | 65536i32)
                         as u32,
@@ -4653,7 +4653,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                 );
                 g_app.statusbar = CreateWindowExW(
                     0u32,
-                    (windows_sys::w!("xImageRustStatusBarClass") as *mut u16),
+                    (windows_sys::w!("xImageStatusBarClass") as *mut u16),
                     (windows_sys::w!("") as *mut u16),
                     (1073741824i32 | 268435456i32) as u32,
                     0i32,
@@ -5965,7 +5965,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                         hwnd,
                                         (windows_sys::w!("Some files could not be deleted.")
                                             as *mut u16),
-                                        (windows_sys::w!("xImageRust") as *mut u16),
+                                        (windows_sys::w!("xImage") as *mut u16),
                                         (0i32 | 48i32) as u32,
                                     );
                                 }
@@ -6782,7 +6782,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                     hwnd,
                                     (windows_sys::w!("Could not save tags or ratings.")
                                         as *mut u16),
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (0i32 | 48i32) as u32,
                                 );
                                 break 'switch9;
@@ -6819,7 +6819,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                     hwnd,
                                     (windows_sys::w!("Could not save tags or ratings.")
                                         as *mut u16),
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (0i32 | 48i32) as u32,
                                 );
                             }
@@ -6833,7 +6833,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                     hwnd,
                                     (windows_sys::w!("Could not save tags or ratings.")
                                         as *mut u16),
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (0i32 | 48i32) as u32,
                                 );
                                 break 'switch9;
@@ -6870,7 +6870,7 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                                     hwnd,
                                     (windows_sys::w!("Could not save tags or ratings.")
                                         as *mut u16),
-                                    (windows_sys::w!("xImageRust") as *mut u16),
+                                    (windows_sys::w!("xImage") as *mut u16),
                                     (0i32 | 48i32) as u32,
                                 );
                             }
@@ -7088,13 +7088,20 @@ pub unsafe extern "C" fn main_wndproc(hwnd: *mut HWND__, msg: u32, wp: u64, lp: 
                             xui_msgbox(
                                 hwnd,
                                 (windows_sys::w!("Thumbnail cache cleared.") as *mut u16),
-                                (windows_sys::w!("xImageRust") as *mut u16),
+                                (windows_sys::w!("xImage") as *mut u16),
                                 (0i32 | 64i32) as u32,
                             );
                             break 'switch9;
                         }
                         1804 => {
-                            xui_msgbox(hwnd,(windows_sys::w!("xImageRust v1.5.0\n\nLightning-fast desktop image browser, full-screen viewer, editor, batch converter, and slideshow studio written in Rust and inspired by FastStone Image Viewer.\n\n- Light, Dark, and Follow System themes (default: Follow System)\n- GitHub Releases Auto-Update\n- Native C performance with zero external runtime dependencies") as *mut u16),(windows_sys::w!("About xImageRust") as *mut u16),((0i32 | 64i32)) as u32);
+                            let about = format!("xImage v{}\n\nImage browser, full-screen viewer, editor, batch converter and slideshow studio for Windows. Written in Rust and inspired by FastStone Image Viewer.\n\n- Light, Dark and Follow System themes\n- GitHub release updates\n- Native x64 and ARM64 support\0",env!("CARGO_PKG_VERSION"));
+                            let mut text: Vec<u16> = about.encode_utf16().collect();
+                            xui_msgbox(
+                                hwnd,
+                                text.as_mut_ptr(),
+                                windows_sys::w!("About xImage") as *mut u16,
+                                64,
+                            );
                             break 'switch9;
                         }
                         _ => {}
@@ -7567,11 +7574,11 @@ pub unsafe extern "C" fn wWinMain(
         single_mutex = CreateMutexW(
             std::ptr::null_mut::<_SECURITY_ATTRIBUTES>(),
             1i32,
-            (windows_sys::w!("xImageRust_SingleInstance") as *mut u16),
+            (windows_sys::w!("xImage_SingleInstance") as *mut u16),
         );
         if GetLastError() == 183u32 {
             let existing: *mut HWND__ = FindWindowW(
-                (windows_sys::w!("xImageRustMainClass") as *mut u16),
+                (windows_sys::w!("xImageMainClass") as *mut u16),
                 std::ptr::null_mut::<u16>(),
             );
             if !(existing).is_null() {
@@ -7601,8 +7608,8 @@ pub unsafe extern "C" fn wWinMain(
             } else {
                 xui_msgbox(
                     std::ptr::null_mut::<HWND__>(),
-                    (windows_sys::w!("xImageRust is already running.") as *mut u16),
-                    (windows_sys::w!("xImageRust") as *mut u16),
+                    (windows_sys::w!("xImage is already running.") as *mut u16),
+                    (windows_sys::w!("xImage") as *mut u16),
                     (0i32 | 64i32) as u32,
                 );
             }
@@ -7634,7 +7641,7 @@ pub unsafe extern "C" fn wWinMain(
     twc.lpfnWndProc = (thumb_grid_proc) as *mut c_void;
     twc.hInstance = hInst;
     twc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
-    twc.lpszClassName = (windows_sys::w!("xImageRustThumbGridClass") as *mut u16);
+    twc.lpszClassName = (windows_sys::w!("xImageThumbGridClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(twc));
     let mut swc: tagWNDCLASSEXW = unsafe { std::mem::zeroed::<tagWNDCLASSEXW>() };
     memset(
@@ -7647,7 +7654,7 @@ pub unsafe extern "C" fn wWinMain(
     swc.lpfnWndProc = (status_bar_proc) as *mut c_void;
     swc.hInstance = hInst;
     swc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
-    swc.lpszClassName = (windows_sys::w!("xImageRustStatusBarClass") as *mut u16);
+    swc.lpszClassName = (windows_sys::w!("xImageStatusBarClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(swc));
     let hIconBig: *mut HICON__ = (LoadImageW(
         hInst,
@@ -7679,7 +7686,7 @@ pub unsafe extern "C" fn wWinMain(
     mwc.hIconSm = hIconSm;
     mwc.hCursor = LoadCursorW(std::ptr::null_mut::<HINSTANCE__>(), (32512u64) as *mut u16);
     mwc.lpszMenuName = (100u64) as *mut u16;
-    mwc.lpszClassName = (windows_sys::w!("xImageRustMainClass") as *mut u16);
+    mwc.lpszClassName = (windows_sys::w!("xImageMainClass") as *mut u16);
     RegisterClassExW(std::ptr::addr_of_mut!(mwc));
     let mut wx: i32 = 2147483648u32 as i32;
     let mut wy: i32 = 2147483648u32 as i32;
@@ -7709,8 +7716,8 @@ pub unsafe extern "C" fn wWinMain(
     }
     let hwnd: *mut HWND__ = CreateWindowExW(
         0u32,
-        (windows_sys::w!("xImageRustMainClass") as *mut u16),
-        (windows_sys::w!("xImageRust") as *mut u16),
+        (windows_sys::w!("xImageMainClass") as *mut u16),
+        (windows_sys::w!("xImage") as *mut u16),
         ((((((0i32 | 12582912i32) | 524288i32) | 262144i32) | 131072i32) | 65536i32) | 33554432i32)
             as u32,
         wx,

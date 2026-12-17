@@ -12,6 +12,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use std::sync::Arc;
+include!(concat!(env!("OUT_DIR"), "/version.rs"));
 mod abi;
 use abi::*;
 mod assoc;
@@ -88,7 +89,7 @@ fn main() {
 fn regression_suite() {
     use std::os::windows::ffi::OsStrExt;
     let parent = std::env::temp_dir();
-    let path = parent.join(format!("xImageRust-test-{}", std::process::id()));
+    let path = parent.join(format!("xImage-test-{}", std::process::id()));
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     assert!(wide.len() < 210, "Test folder path is too long");
     let mut dir = [0u16; 260];
@@ -98,7 +99,7 @@ fn regression_suite() {
         .stack_size(16 * 1024 * 1024)
         .spawn(move || unsafe {
             let mut args = [
-                c"xImageRust".as_ptr().cast_mut(),
+                c"xImage".as_ptr().cast_mut(),
                 c"--preserve-clipboard".as_ptr().cast_mut(),
                 std::ptr::null_mut(),
             ];

@@ -208,7 +208,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.Image") as *mut u16),
+        (windows_sys::w!("xImage.Image") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
                 std::ptr::null_mut::<u16>(),
-                (windows_sys::w!("xImageRust Image") as *mut u16),
+                (windows_sys::w!("xImage Image") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
                 (windows_sys::w!("FriendlyTypeName") as *mut u16),
-                (windows_sys::w!("xImageRust Image") as *mut u16),
+                (windows_sys::w!("xImage Image") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\%s\\DefaultIcon") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.Image") as *mut u16),
+        (windows_sys::w!("xImage.Image") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\%s\\shell\\open") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.Image") as *mut u16),
+        (windows_sys::w!("xImage.Image") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
                 (windows_sys::w!("FriendlyAppName") as *mut u16),
-                (windows_sys::w!("xImageRust") as *mut u16),
+                (windows_sys::w!("xImage") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -287,7 +287,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\%s\\shell\\open\\command") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.Image") as *mut u16),
+        (windows_sys::w!("xImage.Image") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
                 (windows_sys::w!("FriendlyAppName") as *mut u16),
-                (windows_sys::w!("xImageRust") as *mut u16),
+                (windows_sys::w!("xImage") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s\\DefaultIcon") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s\\shell\\open") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
                 (windows_sys::w!("FriendlyAppName") as *mut u16),
-                (windows_sys::w!("xImageRust") as *mut u16),
+                (windows_sys::w!("xImage") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -374,7 +374,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s\\shell\\open\\command") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     ({
         let place = std::ptr::addr_of_mut!(ok);
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s\\SupportedTypes") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     if RegCreateKeyExW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
@@ -452,7 +452,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
                 {
                     RegSetValueExW(
                         hOwp,
-                        (windows_sys::w!("xImageRust.Image") as *mut u16),
+                        (windows_sys::w!("xImage.Image") as *mut u16),
                         0u32,
                         0u32,
                         std::ptr::null_mut::<u8>(),
@@ -471,7 +471,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         std::ptr::addr_of_mut!(cap_path) as *mut u16,
         512u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust\\Capabilities") as *mut u16),
+        (windows_sys::w!("%s\\xImage\\Capabilities") as *mut u16),
         software_root,
     );
     ({
@@ -480,7 +480,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(cap_path) as *mut u16,
                 (windows_sys::w!("ApplicationName") as *mut u16),
-                (windows_sys::w!("xImageRust") as *mut u16),
+                (windows_sys::w!("xImage") as *mut u16),
             )) as i32)
                 != 0);
         *place
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
                     xassoc_reg_set_sz(
                         hFA,
                         g_ximage_assoc_exts[i as usize],
-                        (windows_sys::w!("xImageRust.Image") as *mut u16),
+                        (windows_sys::w!("xImage.Image") as *mut u16),
                     );
                 }
                 i += 1;
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         *place = *place
             & (((xassoc_write_sz_path(
                 std::ptr::addr_of_mut!(key) as *mut u16,
-                (windows_sys::w!("xImageRust") as *mut u16),
+                (windows_sys::w!("xImage") as *mut u16),
                 std::ptr::addr_of_mut!(cap_path) as *mut u16,
             )) as i32)
                 != 0);
@@ -570,7 +570,7 @@ pub unsafe extern "C" fn xassoc_register_ex(
         (-1i32) as u64,
         (windows_sys::w!("%s\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     xassoc_write_sz_path(
         std::ptr::addr_of_mut!(key) as *mut u16,
@@ -616,14 +616,14 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
         std::ptr::addr_of_mut!(hk),
     ) == 0i32
     {
-        RegDeleteValueW(hk, (windows_sys::w!("xImageRust") as *mut u16));
+        RegDeleteValueW(hk, (windows_sys::w!("xImage") as *mut u16));
         RegCloseKey(hk);
     }
     _snwprintf_s(
         std::ptr::addr_of_mut!(key) as *mut u16,
         512u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust\\Capabilities") as *mut u16),
+        (windows_sys::w!("%s\\xImage\\Capabilities") as *mut u16),
         software_root,
     );
     RegDeleteTreeW(
@@ -634,7 +634,7 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
         std::ptr::addr_of_mut!(key) as *mut u16,
         512u64,
         (-1i32) as u64,
-        (windows_sys::w!("%s\\xImageRust") as *mut u16),
+        (windows_sys::w!("%s\\xImage") as *mut u16),
         software_root,
     );
     RegDeleteKeyW(
@@ -647,7 +647,7 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.Image") as *mut u16),
+        (windows_sys::w!("xImage.Image") as *mut u16),
     );
     RegDeleteTreeW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
@@ -659,7 +659,7 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
         (-1i32) as u64,
         (windows_sys::w!("%s\\Classes\\Applications\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     RegDeleteTreeW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
@@ -685,7 +685,7 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
                     std::ptr::addr_of_mut!(hk),
                 ) == 0i32
                 {
-                    RegDeleteValueW(hk, (windows_sys::w!("xImageRust.Image") as *mut u16));
+                    RegDeleteValueW(hk, (windows_sys::w!("xImage.Image") as *mut u16));
                     RegCloseKey(hk);
                 }
             }
@@ -698,7 +698,7 @@ pub unsafe extern "C" fn xassoc_unregister_ex(software_root: *mut u16, notify_sh
         (-1i32) as u64,
         (windows_sys::w!("%s\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s") as *mut u16),
         software_root,
-        (windows_sys::w!("xImageRust.exe") as *mut u16),
+        (windows_sys::w!("xImage.exe") as *mut u16),
     );
     RegDeleteTreeW(
         ((2147483649u32 as i32) as u64) as *mut HKEY__,
@@ -726,7 +726,7 @@ pub unsafe extern "C" fn xassoc_open_default_apps_ui() -> bool {
     let mut r: *mut HINSTANCE__ = ShellExecuteW(
         std::ptr::null_mut::<HWND__>(),
         (windows_sys::w!("open") as *mut u16),
-        (windows_sys::w!("ms-settings:defaultapps?registeredAppUser=xImageRust") as *mut u16),
+        (windows_sys::w!("ms-settings:defaultapps?registeredAppUser=xImage") as *mut u16),
         std::ptr::null_mut::<u16>(),
         std::ptr::null_mut::<u16>(),
         1i32,
