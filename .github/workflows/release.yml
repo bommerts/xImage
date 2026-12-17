@@ -37,19 +37,24 @@ jobs:
           rustup target add $env:TARGET
           if ($LASTEXITCODE) { throw 'Rust target installation failed.' }
           $flags = @('--locked', '--release', '--target', $env:TARGET)
-          cargo test @flags --no-run
-          if ($LASTEXITCODE) { throw 'Test build failed.' }
-          $test = Get-Item "target/$env:TARGET/release/deps/xImage-*.exe"
-          if (@($test).Count -ne 1) { throw 'Expected one test executable.' }
+          function Get-CargoExecutable([string[]]$Options) {
+            $json = cargo @Options @flags --message-format=json-render-diagnostics
+            if ($LASTEXITCODE) { throw 'Cargo build failed.' }
+            $artifacts = $json | ConvertFrom-Json | Where-Object {
+              $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'xImage' -and $_.executable
+            }
+            if (@($artifacts).Count -ne 1) { throw 'Expected one xImage executable from Cargo.' }
+            return $artifacts.executable
+          }
+          $test = Get-CargoExecutable -Options @('test', '--no-run')
           if ($env:TARGET -eq 'x86_64-pc-windows-msvc') {
-            & $test.FullName
+            & $test
             if ($LASTEXITCODE) { throw 'Windows tests failed.' }
           } else {
-            Copy-Item $test.FullName arm64-tests.exe
+            Copy-Item -LiteralPath $test -Destination arm64-tests.exe
           }
-          cargo build @flags
-          if ($LASTEXITCODE) { throw 'Application build failed.' }
-          Copy-Item "target/$env:TARGET/release/xImage.exe" xImage.exe
+          $app = Get-CargoExecutable -Options @('build')
+          Copy-Item -LiteralPath $app -Destination xImage.exe
 
       - name: Package native Windows installer and archives
         run: ./installer/package.ps1 -Architecture ${{ matrix.arch }} -Archives
